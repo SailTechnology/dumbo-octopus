@@ -1,6 +1,9 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
+
+#define MOVEMENT_LED_POLICY_VERSION 2
 
 typedef struct { uint8_t rgb[3]; const char *state; } status_indicator_t;
 
@@ -15,18 +18,55 @@ static inline status_indicator_t battery_indicator(bool valid,float cell1,float 
     return o;
 }
 
-static inline status_indicator_t movement_indicator(bool fault,bool ota,bool enabled,
-    bool generator,bool stabilize,float phase,uint64_t ms,uint8_t peak)
+typedef struct {
+    bool fault, ota, enabled, generator, stabilize, autonomous, saturated;
+    float phase_rad;
+    uint64_t remaining_ms;
+    const char *stop_reason;
+} movement_status_t;
+
+static inline bool movement_fault_reason(const char *reason)
+{
+    return reason && strcmp(reason,"fault_reset") &&
+        (strstr(reason,"error") || strstr(reason,"timeout") || strstr(reason,"stale") ||
+         strstr(reason,"fault") || strstr(reason,"tilt_limit") || strstr(reason,"lease_expired") ||
+         !strcmp(reason,"motion_imu_busy") || !strcmp(reason,"battery_shutdown"));
+}
+
+static inline bool movement_manual_stop(const char *reason)
+{
+    return reason && (!strcmp(reason,"manual") || !strcmp(reason,"manual_stop") ||
+        !strcmp(reason,"motion_manual_stop") || !strcmp(reason,"manual_group_stop"));
+}
+
+/* Modes are encoded independently of Wi-Fi. Green reports controller activity,
+ * not an attitude-tolerance or hydrodynamic success measurement. */
+static inline status_indicator_t movement_indicator(const movement_status_t *s,uint64_t ms,uint8_t peak)
 {
     status_indicator_t o={{0,0,0},"idle"};
-    if(fault){o.state="motion_fault";o.rgb[0]=ms%400<200?peak:0;}
-    else if(ota){o.state="updating";o.rgb[0]=o.rgb[1]=o.rgb[2]=ms%800<400?peak:0;}
-    else if(generator){
-        o.state=stabilize?"attitude_assist":"fin_generator";
-        uint8_t level=phase<3.1415927f?peak:peak/5;
-        o.rgb[1]=level;if(!stabilize)o.rgb[2]=level;
+    const unsigned second=ms%1000;
+    const bool double_flash=second<150 || (second>=300 && second<450);
+    if(s->fault){o.state="motion_fault";o.rgb[0]=ms%400<200?peak:0;}
+    else if(s->ota){o.state="updating";o.rgb[0]=o.rgb[1]=o.rgb[2]=ms%400<200?peak:0;}
+    else if(s->generator && s->enabled){
+        if(s->autonomous && s->remaining_ms<=3000) {
+            o.state="motion_finishing";o.rgb[0]=o.rgb[1]=double_flash?peak:0;
+        } else if(s->saturated) {
+            o.state="motion_limited";o.rgb[0]=o.rgb[1]=ms%400<200?peak:0;
+        } else if(s->autonomous) {
+            o.state="autonomous_stabilize";o.rgb[1]=double_flash?peak:0;
+        } else if(s->stabilize) {
+            o.state="attitude_assist";o.rgb[1]=second<200?peak:0;
+        } else {
+            o.state="fin_generator";
+            o.rgb[1]=o.rgb[2]=s->phase_rad<3.1415927f?peak:peak/5;
+        }
     }
-    else if(enabled){o.state="servo_manual";o.rgb[0]=peak/2;o.rgb[2]=peak;}
+    else if(s->enabled){o.state="servo_manual";o.rgb[0]=peak/2;o.rgb[2]=peak;}
+    else if(s->stop_reason && !strcmp(s->stop_reason,"motion_complete")) {
+        o.state="motion_complete";o.rgb[0]=o.rgb[1]=o.rgb[2]=ms%2000<500?peak:0;
+    }
+    else if(movement_manual_stop(s->stop_reason)){o.state="motion_stopped";o.rgb[2]=peak;}
     else {unsigned t=ms%2000; o.rgb[2]=2+(peak-2)*(t<1000?t:2000-t)/1000;}
     return o;
 }

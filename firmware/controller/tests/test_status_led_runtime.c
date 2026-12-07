@@ -43,14 +43,16 @@ esp_err_t rmt_tx_wait_all_done(rmt_channel_handle_t, int);
 static int64_t clock_us = 1000;
 static bool ota_busy, servo_busy, imu_busy;
 static servo_group_snapshot_t test_group;
-static unsigned step, sent[2], actual_green[2];
+static motion_snapshot_t test_motion;
+static const char *servo_reason;
+static unsigned step, sent[2], actual_green[2], actual_rgb[2][3];
 static void (*owner_task)(void *);
 static jmp_buf finished;
 int64_t esp_timer_get_time(void) { return clock_us; }
 bool ota_update_is_busy(void) { return ota_busy; }
-void servo_test_get(servo_test_snapshot_t *s) { memset(s, 0, sizeof(*s)); s->enabled = servo_busy; }
+void servo_test_get(servo_test_snapshot_t *s) { memset(s, 0, sizeof(*s)); s->enabled = servo_busy; s->reason=servo_reason; }
 void servo_group_get(servo_group_snapshot_t *s) { *s = test_group; }
-void servo_motion_get(motion_snapshot_t *s) { memset(s,0,sizeof(*s)); }
+void servo_motion_get(motion_snapshot_t *s) { *s=test_motion; }
 void navigation_get(navigation_snapshot_t *s) { memset(s, 0, sizeof(*s)); s->recording = imu_busy; }
 void peripheral_probe_get(peripheral_probe_result_t *s) { memset(s, 0, sizeof(*s)); }
 int xTaskCreate(void (*fn)(void *), const char *n, unsigned stack, void *a, unsigned p, void *h)
@@ -70,11 +72,14 @@ esp_err_t rmt_transmit(rmt_channel_handle_t h, rmt_encoder_handle_t e, const voi
 {
     (void)e; (void)cfg;
     assert(size == sizeof(rmt_symbol_word_t) * 25);
-    unsigned pixel = (unsigned)(uintptr_t)h - 1, green = 0;
+    unsigned pixel = (unsigned)(uintptr_t)h - 1;
     const rmt_symbol_word_t *symbols = data;
-    unsigned offset = pixel ? 0 : 8; /* external GRB, onboard RGB */
-    for (unsigned bit = 0; bit < 8; ++bit) green = (green << 1) | (symbols[offset + bit].duration0 == 16);
-    actual_green[pixel] = green;
+    for(unsigned color=0;color<3;color++) {
+        unsigned offset=8*(pixel&&color<2?1-color:color),value=0;
+        for(unsigned bit=0;bit<8;bit++)value=(value<<1)|(symbols[offset+bit].duration0==16);
+        actual_rgb[pixel][color]=value;
+    }
+    actual_green[pixel] = actual_rgb[pixel][1];
     ++sent[pixel];
     return ESP_OK;
 }
@@ -197,7 +202,93 @@ void vTaskDelay(unsigned ms)
     case 18: {
         status_led_snapshot_t led; status_led_get(&led);
         assert(!strcmp(led.state, "motion_fault") && led.red == BOARD_STATUS_LED_MAX_BRIGHTNESS);
-        longjmp(finished, 1);
+        s_pixels[1].ready=true;test_group.protection.latched=false;
+        test_group.battery_valid=true;test_group.cell_v[0]=test_group.cell_v[1]=4.1f;
+        servo_reason="motion_complete";clock_us=4000000;
+        return;
+    }
+    case 19:
+        assert(actual_rgb[0][0]==0&&actual_rgb[0][1]==102&&actual_rgb[0][2]==0);
+        assert(actual_rgb[1][0]==102&&actual_rgb[1][1]==102&&actual_rgb[1][2]==102);
+        servo_reason="motion_manual_stop";
+        break;
+    case 20:
+        assert(actual_rgb[1][0]==0&&actual_rgb[1][1]==0&&actual_rgb[1][2]==102);
+        servo_busy=test_group.enabled=true;
+        break;
+    case 21:
+        assert(actual_rgb[1][0]==51&&actual_rgb[1][1]==0&&actual_rgb[1][2]==102);
+        test_motion.active=true;test_motion.session_id=1;test_motion.end_ms=60000;test_motion.phase_rad=0;
+        break;
+    case 22:
+        assert(actual_rgb[1][0]==0&&actual_rgb[1][1]==102&&actual_rgb[1][2]==102);
+        test_motion.phase_rad=4;
+        break;
+    case 23:
+        assert(actual_rgb[1][1]==20&&actual_rgb[1][2]==20);
+        test_motion.config.stabilize=true;clock_us=6000000;
+        return;
+    case 24:
+        assert(actual_rgb[1][0]==0&&actual_rgb[1][1]==102&&actual_rgb[1][2]==0);
+        clock_us=6350000;
+        return;
+    case 25:
+        assert(actual_rgb[1][0]==0&&actual_rgb[1][1]==0&&actual_rgb[1][2]==0);
+        test_motion.config.autonomous=true;clock_us=7000000;
+        return;
+    case 26:
+        assert(actual_rgb[1][1]==102&&!actual_rgb[1][0]&&!actual_rgb[1][2]);
+        status_led_network_changed(false);clock_us=7350000;
+        return;
+    case 27:
+        assert(actual_rgb[1][1]==102); /* Second green flash, independent of network. */
+        status_led_network_changed(true);clock_us=7500000;
+        return;
+    case 28:
+        assert(!actual_rgb[1][1]);
+        test_motion.saturated=true;clock_us=8000000;
+        return;
+    case 29:
+        assert(actual_rgb[1][0]==102&&actual_rgb[1][1]==102&&!actual_rgb[1][2]);
+        test_motion.saturated=false;clock_us=8350000;
+        return;
+    case 30: {
+        status_led_snapshot_t led;status_led_get(&led);
+        assert(!strcmp(led.state,"motion_limited")&&!actual_rgb[1][0]);
+        clock_us=9000000;return;
+    }
+    case 31: {
+        status_led_snapshot_t led;status_led_get(&led);
+        assert(!strcmp(led.state,"autonomous_stabilize")&&actual_rgb[1][1]==102&&!actual_rgb[1][0]);
+        test_motion.end_ms=12000;return;
+    }
+    case 32: {
+        status_led_snapshot_t led;status_led_get(&led);
+        assert(!strcmp(led.state,"motion_finishing")&&actual_rgb[1][0]==102&&actual_rgb[1][1]==102);
+        test_group.protection.latched=true;clock_us=9600000;return;
+    }
+    case 33:
+        assert(actual_rgb[1][0]==102&&!actual_rgb[1][1]&&!actual_rgb[1][2]);
+        assert(status_led_test_command(STATUS_LED_TEST_BOTH,2,1000)==ESP_ERR_INVALID_STATE);
+        test_group.protection.latched=false;test_motion.active=false;servo_busy=test_group.enabled=false;
+        servo_reason="motion_imu_busy";
+        break;
+    case 34:
+        assert(actual_rgb[1][0]==102&&!actual_rgb[1][1]);
+        assert(status_led_test_command(STATUS_LED_TEST_BOTH,2,1000)==ESP_ERR_INVALID_STATE);
+        servo_reason=NULL;ota_busy=true;clock_us=10000000;return;
+    case 35:
+        assert(actual_rgb[1][0]==102&&actual_rgb[1][1]==102&&actual_rgb[1][2]==102);
+        clock_us=10250000;return;
+    case 36:
+        assert(!actual_rgb[1][0]&&!actual_rgb[1][1]&&!actual_rgb[1][2]);
+        ota_busy=false;servo_reason="motion_complete";clock_us=12000000;return;
+    case 37: {
+        status_led_snapshot_t led;status_led_get(&led);
+        assert(!strcmp(led.state,"motion_complete"));
+        assert(actual_rgb[0][0]==0&&actual_rgb[0][1]==102&&actual_rgb[0][2]==0);
+        assert(status_led_test_command(STATUS_LED_TEST_BOTH,2,1000)==ESP_OK);
+        longjmp(finished,1);
     }
     default: assert(false);
     }
@@ -209,6 +300,6 @@ int main(void)
     assert(status_led_start() == ESP_OK);
     assert(status_led_test_command(STATUS_LED_TEST_BOTH, 2, 1000) == ESP_ERR_INVALID_STATE);
     if (!setjmp(finished)) owner_task(NULL);
-    puts("LED owner: legacy/fast actual RGB/GRB levels, 2/5/50 ms schedule, lease expiry, OTA/servo/IMU exits, restore and driver readiness passed");
+    puts("LED owner: RGB/GRB output for every movement state, independent battery, 1s limit display, autonomous network independence, fault/OTA precedence, optical interlocks and legacy optical timing passed");
     return 0;
 }

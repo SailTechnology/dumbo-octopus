@@ -8,6 +8,7 @@
 #include "debug_console.h"
 #include "peripheral_probe.h"
 #include "status_led.h"
+#include "status_led_policy.h"
 #include "status_led_test_http.h"
 #include "power_monitor.h"
 #include "navigation.h"
@@ -874,6 +875,7 @@ static esp_err_t status_get(httpd_req_t *req)
     cJSON_AddStringToObject(led_status, "battery_state", leds.battery_state?leds.battery_state:"battery_unknown");
     cJSON_AddStringToObject(led_status, "onboard_role", "battery");
     cJSON_AddStringToObject(led_status, "external_role", "movement");
+    cJSON_AddNumberToObject(led_status, "movement_policy_version", MOVEMENT_LED_POLICY_VERSION);
     cJSON *small=cJSON_AddArrayToObject(led_status,"onboard_rgb");
     cJSON *large=cJSON_AddArrayToObject(led_status,"external_rgb");
     for(unsigned i=0;i<3;i++) {

@@ -35,6 +35,7 @@ static bool s_task_ready;
 static status_led_test_snapshot_t s_test = {
     .mode = STATUS_LED_TEST_RESTORE, .reason = "not_started"
 };
+static bool identity_ok(const peripheral_id_result_t *device);
 
 static const char *test_busy_reason(void)
 {
@@ -43,8 +44,12 @@ static const char *test_busy_reason(void)
     servo_test_get(&servo);
     servo_group_snapshot_t group;
     servo_group_get(&group);
-    if (group.low_battery || group.protection.latched) return "power_protection";
+    if (group.low_battery || group.protection.latched || group.shutdown_requested) return "power_protection";
     if (servo.enabled) return "servo_busy";
+    if (movement_fault_reason(servo.reason)) return "motion_fault";
+    peripheral_probe_result_t peripherals; peripheral_probe_get(&peripherals);
+    if(peripherals.complete && (!identity_ok(&peripherals.imu) ||
+       !identity_ok(&peripherals.ina[0]) || !identity_ok(&peripherals.ina[1])))return "peripheral_fault";
     navigation_snapshot_t nav;
     navigation_get(&nav);
     if (nav.recording || nav.calibrating || nav.accel_calibrating) return "imu_busy";
@@ -204,6 +209,8 @@ static void status_task(void *argument)
     uint32_t errors = 0;
     uint8_t previous_rgb[2][3] = {{255, 255, 255}, {255, 255, 255}};
     uint32_t previous_command = 0;
+    uint32_t indicator_session = 0;
+    uint64_t limited_until_ms = 0;
     while (true) {
         int64_t now_us = esp_timer_get_time();
         uint64_t now = now_us / 1000;
@@ -232,13 +239,18 @@ static void status_task(void *argument)
         servo_group_snapshot_t group; servo_group_get(&group);
         servo_test_snapshot_t servo; servo_test_get(&servo);
         motion_snapshot_t motion; servo_motion_get(&motion);
+        if(!motion.active || motion.session_id!=indicator_session)limited_until_ms=0;
+        indicator_session=motion.session_id;
+        if(motion.active && motion.saturated)limited_until_ms=now+1000;
         status_indicator_t battery=battery_indicator(group.battery_valid,group.cell_v[0],group.cell_v[1],now,BOARD_STATUS_LED_MAX_BRIGHTNESS);
         bool fault=group.protection.latched || group.shutdown_requested ||
             (peripherals.complete && (!identity_ok(&peripherals.imu) || !identity_ok(&peripherals.ina[0]) || !identity_ok(&peripherals.ina[1]))) ||
-            (servo.reason && strcmp(servo.reason,"fault_reset") && (strstr(servo.reason,"error") || strstr(servo.reason,"timeout") ||
-             strstr(servo.reason,"stale") || strstr(servo.reason,"fault") || strstr(servo.reason,"tilt_limit") || strstr(servo.reason,"lease_expired")));
-        status_indicator_t movement=movement_indicator(fault,ota_update_is_busy(),group.enabled,
-            motion.active,motion.config.stabilize,motion.phase_rad,now,BOARD_STATUS_LED_MAX_BRIGHTNESS);
+            movement_fault_reason(servo.reason);
+        const movement_status_t movement_status={.fault=fault,.ota=ota_update_is_busy(),.enabled=group.enabled,
+            .generator=motion.active,.stabilize=motion.config.stabilize,.autonomous=motion.config.autonomous,
+            .saturated=motion.active && now<limited_until_ms,.phase_rad=motion.phase_rad,
+            .remaining_ms=motion.end_ms>now?motion.end_ms-now:0,.stop_reason=servo.reason};
+        status_indicator_t movement=movement_indicator(&movement_status,now,BOARD_STATUS_LED_MAX_BRIGHTNESS);
         const char *state=movement.state;
         uint8_t red=movement.rgb[0],green=movement.rgb[1],blue=movement.rgb[2];
         if (test.active) {

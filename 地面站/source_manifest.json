@@ -1,7 +1,7 @@
 {
-  "version": "0.7.2",
+  "version": "0.7.3",
   "date": "2026-11-02",
-  "file_count": 70,
+  "file_count": 72,
   "files": [
     {
       "path": ".gitignore",
@@ -20,8 +20,8 @@
     },
     {
       "path": "README_运动试验.md",
-      "bytes": 12657,
-      "sha256": "460a112ffea85f6de28a741a0c04edea344d94d13b555eab762a0954d5dc8766"
+      "bytes": 14736,
+      "sha256": "4dba8788d36079ac04843a6e60adb4328bcd2ce7d5d4273857b0704f13a1a4f9"
     },
     {
       "path": "app.py",
@@ -41,7 +41,7 @@
     {
       "path": "core.py",
       "bytes": 26149,
-      "sha256": "b8e0f416252252899baac240433da0dfa14ed64a1e1b358f16dd8ad8692ff65a"
+      "sha256": "c723202aaec2352257652350e9ddb09cbbdb893fd2f3c3ddcb30df6f393d4c1c"
     },
     {
       "path": "engineering.py",
@@ -184,6 +184,11 @@
       "sha256": "b229b93508a52ff17f2ba46f5c2f51c91c3c07cc4f146bb96493a1731633ad25"
     },
     {
+      "path": "tools/test_motion_led_ui.cjs",
+      "bytes": 4257,
+      "sha256": "3a3e8f51aad84a046b2334f57bda865e4fc35307a080b3c231bc006f1a6e51e8"
+    },
+    {
       "path": "tools/test_motion_ui.cjs",
       "bytes": 11153,
       "sha256": "4836cf8c398d70adde60021511af1494f05ff8314cf62ee64fbefcb4caaad12b"
@@ -241,7 +246,7 @@
     {
       "path": "web/index.html",
       "bytes": 7005,
-      "sha256": "c92db9511b9202c9d65bd4837086298750b34219f0ea6bb1c1a9ef58abce65db"
+      "sha256": "83226afd7e21c93eb08e0f23165d3dbab7f3115a07582c4e83e0727d1e4c50ca"
     },
     {
       "path": "web/kinematics.json",
@@ -295,13 +300,13 @@
     },
     {
       "path": "web/motion.css",
-      "bytes": 3556,
-      "sha256": "4058e71e5ee53e2e578f5a63c4f37fd0a7f4663b34754f588a160cb5ccb9076b"
+      "bytes": 4045,
+      "sha256": "c18e7aa0778d57d55f04e4a30ddf89656ad92f45b80f546a51f9c2dc346a5355"
     },
     {
       "path": "web/motion.js",
-      "bytes": 24841,
-      "sha256": "fb68311ae33a79ccf04a355ca76098ff4885da046b462d836a5075ebed491d00"
+      "bytes": 26556,
+      "sha256": "8daf0cd086bf2790a6331a26aa067c1e7ae75645be026b2a073d71c3eb91ce0f"
     },
     {
       "path": "web/planner.js",
@@ -352,6 +357,11 @@
       "path": "检查记录/2026-11-02/变频版发布记录.md",
       "bytes": 2459,
       "sha256": "65336ab0b5ae9e2be6f92a0b2811031ffcc01fbca214f69ba13ed484ec83091f"
+    },
+    {
+      "path": "检查记录/2026-11-02/大灯状态版发布记录.md",
+      "bytes": 2124,
+      "sha256": "a40991b79a3464270590567a6891f293c34bee56e3df518557cdade5655558a7"
     }
   ]
 }
