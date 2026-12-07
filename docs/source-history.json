@@ -8830,6 +8830,86 @@
           "sha256": "8707de2d1fe42f2162c47d75f6723c2c77046331c38f6ae8208be0751ab92a9d"
         }
       ]
+    },
+    {
+      "component": "controller",
+      "version": "0.9.3",
+      "source": "local-evidence/dumbo-controller/pool-evidence-before-20261122",
+      "destination": "history/partial/controller/v0.9.3-f1b9d6a3",
+      "scope": "partial_backup_not_buildable",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 300,
+          "sha256": "b7509d6c6c43d470f054eccba63e0a1423020b5e6d63b897381365443bac8395"
+        },
+        {
+          "path": "app.py",
+          "bytes": 63259,
+          "sha256": "cdf75572fc5f60611a27459a10c00381a7e74263bede147035f6d7d2b0fb7bb8"
+        },
+        {
+          "path": "app_main.c",
+          "bytes": 3475,
+          "sha256": "598a07c1929d64ee0b6e50526a1bdd6d299e1e54e0a0230368a3caaa7c2384cb"
+        },
+        {
+          "path": "debug_console.c",
+          "bytes": 60567,
+          "sha256": "e4c2ad05aba54614dfd390808e97ddb15fd5911b253b74e35a1af3892ec47579"
+        },
+        {
+          "path": "pool-test.js",
+          "bytes": 14989,
+          "sha256": "5e7a71fc2d7a5c7b1bc4e470de8745b5fe73fc4f7a557b02ebe217930938d380"
+        },
+        {
+          "path": "pool_sample.c",
+          "bytes": 14547,
+          "sha256": "cad0a15f1b563631a416d33eb70a5e0e65c6ce06607983d4c272216be97844b9"
+        },
+        {
+          "path": "pool_sample.h",
+          "bytes": 462,
+          "sha256": "1a81772973f6da12772dbcbfdd529be260e9388b6292e87182233d5aac969333"
+        },
+        {
+          "path": "pool_sample.py",
+          "bytes": 17188,
+          "sha256": "7f83d9f0d65c08c34a8914acd5f5dccc6d4237916b3baeb1a1858ad7a5d6cc90"
+        },
+        {
+          "path": "pool_sample_state.h",
+          "bytes": 3275,
+          "sha256": "766d2437ca6229ed2fa58fd912d3965215f2dc3842cb7a7568610ea0743dec86"
+        },
+        {
+          "path": "status_led.c",
+          "bytes": 15951,
+          "sha256": "a2f6080f9d39c8fdc79e230431fe53176569cd3833e47f213a2dffa074e101e6"
+        },
+        {
+          "path": "test_pool_sample.py",
+          "bytes": 11712,
+          "sha256": "799293b7aa5b67152f1bae606d20b800c094742803d5ee5574f4fd01114a703c"
+        },
+        {
+          "path": "test_pool_sample_state.c",
+          "bytes": 3420,
+          "sha256": "906128224a120b02691b72d3a49ce4b6e1eeeea4712d3546bcb83a75fa62cbad"
+        },
+        {
+          "path": "test_pool_sample_ui.cjs",
+          "bytes": 3521,
+          "sha256": "26f27cbd092f826fbebfe9264d9bb7c91b3d56b66f839a15c5832fdbe32e0fae"
+        },
+        {
+          "path": "六灯联动采样_池边操作.md",
+          "bytes": 5423,
+          "sha256": "9ed22bcdb02614c181429475d46e609cf27d7a8ab5cb52bd7a5f1be5697c9ace"
+        }
+      ]
     }
   ]
 }
