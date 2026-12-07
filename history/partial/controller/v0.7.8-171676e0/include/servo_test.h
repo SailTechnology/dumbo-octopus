@@ -1,0 +1,61 @@
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+#include "esp_err.h"
+#include "servo_current_guard.h"
+#include "motion_control.h"
+
+/* S4 remains the default for legacy clients and idle current sampling. */
+#define SERVO_TEST_INDEX 4
+#define SERVO_TEST_MIN_US 0
+#define SERVO_TEST_MAX_US 4096
+#define SERVO_TEST_CENTER_US 1500
+#define SERVO_TEST_MAX_LEASE_MS 1500
+/* Legacy S4 targets retain their original range. Five-servo commissioning is bounded separately. */
+#define SERVO_GROUP_MIN_US 0
+#define SERVO_GROUP_MAX_US 4096
+#define SERVO_SUPPLY_SHUTDOWN_V 7.2f
+
+typedef struct {
+    bool ready, enabled, locked_out, policy_selftest_passed;
+    uint8_t servo;
+    uint16_t pulse_us, target_us;
+    uint32_t accepted_commands, stops;
+    uint64_t updated_ms, deadline_ms, session_deadline_ms;
+    float bus_v, current_a;
+    const char *reason;
+    esp_err_t last_error;
+} servo_test_snapshot_t;
+
+typedef struct {
+    bool ready, enabled, group_active;
+    bool low_battery, shutdown_requested, battery_valid, external_supply_mode, supply_valid;
+    float pack_v, cell_v[2];
+    uint16_t pulse_us[5];
+    uint64_t updated_ms, deadline_ms;
+    uint32_t accepted_commands;
+    servo_current_guard_t protection;
+} servo_group_snapshot_t;
+
+esp_err_t servo_test_start(void);
+esp_err_t servo_test_command(bool enable, unsigned int pulse_us, unsigned int lease_ms);
+esp_err_t servo_test_command_channel(unsigned int index, bool enable, unsigned int pulse_us, unsigned int lease_ms);
+void servo_test_stop(const char *reason);
+void servo_test_lock_out(bool locked);
+void servo_test_get(servo_test_snapshot_t *snapshot);
+void servo_group_get(servo_group_snapshot_t *snapshot);
+esp_err_t servo_group_command(bool enable, const uint16_t pulse_us[5], unsigned int lease_ms);
+esp_err_t servo_group_configure(const float limits[5], unsigned int hold_ms);
+esp_err_t servo_group_reset_fault(void);
+esp_err_t servo_group_set_external_supply(bool enabled);
+
+void servo_motion_get(motion_snapshot_t *snapshot);
+esp_err_t servo_motion_start(const motion_config_t *config);
+esp_err_t servo_motion_refresh(uint32_t session_id);
+esp_err_t servo_motion_set_frequency(uint32_t session_id, float target_hz);
+
+/* Exclusive, bounded ownership for the S4 UART bench transaction. */
+esp_err_t servo_test_claim_gpio8(void);
+esp_err_t servo_test_release_gpio8(void);
+esp_err_t servo_test_claim_channel(unsigned int index);
+esp_err_t servo_test_release_channel(unsigned int index);

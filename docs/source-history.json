@@ -8400,6 +8400,61 @@
           "sha256": "8ec1546d77cc8e7acbdeff16d0b98820780fd3513d770467e65837c2f7e8ab16"
         }
       ]
+    },
+    {
+      "component": "controller",
+      "version": "0.7.8",
+      "source": "project/outputs/supply_diagnosis_20261103/before/firmware/controller",
+      "destination": "history/partial/controller/v0.7.8-171676e0",
+      "scope": "partial_backup_not_buildable",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 300,
+          "sha256": "f1209ea3c7067ab37110e05296c5198225dfe387ae055ea5e739f60f558d81aa"
+        },
+        {
+          "path": "include/motion_control.h",
+          "bytes": 7815,
+          "sha256": "1d620834c5152f27d5e95cc612ab5148e43b422185f18afda4f208fe149aaded"
+        },
+        {
+          "path": "include/servo_test.h",
+          "bytes": 2514,
+          "sha256": "adfe9cce8674c2f13cdfa0f1bd5a4a94cf456b1b3e1e91de4efef8700c811efc"
+        },
+        {
+          "path": "main/debug_console.c",
+          "bytes": 61599,
+          "sha256": "7584a0f0d1452afb7416ea2d8b7e861e5b13da3bda77cd2353b7a4211eaa9a3f"
+        },
+        {
+          "path": "main/motion_http.c",
+          "bytes": 10395,
+          "sha256": "718530e05e8ec8ef61e0eee085791efe6b6320c863b01c1547688610786342d8"
+        },
+        {
+          "path": "main/servo_test.c",
+          "bytes": 22736,
+          "sha256": "39d8e71f9efc581c6915940984e5592eb097055a6a0c047de48b3ad26da3cd45"
+        },
+        {
+          "path": "tests/test_motion_frequency.c",
+          "bytes": 1451,
+          "sha256": "ff722bea148af9d1263a8cd2712425a793938862b01926ed1f4cae1d47658e3d"
+        },
+        {
+          "path": "tests/test_motion_trace.c",
+          "bytes": 1764,
+          "sha256": "5cf99ad26a848b34e8f80603f81d38cff4bc2e76b83a0d352159f8b42db043bf"
+        },
+        {
+          "path": "tests/test_servo_group_runtime.c",
+          "bytes": 10972,
+          "sha256": "55f5f01a88e12b0043370ac47e1eac53d787638760161d2c831127ca883df7be"
+        }
+      ]
     }
   ]
 }
