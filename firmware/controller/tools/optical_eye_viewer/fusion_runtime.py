@@ -29,6 +29,7 @@ class FusionRuntime:
         self.record_root = Path(record_root or RECORD_ROOT)
         self.config = self.adapter = self.engine = None
         self.config_hash = None
+        self.run_id = None
         self.config_error = '尚未载入眼—IMU外参、方向标定和初始状态'
         self.armed = self.initializing = False
         self.pending = deque(maxlen=128)
@@ -45,6 +46,7 @@ class FusionRuntime:
         self.record_counts = {}
         self.last_record = None
         self.hardware_metadata = {}
+        self.stream_requested_until = 0.0
 
     def initialize_synthetic(self, config):
         """Use the production ingestion path in a transport-free offline instance.
@@ -63,6 +65,7 @@ class FusionRuntime:
         self.engine.initialize(**{k:initial[k] for k in
             ('time_s','epoch','p_m','v_mps','q_wxyz','bg_rps','ba_mps2','covariance_std')})
         self.armed, self.initializing = True, False
+        self.run_id = uuid.uuid4().hex
         self.runtime_error = ''
 
     def configure(self, data):
@@ -120,6 +123,7 @@ class FusionRuntime:
                 raise RuntimeError('完整IMU数据流或时基尚未就绪')
             self.engine = InertialFusion(FusionConfig.from_dict(cfg['fusion']))
             self.armed = self.initializing = True
+            self.run_id = uuid.uuid4().hex
             self.pending.clear()
             self.last_engine = None
             self.runtime_error = ''
@@ -252,6 +256,18 @@ class FusionRuntime:
     def start_recording(self, duration_s=None):
         if duration_s is not None and (isinstance(duration_s, bool) or not isinstance(duration_s, (int, float)) or not 5 <= duration_s <= 120):
             raise ValueError('记录时长应为5～120秒')
+        # Raw acquisition is idle until configuration or an explicit recording
+        # request needs it. Warm the real stream before opening a record file.
+        with self.lock:
+            ready = self.stream.get('supported') and time.monotonic()-self.last_received <= .5
+            if not ready:
+                self.stream_requested_until = time.monotonic()+4
+        if not ready and not self.offline:
+            deadline = time.monotonic()+3
+            while time.monotonic()<deadline and not self.monitor.stop.wait(.02):
+                with self.lock:
+                    if self.stream.get('supported') and time.monotonic()-self.last_received <= .5:
+                        break
         # Keep the sole lock ordering monitor -> fusion. In particular, never
         # fetch monitor metadata while holding self.lock: viewer workers feed
         # eye frames while holding monitor.lock and could deadlock with that.
@@ -341,7 +357,8 @@ class FusionRuntime:
                 'max_bearing_residual_deg': math.degrees((self.config or {}).get('fusion', {}).get('max_bearing_residual_rad', math.pi)),
                 'optical_gates': {eye_id: {key: opt['gates'][key] for key in ('minimum_amplitude_v','minimum_amplitude_snr')}
                                   for eye_id,opt in (self.config or {}).get('optical',{}).get('eyes',{}).items()},
-                'active': self.armed, 'initializing': self.initializing, 'estimate': estimate,
+                'active': self.armed, 'run_id': self.run_id if self.armed else None,
+                'initializing': self.initializing, 'estimate': estimate,
                 'stream': copy.deepcopy(self.stream), 'imu_age_s': age, 'imu_samples_received': self.samples_received,
                 'observation_update': copy.deepcopy(self.observation_result), 'error': self.runtime_error,
                 'recording': self.record_file is not None,
@@ -351,7 +368,7 @@ class FusionRuntime:
                 'record_stop_mode': 'manual' if not self.record_deadline else 'timed',
                 'record_counts': dict(self.record_counts), 'last_record': self.last_record}
 
-    def run(self):
+    def run(self, *, stream_when_configured=True):
         if self.offline:
             raise RuntimeError('离线实例没有设备传输线程')
         from joint_capture import JointCaptureClient
@@ -360,6 +377,16 @@ class FusionRuntime:
         try:
             while not self.monitor.stop.is_set():
                 started = time.monotonic()
+                with self.lock:
+                    needed = ((stream_when_configured and self.config is not None) or
+                              self.armed or self.initializing or
+                              self.record_file is not None or started < self.stream_requested_until)
+                if not needed:
+                    if client is not None:
+                        client.close()
+                        client, session = None, None
+                    self.monitor.stop.wait(.1)
+                    continue
                 with self.monitor.lock:
                     identity = (self.monitor.url, self.monitor.generation)
                 try:

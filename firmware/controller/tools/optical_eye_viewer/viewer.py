@@ -124,6 +124,11 @@ class Monitor:
         self.wake.set()
 
     def get(self, url, endpoint):
+        if hasattr(self,'transport'):
+            started=time.monotonic()
+            result=self.transport(url,endpoint,timeout=1)
+            self.last_request_ms=(time.monotonic()-started)*1000
+            return result
         parsed = urllib.parse.urlsplit(url)
         started = time.monotonic()
         # Reuse one board socket. urllib's default close-after-request behavior
@@ -266,8 +271,8 @@ class Monitor:
             self.stop.wait(max(0, config['update_interval_ms']/1000 - (time.monotonic() - started)))
 
     def run_aux(self):
-        # Optional metadata/IMU has its own socket and worker. Its timeout must
-        # never prevent optical frames from being collected.
+        # Embedded mode shares the prioritized board transport. Standalone
+        # mode keeps its own bounded auxiliary connection.
         connection, connection_url = None, None
         next_led = next_imu = 0.0
         while not self.stop.is_set():
@@ -278,18 +283,19 @@ class Monitor:
                     continue
                 failed = False
                 try:
-                    if connection is None or connection_url != url:
-                        if connection is not None:
-                            connection.close()
-                        parsed = urllib.parse.urlsplit(url)
-                        connection = http.client.HTTPConnection(parsed.hostname, parsed.port or 80, timeout=.6)
-                        connection_url = url
-                    connection.request('GET', endpoint, headers={'Connection':'keep-alive'})
-                    response = connection.getresponse()
-                    payload = response.read()
-                    if response.status != 200:
-                        raise ValueError('auxiliary interface unavailable')
-                    data = json.loads(payload)
+                    if hasattr(self,'transport'):
+                        data=self.transport(url,endpoint,timeout=1)
+                    else:
+                        if connection is None or connection_url != url:
+                            if connection is not None:connection.close()
+                            parsed = urllib.parse.urlsplit(url)
+                            connection = http.client.HTTPConnection(parsed.hostname, parsed.port or 80, timeout=.6)
+                            connection_url = url
+                        connection.request('GET', endpoint, headers={'Connection':'keep-alive'})
+                        response = connection.getresponse()
+                        payload = response.read()
+                        if response.status != 200:raise ValueError('auxiliary interface unavailable')
+                        data = json.loads(payload)
                     if not isinstance(data, dict):
                         raise ValueError('invalid auxiliary response')
                     received = time.monotonic()
@@ -316,7 +322,7 @@ class Monitor:
                             imu_now = (data.get('updated_ms',0)+max(0,data.get('age_ms',0)))/1000
                             previous = self.board_time_anchor+max(0,received-self.board_time_received) if self.board_time_received else 0
                             self.board_time_anchor, self.board_time_received = max(previous,imu_now), received
-                except (OSError, ValueError, TypeError, KeyError, http.client.HTTPException):
+                except (OSError, RuntimeError, ValueError, TypeError, KeyError, http.client.HTTPException):
                     failed = True
                     if connection is not None:
                         connection.close()
@@ -328,9 +334,9 @@ class Monitor:
                             else:
                                 self.code_config = {**self.code_config,'valid':False,'reason':'metadata_stale'}
                 if endpoint == '/api/led-test':
-                    next_led = time.monotonic()+(1.0 if failed else .4)
+                    next_led = time.monotonic()+(2.0 if failed or hasattr(self,'transport') else .4)
                 else:
-                    next_imu = time.monotonic()+(1.0 if failed else .15)
+                    next_imu = time.monotonic()+(1.0 if failed else .25 if hasattr(self,'transport') else .15)
             self.stop.wait(.04)
         if connection is not None:
             connection.close()
@@ -349,7 +355,8 @@ class Monitor:
                     next_status = next_eyes = 0
             try:
                 if started >= next_status:
-                    status = self.get(url, "/api/status")
+                    status = self.status_provider() if hasattr(self,'status_provider') else None
+                    if status is None:status = self.get(url, "/api/status")
                     if self.device_id and status.get("device_id") != self.device_id:
                         raise ValueError("设备身份不匹配，请检查主板 IP 地址")
                     with self.lock:
@@ -376,11 +383,17 @@ class Monitor:
                         self.eyes = eyes
                         self.fusion.metadata('eye_metadata', eyes)
                         self.last_state = time.monotonic()
-                    next_eyes = time.monotonic() + .7
+                    next_eyes = time.monotonic() + (2 if hasattr(self,'transport') and not any(e.get('online') for e in eyes['eyes']) else .7)
+
+                if hasattr(self,'transport') and self.eyes and not any(e.get('online') for e in self.eyes['eyes']):
+                    self.last_ok=time.monotonic()
+                    self.wake.wait(.5);self.wake.clear()
+                    continue
 
                 with self.lock:
                     cursor = self.cursor
-                endpoint = f"/api/eyes/frames?after={cursor}&limit=64" if initialized else "/api/eyes/frames?limit=1"
+                batch_limit = max(1, min(128, int(self.eyes.get("frame_batch_max", 64))))
+                endpoint = f"/api/eyes/frames?after={cursor}&limit={batch_limit}" if initialized else "/api/eyes/frames?limit=1"
                 batch = self.get(url, endpoint)
                 with self.lock:
                     if session != self.generation:
@@ -427,7 +440,7 @@ class Monitor:
                     backlog = self.cursor < batch["latest_seq"]
                 if backlog:
                     continue
-            except (OSError, ValueError, KeyError, TypeError, IndexError, http.client.HTTPException) as error:
+            except (OSError, RuntimeError, ValueError, KeyError, TypeError, IndexError, http.client.HTTPException) as error:
                 with self.lock:
                     if session == self.generation:
                         self.error = str(error)
@@ -527,7 +540,7 @@ class Monitor:
 class ViewerServer(ThreadingHTTPServer):
     # Windows SO_REUSEADDR permits multiple listeners on the same port, which
     # can leave an older collector serving some clients after a second launch.
-    allow_reuse_address = False
+    allow_reuse_address = not hasattr(socket, 'SO_EXCLUSIVEADDRUSE')
 
     def server_bind(self):
         if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):

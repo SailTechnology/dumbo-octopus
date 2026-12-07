@@ -85,7 +85,74 @@
     "鳍_A圆耳_L_50x34_上月牙半柔性-1/鳍_A圆耳_L_50x34_上月牙碳骨架T1-1": "B1",
     "鳍_A圆耳_L_50x34_上月牙半柔性-2/鳍_A圆耳_L_50x34_上月牙碳骨架T1-1": "B2",
     "鳍_A圆耳_L_50x34_上月牙半柔性-1/鳍_A圆耳_L_50x34_上月牙_硅胶包覆-1": "B1",
-    "鳍_A圆耳_L_50x34_上月牙半柔性-2/鳍_A圆耳_L_50x34_上月牙_硅胶包覆-1": "B2"
+    "鳍_A圆耳_L_50x34_上月牙半柔性-2/鳍_A圆耳_L_50x34_上月牙_硅胶包覆-1": "B2",
+    "鳍片螺钉组_3xM2x5_薄平头估算-1": "B1",
+    "鳍片螺钉组_右_镜像-2": "B2",
+    "通用压片_20x4x2-1": "B1",
+    "通用压片_20x4x2-2": "B2"
   },
-  "nominal_us_per_deg": 11.11111111111111
+  "angle_mapping": "motion config: center_us + trim_us, pwm_half_span_us, direction; Roll +/-90 deg; Flap +/-flap_total_deg/2",
+  "attachment_binding_correction": {
+    "date": "2026-11-11",
+    "components": [
+      {
+        "name": "鳍片螺钉组_3xM2x5_薄平头估算-1",
+        "before": "base",
+        "after": "B1",
+        "fixture": "鳍片夹具-1",
+        "native_fixture_rotation_max_error": 5.551115123125783e-17,
+        "native_fixture_translation_difference_m": [
+          0.0,
+          0.0,
+          1.734723475976807e-18
+        ],
+        "previous_mechanical_model_joint": "B1",
+        "reason": "Fin screw shares the fixture transform and prior B-chain assignment"
+      },
+      {
+        "name": "鳍片螺钉组_右_镜像-2",
+        "before": "base",
+        "after": "B2",
+        "fixture": "鳍片夹具_右_6061_镜像-2",
+        "native_fixture_rotation_max_error": 4.718447854656915e-16,
+        "native_fixture_translation_difference_m": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "previous_mechanical_model_joint": "B2",
+        "reason": "Fin screw shares the fixture transform and prior B-chain assignment"
+      },
+      {
+        "name": "通用压片_20x4x2-1",
+        "before": "base",
+        "after": "B1",
+        "fixture": "鳍片夹具-1",
+        "native_fixture_rotation_max_error": 3.923944502659538e-15,
+        "native_fixture_translation_difference_m": [
+          -0.02018853917261719,
+          0.010398949318872863,
+          0.004821279823783068
+        ],
+        "previous_mechanical_model_joint": null,
+        "reason": "Fin clamp plate shares fixture orientation and occupies the same fin-root fastening region"
+      },
+      {
+        "name": "通用压片_20x4x2-2",
+        "before": "base",
+        "after": "B2",
+        "fixture": "鳍片夹具_右_6061_镜像-2",
+        "native_fixture_rotation_max_error": 0.0,
+        "native_fixture_translation_difference_m": [
+          0.01994403468290381,
+          0.01102049846699667,
+          0.003277818498034297
+        ],
+        "previous_mechanical_model_joint": null,
+        "reason": "Fin clamp plate shares fixture orientation and occupies the same fin-root fastening region"
+      }
+    ],
+    "previous_kinematics_sha256": "e2bbc494258d0c1388630e04ba127e90d87f6e0dad6c45e043ac7daaf12edbdb",
+    "CFD_results_from_previous_binding_not_recomputed": true
+  }
 }

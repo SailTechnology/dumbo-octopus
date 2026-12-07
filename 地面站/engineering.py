@@ -191,6 +191,29 @@ class EngineeringLibrary:
                 'settings': {'surface_z_m': 1.5}, 'research': scene,
                 'evidence': 'synthetic_not_hardware', 'geometry_only': True}
 
+    def _trace_path(self, key, recorded):
+        """Resolve registered archives after moving a project across platforms."""
+        folder = self.folder(key).resolve()
+        if not isinstance(recorded, str) or not recorded:
+            raise ValueError('存档轨迹路径无效')
+        path = Path(recorded).resolve()
+        if not path.is_relative_to(folder):
+            # Historical reports use absolute Windows paths. Rebase only an
+            # unambiguous outputs/<registered batch>/... suffix; keep the
+            # containment check after resolving symlinks.
+            parts = recorded.replace('\\', '/').split('/')
+            anchors = [i for i in range(len(parts)-1)
+                       if parts[i:i+2] == ['outputs', folder.name]]
+            if len(anchors) != 1 or '..' in parts:
+                raise ValueError('存档轨迹缺失或来源不符')
+            tail = parts[anchors[0]+2:]
+            if not tail or any(part in ('', '.') for part in tail):
+                raise ValueError('存档轨迹路径无效')
+            path = folder.joinpath(*tail).resolve()
+        if not path.is_relative_to(folder) or path.suffix != '.npz' or not path.is_file():
+            raise ValueError('存档轨迹缺失或来源不符')
+        return path
+
     def traces(self, key, rid):
         with self.lock:
             data = self._campaign(key)
@@ -202,10 +225,7 @@ class EngineeringLibrary:
             requests = []
             for row in paired:
                 record = self.loaded[key][2][row['id']]
-                path = Path(record['trace_path']).resolve()
-                # Only traces already referenced by the selected registered batch.
-                if not path.is_relative_to(self.folder(key).resolve()) or path.suffix != '.npz' or not path.is_file():
-                    raise ValueError('存档轨迹缺失或来源不符')
+                path = self._trace_path(key, record['trace_path'])
                 requests.append({'id': row['id'], 'path': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
             token = hashlib.sha256(json.dumps({'traces':requests,'metrics':data['sources']}, sort_keys=True).encode()).hexdigest()
             target = self.cache / (token + '.json')

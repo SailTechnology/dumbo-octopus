@@ -12,6 +12,9 @@ typedef int portMUX_TYPE;
 #define portENTER_CRITICAL(x) ((void)(x))
 #define portEXIT_CRITICAL(x) ((void)(x))
 #define pdTRUE 1
+#define pdPASS 1
+#define portMAX_DELAY 0xffffffffU
+#define pdMS_TO_TICKS(x) (x)
 typedef void *QueueHandle_t;
 typedef void *SemaphoreHandle_t;
 #define GPIO_NUM_8 8
@@ -48,7 +51,7 @@ typedef struct { bool recording, calibrating, accel_calibrating; } navigation_sn
 
 typedef struct httpd_req {
     size_t content_len, offset;
-    const char *body, *content_type;
+    const char *body, *content_type, *query;
     int status;
     char *response;
 } httpd_req_t;
@@ -66,6 +69,7 @@ bool ota_update_is_busy(void);
 void power_monitor_get(power_snapshot_t *p);
 void navigation_get(navigation_snapshot_t *n);
 void navigation_device_id(char id[13]);
+uint32_t navigation_board_boot_id(void);
 esp_err_t servo_test_claim_channel(unsigned index);
 esp_err_t servo_test_release_channel(unsigned index);
 esp_err_t servo_test_claim_gpio8(void);
@@ -76,6 +80,12 @@ int xSemaphoreTake(SemaphoreHandle_t semaphore, unsigned int ticks);
 void xSemaphoreGive(SemaphoreHandle_t semaphore);
 int xQueueReceive(QueueHandle_t queue, void *out, unsigned int ticks);
 int xQueueReset(QueueHandle_t queue);
+QueueHandle_t xQueueCreate(unsigned count,unsigned size);
+int xQueueSend(QueueHandle_t queue,const void *item,unsigned ticks);
+int xTaskCreate(void (*fn)(void *),const char *name,unsigned stack,void *arg,unsigned priority,void *handle);
+void vTaskDelete(void *task);
+int httpd_req_get_url_query_str(httpd_req_t *req,char *out,size_t size);
+int httpd_query_key_value(const char *query,const char *key,char *out,size_t size);
 
 esp_err_t gpio_set_direction(int pin, int mode);
 esp_err_t gpio_set_pull_mode(int pin, int mode);

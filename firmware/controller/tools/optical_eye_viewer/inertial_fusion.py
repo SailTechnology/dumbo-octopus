@@ -719,6 +719,13 @@ class InertialFusion:
         singular = np.linalg.svd(np.vstack(geometry_H), compute_uv=False) if geometry_H else np.zeros(0)
         threshold = max(singular[0]*1e-6, 1e-10) if len(singular) else 1e-10
         rank = int(np.count_nonzero(singular > threshold))
+        # Bearing sensitivity to a vertical translation after allowing arbitrary
+        # horizontal translation, conditional on the IMU attitude. Units: rad/m.
+        vertical_sensitivity = 0.
+        if geometry_H:
+            position_h = np.vstack(geometry_H)[:, :3]
+            xy, z = position_h[:, :2], position_h[:, 2]
+            vertical_sensitivity = float(np.linalg.norm(z - xy @ np.linalg.lstsq(xy, z, rcond=1e-6)[0]))
         time_span = max(measurement_times)-min(measurement_times) if measurement_times else None
         accepted_by_pair, rejected_by_pair = {}, {}
         for (eye_id, beacon_id), count in self._accepted_by_eye_beacon.items():
@@ -757,6 +764,7 @@ class InertialFusion:
                 "geometry_measurement_time_span_s": time_span,
                 "geometry_time_aligned": time_span is not None and time_span <= 1e-6,
                 "geometry_bearing_count": len(geometry_H),
+                "vertical_sensitivity_rad_m": vertical_sensitivity,
                 "geometry_rank_definition": "current_state_linearization_of_recent_valid_bearings",
                 "last_batch_pose_jacobian_rank": state.optical_rank,
                 "eye_quality": eye_quality,

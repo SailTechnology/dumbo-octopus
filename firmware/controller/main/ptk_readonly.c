@@ -1,3 +1,4 @@
+#include "movement_log.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,6 +12,7 @@
 #include "power_monitor.h"
 #include "navigation.h"
 #include "ota_update.h"
+#include "servo_profile.h"
 #include "driver/uart.h"
 #include "esp_rom_sys.h"
 #include "esp_timer.h"
@@ -28,6 +30,10 @@
 #define RX_CHUNKS 64U
 #define RX_FULL_THRESHOLD 8
 #define RX_TIMEOUT_SYMBOLS 3
+/* Bench S1 ACKs before it accepts another request. Keep RX/guards active
+ * through its save interval; do not resend a write or relax readback checks. */
+#define PTK_WRITE_SETTLE_US 200000
+#define PTK_MODE_SETTLE_US 200000
 _Static_assert(BOARD_SERVO_COUNT == 5 && BOARD_SERVO0_GPIO == 4 && BOARD_SERVO1_GPIO == 5 && BOARD_SERVO2_GPIO == 6 && BOARD_SERVO3_GPIO == 7 && BOARD_SERVO4_GPIO == 8, "PTK channel mapping must match S0..S4 GPIO4..8");
 
 static SemaphoreHandle_t s_mutex;
@@ -195,8 +201,10 @@ static bool collect_step(probe_t *p, step_result_t *s, QueueHandle_t events)
         const int64_t now = esp_timer_get_time();
         const bool quiet = !s->rx_size || now-p->start_us-s->last_rx_us >= PTK_REPLY_QUIET_US;
         classify_step(s);
+        const bool write_settled = s->request.expected != PTK_RESPONSE_WRITE_ACK ||
+            now-p->start_us-s->tx_release_us >= PTK_WRITE_SETTLE_US;
         if ((s->request.expected == PTK_RESPONSE_AF || s->request.expected == PTK_RESPONSE_WRITE_ACK) &&
-            s->response_valid && quiet) break;
+            s->response_valid && quiet && write_settled) break;
         if (now >= deadline && (quiet || now >= deadline+20000)) break;
         vTaskDelay(1);
     }
@@ -349,6 +357,14 @@ static void run_probe(probe_t *p)
     p->frame_error_monitor_enabled=true;
     p->error=uart_get_baudrate(PTK_UART,&p->actual_baud);
     if (p->error != ESP_OK) goto cleanup;
+    /* PWM preview can leave the servo in position-control mode. Keep the
+     * signal released high before the first UART request, while preserving
+     * OTA/ownership guards. A write must still pass both baseline reads. */
+    const int64_t mode_ready_us=esp_timer_get_time()+PTK_MODE_SETTLE_US;
+    while (esp_timer_get_time()<mode_ready_us) {
+        if (!check_guard(p)) goto cleanup;
+        vTaskDelay(1);
+    }
     /* This is the ONLY input flush, before the first request. Nothing is
      * flushed/reinitialized between block and AF or between AF registers. */
     p->error=uart_flush_input(PTK_UART);
@@ -481,19 +497,18 @@ static esp_err_t probe_get(httpd_req_t *req)
     return send_json(req,j);
 }
 
-static esp_err_t probe_post(httpd_req_t *req)
+typedef struct { int status; char *body; } ptk_response_t;
+static esp_err_t ptk_response_error(ptk_response_t *r,int code,const char *message)
+{ r->status=code;r->body=strdup(message);return r->body?ESP_OK:ESP_ERR_NO_MEM; }
+static esp_err_t ptk_response_status(ptk_response_t *r,const char *status)
+{ r->status=atoi(status);return ESP_OK; }
+static esp_err_t ptk_response_send(ptk_response_t *r,const char *body)
+{ r->body=strdup(body);return r->body?ESP_OK:ESP_ERR_NO_MEM; }
+static esp_err_t ptk_response_json(ptk_response_t *r,cJSON *json)
+{ if(!json)return ptk_response_error(r,500,"No memory");r->body=cJSON_PrintUnformatted(json);cJSON_Delete(json);return r->body?ESP_OK:ESP_ERR_NO_MEM; }
+
+static esp_err_t probe_post_execute(const char *body, ptk_response_t *req)
 {
-    char body[192],content_type[40]={0};
-    httpd_req_get_hdr_value_str(req,"Content-Type",content_type,sizeof(content_type));
-    if (strncmp(content_type,"application/json",16) || req->content_len<=0 || req->content_len>=sizeof(body))
-        return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Bounded JSON required");
-    size_t received=0;
-    while (received<req->content_len) {
-        int n=httpd_req_recv(req,body+received,req->content_len-received);
-        if (n<=0) return ESP_FAIL;
-        received+=n;
-    }
-    body[received]=0;
     cJSON *j=cJSON_ParseWithOpts(body,NULL,true);
     const char *action=cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(j,"action"));
     const cJSON *servo=cJSON_GetObjectItemCaseSensitive(j,"servo");
@@ -516,15 +531,16 @@ static esp_err_t probe_post(httpd_req_t *req)
     ptk_read_step_t plan[PTK_MAX_STEPS];
     const size_t count=valid ? ptk_make_read_plan(action,needs_reg ? (uint8_t)reg->valueint : 0,
                                                  (unsigned int)window_ms,plan) : 0;
+    movement_log_audit("ptk_request",j,valid?ESP_OK:ESP_ERR_INVALID_ARG);
     cJSON_Delete(j);
-    if (!count) return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"S0..S4; bounded read plan and whitelisted registers required");
+    if (!count) return ptk_response_error(req,HTTPD_400_BAD_REQUEST,"S0..S4; bounded read plan and whitelisted registers required");
     if (!s_mutex || !s_codec_ok || xSemaphoreTake(s_mutex,0)!=pdTRUE) {
-        httpd_resp_set_status(req,"503 Service Unavailable");
-        return httpd_resp_sendstr(req,"Probe unavailable");
+        ptk_response_status(req,"503 Service Unavailable");
+        return ptk_response_send(req,"Probe unavailable");
     }
     s_active_servo=(unsigned)selected;
     probe_t *p=calloc(1,sizeof(*p));
-    if (!p) { xSemaphoreGive(s_mutex); return httpd_resp_send_err(req,HTTPD_500_INTERNAL_SERVER_ERROR,"No memory"); }
+    if (!p) { xSemaphoreGive(s_mutex); return ptk_response_error(req,HTTPD_500_INTERNAL_SERVER_ERROR,"No memory"); }
     p->planned_steps=count; p->stop_bits=(unsigned int)stop_bits;
     for (size_t i=0; i<count; ++i) p->steps[i].request=plan[i];
     ++s_attempts; run_probe(p);
@@ -561,22 +577,12 @@ static esp_err_t probe_post(httpd_req_t *req)
     cJSON_AddNumberToObject(j,"bus_v_before",p->before.bus_v); cJSON_AddNumberToObject(j,"current_a_before",p->before.current_a);
     cJSON_AddNumberToObject(j,"bus_v_after",p->after.bus_v); cJSON_AddNumberToObject(j,"current_a_after",p->after.current_a);
     free(p); xSemaphoreGive(s_mutex);
-    return send_json(req,j);
+    return ptk_response_json(req,j);
 }
 
-static esp_err_t write_bench_post(httpd_req_t *req)
+
+static esp_err_t write_bench_post_execute(const char *body, ptk_response_t *req)
 {
-    char body[768],content_type[40]={0};
-    httpd_req_get_hdr_value_str(req,"Content-Type",content_type,sizeof(content_type));
-    if (strncmp(content_type,"application/json",16) || req->content_len<=0 || req->content_len>=sizeof(body))
-        return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Bounded JSON required");
-    size_t size=0;
-    while (size<req->content_len) {
-        const int n=httpd_req_recv(req,body+size,req->content_len-size);
-        if (n<=0) return ESP_FAIL;
-        size+=(size_t)n;
-    }
-    body[size]=0;
     cJSON *j=cJSON_ParseWithOpts(body,NULL,true);
     const cJSON *servo=cJSON_GetObjectItemCaseSensitive(j,"servo");
     const int selected = cJSON_IsNumber(servo) ? servo->valueint : -1;
@@ -611,14 +617,15 @@ static esp_err_t write_bench_post(httpd_req_t *req)
         valid=s_recovery_pending && selected==(int)s_recovery_servo && !delta;
         if (valid) memcpy(target,s_recovery_baseline,38);
     } else if (valid) valid=!s_recovery_pending && ptk_make_bench_target(expected,mode,delta,target);
+    movement_log_audit("ptk_request",j,valid?ESP_OK:ESP_ERR_INVALID_ARG);
     cJSON_Delete(j);
-    if (!valid) return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Selected-servo snapshot required; reapply or bounded neutral/gain cycle only");
+    if (!valid) return ptk_response_error(req,HTTPD_400_BAD_REQUEST,"Selected-servo snapshot required; reapply or bounded neutral/gain cycle only");
     if (!s_mutex || !s_codec_ok || xSemaphoreTake(s_mutex,0)!=pdTRUE) {
-        httpd_resp_set_status(req,"503 Service Unavailable");return httpd_resp_sendstr(req,"Probe unavailable");
+        ptk_response_status(req,"503 Service Unavailable");return ptk_response_send(req,"Probe unavailable");
     }
     s_active_servo=(unsigned)selected;
     probe_t *p=calloc(1,sizeof(*p));
-    if (!p) { xSemaphoreGive(s_mutex);return httpd_resp_send_err(req,HTTPD_500_INTERNAL_SERVER_ERROR,"No memory"); }
+    if (!p) { xSemaphoreGive(s_mutex);return ptk_response_error(req,HTTPD_500_INTERNAL_SERVER_ERROR,"No memory"); }
     p->write_mode=mode;p->stop_bits=1;
     memcpy(p->expected_block,expected,38);memcpy(p->target_block,target,38);
     ++s_attempts;run_probe(p);
@@ -641,8 +648,197 @@ static esp_err_t write_bench_post(httpd_req_t *req)
     cJSON_AddNumberToObject(j,"bus_v_before",p->before.bus_v);cJSON_AddNumberToObject(j,"bus_v_after",p->after.bus_v);
     cJSON *steps=cJSON_AddArrayToObject(j,"steps");
     for (size_t i=0;i<p->steps_run;++i) cJSON_AddItemToArray(steps,step_json(&p->steps[i]));
-    free(p);xSemaphoreGive(s_mutex);return send_json(req,j);
+    char log_detail[160];snprintf(log_detail,sizeof(log_detail),"S%u committed=%u verified=%u restored=%u reason=%s",s_active_servo,p->committed,p->target_verified,p->restored,p->reason?p->reason:"");
+    movement_log_event("ptk_write_result",log_detail,p->error==ESP_OK?p->restore_error:p->error);
+    free(p);xSemaphoreGive(s_mutex);return ptk_response_json(req,j);
 }
+
+typedef struct {uint32_t id;bool write,save_profile;unsigned servo;char body[768];} ptk_job_request_t;
+static QueueHandle_t s_jobs;
+static SemaphoreHandle_t s_job_lock;
+static struct {uint32_t id;unsigned servo;bool busy;int status;char *result;} s_job;
+
+void ptk_job_get_snapshot(ptk_job_snapshot_t *out)
+{
+    if(!out)return;
+    *out=(ptk_job_snapshot_t){.status="idle"};
+    if(!s_job_lock)return;
+    xSemaphoreTake(s_job_lock,portMAX_DELAY);
+    out->job_id=s_job.id;out->servo=s_job.servo;out->busy=s_job.busy;
+    out->status=!s_job.id?"idle":s_job.busy?"running":s_job.status==200?"done":"error";
+    xSemaphoreGive(s_job_lock);
+}
+
+static void ptk_job_execute(const ptk_job_request_t *job)
+{
+        ptk_response_t result={.status=200};
+        esp_err_t e=job->write?write_bench_post_execute(job->body,&result):probe_post_execute(job->body,&result);
+        cJSON *parsed=result.body?cJSON_Parse(result.body):NULL;
+        bool accepted=cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(parsed,"accepted"));
+        if(e==ESP_OK && result.status==200 && !accepted)result.status=409;
+        if(e==ESP_OK && result.status==200 && job->save_profile){
+            const cJSON *frame_source=parsed;
+            if(job->write){
+                const cJSON *steps=cJSON_GetObjectItemCaseSensitive(parsed,"steps");
+                int count=cJSON_GetArraySize(steps);
+                frame_source=count>0?cJSON_GetArrayItem(steps,count-1):NULL;
+            }
+            const char *frame=cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(frame_source,"response_hex"));
+            char compact[77];size_t n=0;
+            if(frame)for(const char *p=frame;*p && n<sizeof(compact)-1;p++)if(*p!=' ')compact[n++]=*p;
+            compact[n]=0;
+            esp_err_t save=servo_profile_save_frame(job->servo,compact);
+            cJSON_AddBoolToObject(parsed,"profile_saved",save==ESP_OK);
+            cJSON_AddStringToObject(parsed,"profile_error",esp_err_to_name(save));
+            if(save!=ESP_OK)result.status=500;
+            cJSON_free(result.body);result.body=cJSON_PrintUnformatted(parsed);
+            if(!result.body)result.status=500;
+        }
+        cJSON_Delete(parsed);
+        xSemaphoreTake(s_job_lock,portMAX_DELAY);
+        if(s_job.id==job->id){s_job.result=result.body;s_job.status=e==ESP_OK?result.status:500;s_job.busy=false;}
+        else free(result.body);
+        xSemaphoreGive(s_job_lock);
+}
+static void ptk_job_worker(void *arg)
+{
+    (void)arg;ptk_job_request_t job;
+    for(;;)if(xQueueReceive(s_jobs,&job,portMAX_DELAY)==pdTRUE)ptk_job_execute(&job);
+}
+
+static esp_err_t ptk_read_body(httpd_req_t *req,char *body,size_t capacity)
+{
+    char type[40]={0};httpd_req_get_hdr_value_str(req,"Content-Type",type,sizeof(type));
+    if(strncmp(type,"application/json",16)||req->content_len<=0||req->content_len>=capacity)return ESP_ERR_INVALID_ARG;
+    size_t n=0;while(n<req->content_len){int got=httpd_req_recv(req,body+n,req->content_len-n);if(got<=0)return ESP_FAIL;n+=got;}
+    body[n]=0;return ESP_OK;
+}
+static esp_err_t ptk_send_response(httpd_req_t *req,ptk_response_t *r)
+{
+    if(r->status!=200){char status[32];snprintf(status,sizeof(status),"%d %s",r->status,r->status==400?"Bad Request":"Service Unavailable");httpd_resp_set_status(req,status);}
+    httpd_resp_set_type(req,"application/json");
+    esp_err_t e=httpd_resp_sendstr(req,r->body?r->body:"{}");free(r->body);return e;
+}
+static bool ptk_enqueue(ptk_job_request_t *job)
+{
+    if(!s_job_lock || !s_jobs)return false;
+    xSemaphoreTake(s_job_lock,portMAX_DELAY);
+    if(s_job.busy){xSemaphoreGive(s_job_lock);return false;}
+    free(s_job.result);s_job.result=NULL;s_job.id++;if(!s_job.id)s_job.id++;
+    job->id=s_job.id;s_job.servo=job->servo;s_job.busy=true;s_job.status=0;
+    if(xQueueSend(s_jobs,job,0)!=pdTRUE){s_job.busy=false;xSemaphoreGive(s_job_lock);return false;}
+    xSemaphoreGive(s_job_lock);return true;
+}
+static esp_err_t ptk_legacy_submit(httpd_req_t *req,bool write)
+{
+    ptk_job_request_t job={.write=write};
+    if(ptk_read_body(req,job.body,write?sizeof(job.body):192)!=ESP_OK)
+        return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Bounded JSON required");
+    if(!ptk_enqueue(&job)){httpd_resp_set_status(req,"503 Service Unavailable");return httpd_resp_sendstr(req,"Probe unavailable");}
+    for(;;){
+        xSemaphoreTake(s_job_lock,portMAX_DELAY);
+        if(!s_job.busy && s_job.id==job.id){
+            ptk_response_t r={.status=s_job.status,.body=s_job.result};s_job.result=NULL;
+            /* Legacy endpoints historically return transaction failure details in HTTP 200. */
+            if(r.status==409)r.status=200;
+            xSemaphoreGive(s_job_lock);return ptk_send_response(req,&r);
+        }
+        xSemaphoreGive(s_job_lock);vTaskDelay(pdMS_TO_TICKS(5));
+    }
+}
+static esp_err_t probe_post(httpd_req_t *req)
+{
+    return ptk_legacy_submit(req,false);
+}
+static esp_err_t write_bench_post(httpd_req_t *req)
+{
+    return ptk_legacy_submit(req,true);
+}
+static esp_err_t job_post(httpd_req_t *req)
+{
+    ptk_job_request_t job={0};char input[768];
+    if(ptk_read_body(req,input,sizeof(input))!=ESP_OK)return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Bounded JSON required");
+    cJSON *j=cJSON_ParseWithOpts(input,NULL,true);
+    const char *mode=cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(j,"mode"));
+    const cJSON *servo=cJSON_GetObjectItemCaseSensitive(j,"servo"),*save=cJSON_GetObjectItemCaseSensitive(j,"save_profile");
+    bool valid=cJSON_IsObject(j)&&mode&&(!strcmp(mode,"read")||!strcmp(mode,"write"))&&cJSON_IsNumber(servo)&&
+        servo->valuedouble==servo->valueint&&servo->valueint>=0&&servo->valueint<5&&(!save||cJSON_IsBool(save));
+    if(!valid){cJSON_Delete(j);return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Invalid job");}
+    char expected_device[13];navigation_device_id(expected_device);
+    const cJSON *device_guard=cJSON_GetObjectItemCaseSensitive(j,"device_id");
+    const cJSON *boot_guard=cJSON_GetObjectItemCaseSensitive(j,"boot_id");
+    if((device_guard && (!cJSON_IsString(device_guard) || strcmp(device_guard->valuestring,expected_device))) ||
+       (boot_guard && (!cJSON_IsNumber(boot_guard) || boot_guard->valuedouble!=(double)navigation_board_boot_id()))) {
+        cJSON_Delete(j);httpd_resp_set_status(req,"409 Conflict");
+        return httpd_resp_sendstr(req,"PTK identity or boot mismatch");
+    }
+    cJSON_DeleteItemFromObjectCaseSensitive(j,"device_id");
+    cJSON_DeleteItemFromObjectCaseSensitive(j,"boot_id");
+    job.write=!strcmp(mode,"write");job.servo=(unsigned)servo->valueint;
+    job.save_profile=cJSON_IsTrue(save);
+    const char *action=cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(j,"action"));
+    uint8_t expected[38];
+    if((action && strcmp(action,job.write?"set":"block")) ||
+       (job.write && (!ptk_compact_read_frame(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(j,"expected_hex")),expected) ||
+                      !cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(j,"parameters"))))) {
+        cJSON_Delete(j);return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Invalid job arguments");
+    }
+    if(job.write){
+        uint16_t values[PTK_PARAM_COUNT]={0},mask=0;uint8_t target[38];const cJSON *item;
+        cJSON_ArrayForEach(item,cJSON_GetObjectItemCaseSensitive(j,"parameters")){
+            size_t index=0;while(index<PTK_PARAM_COUNT && item->string && strcmp(item->string,ptk_parameter_names[index]))++index;
+            if(!item->string || index==PTK_PARAM_COUNT || (mask&(1U<<index)) || !cJSON_IsNumber(item) ||
+               !isfinite(item->valuedouble) || item->valuedouble!=item->valueint || item->valueint<0 || item->valueint>65535){valid=false;break;}
+            mask|=(uint16_t)(1U<<index);values[index]=(uint16_t)item->valueint;
+        }
+        if(!valid || !ptk_patch_parameter_values(expected,mask,values,target)){
+            cJSON_Delete(j);return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Invalid parameter update");
+        }
+    } else {
+        const cJSON *window=cJSON_GetObjectItemCaseSensitive(j,"window_ms"),*stops=cJSON_GetObjectItemCaseSensitive(j,"stop_bits");
+        int ms=window&&cJSON_IsNumber(window)?window->valueint:300;
+        int bits=stops&&cJSON_IsNumber(stops)?stops->valueint:1;
+        ptk_read_step_t plan[PTK_MAX_STEPS];
+        if((window&&(!cJSON_IsNumber(window)||window->valuedouble!=ms)) ||
+           (stops&&(!cJSON_IsNumber(stops)||stops->valuedouble!=bits)) ||
+           (bits!=1 && bits!=2) || cJSON_GetObjectItemCaseSensitive(j,"reg") ||
+           !ptk_make_read_plan("block",0,(unsigned)ms,plan)){
+            cJSON_Delete(j);return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Invalid read arguments");
+        }
+    }
+    cJSON_DeleteItemFromObjectCaseSensitive(j,"mode");
+    if(!cJSON_GetObjectItemCaseSensitive(j,"action"))cJSON_AddStringToObject(j,"action",job.write?"set":"block");
+    char *normalized=cJSON_PrintUnformatted(j);cJSON_Delete(j);
+    if(!normalized || strlen(normalized)>=sizeof(job.body)){cJSON_free(normalized);return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Job too large");}
+    strcpy(job.body,normalized);cJSON_free(normalized);
+    if(!ptk_enqueue(&job)){httpd_resp_set_status(req,"409 Conflict");return httpd_resp_sendstr(req,"Job busy");}
+    char device[13],response[160];navigation_device_id(device);
+    snprintf(response,sizeof(response),"{\"accepted\":true,\"device_id\":\"%s\",\"boot_id\":%lu,\"job_id\":%lu,\"state\":\"running\"}",device,
+        (unsigned long)navigation_board_boot_id(),(unsigned long)job.id);
+    httpd_resp_set_status(req,"202 Accepted");httpd_resp_set_type(req,"application/json");return httpd_resp_sendstr(req,response);
+}
+static esp_err_t job_get(httpd_req_t *req)
+{
+    char query[64],id[16];
+    if(httpd_req_get_url_query_str(req,query,sizeof(query))!=ESP_OK||httpd_query_key_value(query,"id",id,sizeof(id))!=ESP_OK)
+        return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Job id required");
+    char *end=NULL;unsigned long value=strtoul(id,&end,10);
+    if(!*id||*end||value==0||value>UINT32_MAX)return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Invalid job id");
+    xSemaphoreTake(s_job_lock,portMAX_DELAY);
+    if(value!=s_job.id){xSemaphoreGive(s_job_lock);httpd_resp_set_status(req,"404 Not Found");return httpd_resp_sendstr(req,"Job not found");}
+    uint32_t job_id=s_job.id;bool busy=s_job.busy;unsigned servo=s_job.servo;int status=s_job.status;
+    bool has_result=!busy && s_job.result;char *copy=has_result?strdup(s_job.result):NULL;
+    xSemaphoreGive(s_job_lock);
+    if(has_result && !copy)return httpd_resp_send_err(req,HTTPD_500_INTERNAL_SERVER_ERROR,"No memory");
+    cJSON *o=cJSON_CreateObject();char device[13];navigation_device_id(device);
+    cJSON_AddStringToObject(o,"device_id",device);cJSON_AddNumberToObject(o,"boot_id",navigation_board_boot_id());
+    cJSON_AddNumberToObject(o,"job_id",job_id);cJSON_AddBoolToObject(o,"busy",busy);
+    cJSON_AddNumberToObject(o,"servo",servo);const char *state=busy?"running":status==200?"done":"error";
+    cJSON_AddStringToObject(o,"status",state);cJSON_AddStringToObject(o,"state",state);
+    if(copy){cJSON *result=cJSON_Parse(copy);if(result)cJSON_AddItemToObject(o,"result",result);else cJSON_AddStringToObject(o,"error",copy);free(copy);}
+    return send_json(req,o);
+}
+
 
 esp_err_t ptk_readonly_register(httpd_handle_t server)
 {
@@ -650,10 +846,16 @@ esp_err_t ptk_readonly_register(httpd_handle_t server)
     if (!s_codec_ok) return ESP_FAIL;
     s_mutex=xSemaphoreCreateMutex();
     if (!s_mutex) return ESP_ERR_NO_MEM;
+    s_job_lock=xSemaphoreCreateMutex();s_jobs=xQueueCreate(1,sizeof(ptk_job_request_t));
+    if(!s_job_lock||!s_jobs||xTaskCreate(ptk_job_worker,"ptk_worker",6144,NULL,3,NULL)!=pdPASS)return ESP_ERR_NO_MEM;
     const httpd_uri_t get={.uri="/api/ptk",.method=HTTP_GET,.handler=probe_get};
     const httpd_uri_t post={.uri="/api/ptk",.method=HTTP_POST,.handler=probe_post};
     const httpd_uri_t write={.uri="/api/ptk-write",.method=HTTP_POST,.handler=write_bench_post};
     esp_err_t err=httpd_register_uri_handler(server,&get);
     if (err==ESP_OK) err=httpd_register_uri_handler(server,&post);
-    return err==ESP_OK ? httpd_register_uri_handler(server,&write) : err;
+    if(err==ESP_OK)err=httpd_register_uri_handler(server,&write);
+    const httpd_uri_t job_read={.uri="/api/ptk/job",.method=HTTP_GET,.handler=job_get};
+    const httpd_uri_t job_write={.uri="/api/ptk/job",.method=HTTP_POST,.handler=job_post};
+    if(err==ESP_OK)err=httpd_register_uri_handler(server,&job_read);
+    return err==ESP_OK?httpd_register_uri_handler(server,&job_write):err;
 }

@@ -4,19 +4,23 @@
 #include "esp_err.h"
 #include "servo_current_guard.h"
 #include "motion_control.h"
+#include "servo_program.h"
 
-/* Bench bring-up: only the fifth physical connector, S4 / GPIO8. */
+/* S4 remains the default for legacy clients and idle current sampling. */
 #define SERVO_TEST_INDEX 4
 #define SERVO_TEST_MIN_US 0
 #define SERVO_TEST_MAX_US 4096
 #define SERVO_TEST_CENTER_US 1500
 #define SERVO_TEST_MAX_LEASE_MS 1500
 /* Legacy S4 targets retain their original range. Five-servo commissioning is bounded separately. */
-#define SERVO_GROUP_MIN_US 1400
-#define SERVO_GROUP_MAX_US 1600
+#define SERVO_GROUP_MIN_US 0
+#define SERVO_GROUP_MAX_US 4096
+#define SERVO_SUPPLY_SHUTDOWN_V 7.2f
 
 typedef struct {
     bool ready, enabled, locked_out, policy_selftest_passed;
+    uint8_t servo;
+    uint16_t pwm_frequency_hz;
     uint16_t pulse_us, target_us;
     uint32_t accepted_commands, stops;
     uint64_t updated_ms, deadline_ms, session_deadline_ms;
@@ -26,32 +30,72 @@ typedef struct {
 } servo_test_snapshot_t;
 
 typedef struct {
-    bool ready, enabled, group_active;
-    bool low_battery, shutdown_requested, battery_valid;
+    bool captured, output_active, adc_valid;
+    uint8_t servo;
+    uint32_t adc_raw, adc_pin_mv;
+    uint64_t at_ms, sample_ms;
+    float pack_v, current_a, bus_v;
+} servo_supply_fault_t;
+
+typedef struct {
+    bool ready, enabled, group_active, test_active;
+    uint32_t test_elapsed_ms;
+    bool low_battery, shutdown_requested, battery_valid, external_supply_mode, supply_valid;
     float pack_v, cell_v[2];
     uint16_t pulse_us[5];
     uint64_t updated_ms, deadline_ms;
     uint32_t accepted_commands;
     servo_current_guard_t protection;
+    servo_supply_fault_t supply_fault;
 } servo_group_snapshot_t;
 
 esp_err_t servo_test_start(void);
+/* Recursive core transaction boundary: typed dispatcher and driver APIs share
+ * one owner lock, so revision validation cannot race a protection/OTA stop. */
+bool servo_control_enter(void);
+void servo_control_leave(void);
+/* Call while holding servo_control_enter() to keep this gate stable. */
+bool servo_installation_idle(void);
 esp_err_t servo_test_command(bool enable, unsigned int pulse_us, unsigned int lease_ms);
+esp_err_t servo_test_command_channel(unsigned int index, bool enable, unsigned int pulse_us, unsigned int lease_ms);
+esp_err_t servo_test_set_channel(unsigned int index, unsigned int pulse_us);
+esp_err_t servo_parameters_apply_save(const motion_config_t *config, uint32_t revision);
 void servo_test_stop(const char *reason);
 void servo_test_lock_out(bool locked);
 void servo_test_get(servo_test_snapshot_t *snapshot);
 void servo_group_get(servo_group_snapshot_t *snapshot);
 esp_err_t servo_group_command(bool enable, const uint16_t pulse_us[5], unsigned int lease_ms);
+esp_err_t servo_group_test_start(void);
 esp_err_t servo_group_configure(const float limits[5], unsigned int hold_ms);
 esp_err_t servo_group_reset_fault(void);
+esp_err_t servo_group_set_current_protection(bool enabled);
+esp_err_t servo_group_set_external_supply(bool enabled);
+esp_err_t servo_group_set_pwm_frequency(unsigned int hz);
 
 void servo_motion_get(motion_snapshot_t *snapshot);
 esp_err_t servo_motion_start(const motion_config_t *config);
 esp_err_t servo_motion_refresh(uint32_t session_id);
 esp_err_t servo_motion_set_frequency(uint32_t session_id, float target_hz);
+esp_err_t servo_pool_frequency(uint32_t session_id, uint32_t revision, uint64_t sample_ms, float target_hz);
+
+void servo_program_get(servo_program_snapshot_t *snapshot);
+esp_err_t servo_program_start(unsigned int servo, const servo_program_config_t *config,
+                              double half_period_up_s, double half_period_down_s,
+                              double hold_a_s, double hold_b_s, uint32_t expected_revision);
+esp_err_t servo_program_set_speed(uint32_t session_id, uint32_t expected_revision,
+                                  double half_period_up_s, double half_period_down_s,
+                                  double hold_a_s, double hold_b_s);
 
 /* Exclusive, bounded ownership for the S4 UART bench transaction. */
 esp_err_t servo_test_claim_gpio8(void);
 esp_err_t servo_test_release_gpio8(void);
 esp_err_t servo_test_claim_channel(unsigned int index);
 esp_err_t servo_test_release_channel(unsigned int index);
+
+esp_err_t servo_imu_mount_save(const float angles[3]);
+
+/* Endstop calibration alone uses a short lease and additional current stop. */
+esp_err_t servo_probe_command(unsigned int index, bool enable, unsigned int pulse_us, unsigned int lease_ms, float contact_a);
+
+esp_err_t servo_parameters_apply(const motion_config_t *config,uint32_t revision);
+esp_err_t servo_parameters_save(uint32_t revision);

@@ -1,0 +1,243 @@
+{
+  "kind": "dumbo_installation_baseline",
+  "schema_version": 1,
+  "device_id": "ac276ed30abc",
+  "source": "Mac 现存舵机档案、同设备历史读回及 11/28 实物侧别更正；未在本轮写入硬件；补充同设备 2026-11-29 五轮采样配置中的 IMU 安装角",
+  "imu": {
+    "angles_deg": [
+      -0.16687999665737152,
+      -1.8278499841690063,
+      90
+    ]
+  },
+  "motion": {
+    "channel": [
+      4,
+      3,
+      1,
+      0
+    ],
+    "direction": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "center_us": [
+      1500,
+      1500,
+      1500,
+      1500,
+      1500
+    ]
+  },
+  "eyes": {
+    "left_eye": 1,
+    "rpy_deg": [
+      [
+        90,
+        0,
+        67.5
+      ],
+      [
+        -90,
+        0,
+        -67.5
+      ]
+    ],
+    "position_mm": [
+      [
+        null,
+        null,
+        null
+      ],
+      [
+        null,
+        null,
+        null
+      ]
+    ]
+  },
+  "servos": [
+    {
+      "servo": 0,
+      "label": "R_Flap",
+      "parameters": {
+        "min_angle": 2025,
+        "max_angle": 3800,
+        "neutral": 2930,
+        "min_pulse_us": 500,
+        "max_pulse_us": 2500,
+        "deadband": 2,
+        "stall_time_ms": 5000,
+        "stall_power": 3,
+        "gain": 10,
+        "damping": 10,
+        "soft_start": 0,
+        "max_power": 150,
+        "inversion": 1
+      },
+      "source": "地面站/data/ptk_backups/ptk_20261105_192557_c7f5596b.json",
+      "verification": "同设备历史有效读回，与 Mac 当前档案一致；非本轮实机读取",
+      "observed_at": "2026-11-05T11:25:57.136391+00:00",
+      "source_sha256": "d2938b628da7cf66ccfde4342cacc19ff8b41716fac2c2a18218bddcd0bf1dcb"
+    },
+    {
+      "servo": 1,
+      "label": "R_Roll",
+      "parameters": {
+        "min_angle": 670,
+        "max_angle": 3249,
+        "neutral": 1910,
+        "min_pulse_us": 500,
+        "max_pulse_us": 2500,
+        "deadband": 4,
+        "stall_time_ms": 5000,
+        "stall_power": 3,
+        "gain": 11,
+        "damping": 12,
+        "soft_start": 0,
+        "max_power": 150,
+        "inversion": 1
+      },
+      "source": "地面站/data/ptk_backups/ptk_20261106_122636_f270589e.json",
+      "verification": "同设备历史有效读回，与 Mac 当前档案一致；非本轮实机读取",
+      "observed_at": "2026-11-06T04:26:36.747055+00:00",
+      "source_sha256": "335efd379a3fbc18a02fadd82873c4911822cd1fe87909b28019a6848d381c01"
+    },
+    {
+      "servo": 2,
+      "label": "Under",
+      "parameters": {
+        "min_angle": 801,
+        "max_angle": 3416,
+        "neutral": 2044,
+        "min_pulse_us": 500,
+        "max_pulse_us": 2500,
+        "deadband": 4,
+        "stall_time_ms": 5000,
+        "stall_power": 3,
+        "gain": 11,
+        "damping": 12,
+        "soft_start": 0,
+        "max_power": 145,
+        "inversion": 1
+      },
+      "source": "地面站/data/ptk_backups/ptk_20261105_143342_fbbe341f.json",
+      "verification": "同设备历史有效读回，与 Mac 当前档案一致；非本轮实机读取",
+      "observed_at": "2026-11-05T06:33:42.730055+00:00",
+      "source_sha256": "7e564a4336969290f2e857eb677c4d8a162556529c73456949296d3456257f1a"
+    },
+    {
+      "servo": 3,
+      "label": "L_Flap",
+      "parameters": {
+        "min_angle": 1926,
+        "max_angle": 3630,
+        "neutral": 2805,
+        "min_pulse_us": 500,
+        "max_pulse_us": 2500,
+        "deadband": 2,
+        "stall_time_ms": 5000,
+        "stall_power": 3,
+        "gain": 10,
+        "damping": 10,
+        "soft_start": 0,
+        "max_power": 150,
+        "inversion": 1
+      },
+      "source": "地面站/data/ptk_backups/ptk_20261105_113932_57adbeba.json",
+      "verification": "同设备历史有效读回，与 Mac 当前档案一致；非本轮实机读取",
+      "observed_at": "2026-11-05T11:39:34.405399+00:00",
+      "source_sha256": "6dacfbc1531993a69668d7d6c755d3a4227440c6af8b357e4297a2f0d22afb87"
+    },
+    {
+      "servo": 4,
+      "label": "L_Roll",
+      "parameters": {
+        "min_angle": 519,
+        "max_angle": 3196,
+        "neutral": 1787,
+        "min_pulse_us": 500,
+        "max_pulse_us": 2500,
+        "deadband": 4,
+        "stall_time_ms": 5000,
+        "stall_power": 3,
+        "gain": 11,
+        "damping": 12,
+        "soft_start": 0,
+        "max_power": 140,
+        "inversion": 1
+      },
+      "source": "地面站/data/ptk_backups/ptk_20261106_121947_962e9a2e.json",
+      "verification": "同设备历史有效读回，与 Mac 当前档案一致；非本轮实机读取",
+      "observed_at": "2026-11-06T04:19:47.812761+00:00",
+      "source_sha256": "90fdeaadd9346a6bdf9236d0d50a4ec6a66c90da28113353d4ec2edb61e0d63a"
+    }
+  ],
+  "provenance": {
+    "imu": "同设备 2026-11-29 五轮 sampling_setup.json 的 mount_rpy_deg 完全一致，分别与 session.json 的设备和启动号核对；机体到 IMU 的 R_sensor_body，R_body=R_raw_imu @ R_mount。仅历史安装值，非本轮实机读回，不据此宣称当前 NVS 已保存。",
+    "motion": "Mac 地面站/data/motion.json；通道顺序左Roll/左Flap/右Roll/右Flap，未记录的新字段不预填。",
+    "eye_sides": "当前实物右 0x44、左 0x45，覆盖旧 CAD 地址标签。",
+    "eye_rotation": "原始板坐标对齐：eye0=0°、eye1=180°；名义光轴偏航 -22.5°/+22.5°。完整眼到机体 Rz(yaw)Ry(pitch)Rx(roll)，机体前/左/上，眼局部 +Z 光轴、基准 +X 左/+Y 上。板面旋转已含在完整 RPY 中，解码或标定模型不得再次翻号。",
+    "eye_position": "名义感光面基线 43.521665 mm，仅确定双眼中点相对位置；未标定眼到 IMU 的完整杆臂，position_mm 保留未知。",
+    "geometry_status": "RPY 为安装名义几何，不是水下测角标定；应用后仍需确认眼模型的坐标定义。",
+    "sources": [
+      {
+        "path": "outputs/光学眼与IMU_Claude阶段交接_20261128/outputs/光学眼标定采集_20261127/系统几何与数据链_20261128.md",
+        "sha256": "6c0f4ed587665f5f959540a88ae04ae82e82ec9c5800c4edd173f3893973f1f7"
+      },
+      {
+        "path": "outputs/光学眼与IMU_Claude阶段交接_20261128/outputs/光学眼标定采集_20261127/深度复核_旁路实证_20261127/四组高位灯_双眼旋转判定.md",
+        "sha256": "992d85fcb16e98df0810b8b6647f95dfdb05ced753a1626399ca1d8f47cd48ea"
+      }
+    ],
+    "imu_sessions": [
+      {
+        "session": "3eddc4e8-00000001",
+        "device_id": "ac276ed30abc",
+        "boot_id": 1054721256,
+        "setup_path": "outputs/光学眼标定采集_20261129/3eddc4e8-00000001/sampling_setup.json",
+        "setup_sha256": "4bd6f13160749faaed6f87a7bf5a45051c93775d1f95a1c4049476335c18cb42",
+        "session_path": "outputs/光学眼标定采集_20261129/3eddc4e8-00000001/session.json",
+        "session_sha256": "fedefffbcc687af5bd9d9dc8ede684424d29ef6543a4143dca333bee10bbf20e"
+      },
+      {
+        "session": "3eddc4e8-00000002",
+        "device_id": "ac276ed30abc",
+        "boot_id": 1054721256,
+        "setup_path": "outputs/光学眼标定采集_20261129/3eddc4e8-00000002/sampling_setup.json",
+        "setup_sha256": "3f117845a8ca75fee702550a62b204d01eead6b3752a8ff8df9abea1a2e12f81",
+        "session_path": "outputs/光学眼标定采集_20261129/3eddc4e8-00000002/session.json",
+        "session_sha256": "9932557740dc1cff375da859b117c6c9e741b2539fbf00f78abda95715e86d68"
+      },
+      {
+        "session": "ab6c547e-00000001",
+        "device_id": "ac276ed30abc",
+        "boot_id": 2876003454,
+        "setup_path": "outputs/光学眼标定采集_20261129/ab6c547e-00000001/sampling_setup.json",
+        "setup_sha256": "34f2df0c6c5438dee26a241da522a809e31b4f1b54bcbd2f0f47f0f01626f362",
+        "session_path": "outputs/光学眼标定采集_20261129/ab6c547e-00000001/session.json",
+        "session_sha256": "42b7707e40a470c8421fb851702841a417938ee89388084ca517ae495305344c"
+      },
+      {
+        "session": "ab6c547e-00000002",
+        "device_id": "ac276ed30abc",
+        "boot_id": 2876003454,
+        "setup_path": "outputs/光学眼标定采集_20261129/ab6c547e-00000002/sampling_setup.json",
+        "setup_sha256": "cfa2b0100419ca2c5a4a78dc0240a5254b87b5f67f2516aa2ec4cdf786d1b48f",
+        "session_path": "outputs/光学眼标定采集_20261129/ab6c547e-00000002/session.json",
+        "session_sha256": "3f95973d6e099587aff0f2fa55c7ed30aae9874fd75c8c22933a864737f79614"
+      },
+      {
+        "session": "ab6c547e-00000003",
+        "device_id": "ac276ed30abc",
+        "boot_id": 2876003454,
+        "setup_path": "outputs/光学眼标定采集_20261129/ab6c547e-00000003/sampling_setup.json",
+        "setup_sha256": "d25568b7579b7680204094b919043f859cdc086abb66850cb8f171ac4c89199f",
+        "session_path": "outputs/光学眼标定采集_20261129/ab6c547e-00000003/session.json",
+        "session_sha256": "f72cafc8a0e2cb6533c4e5a5d8b35250c2df8e723b8bf5c5968402e02779ec51"
+      }
+    ]
+  }
+}

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 import app
@@ -22,6 +23,7 @@ class UnifiedTests(unittest.TestCase):
         self.calls=[];self.cancel_before_write=False;self.mismatch_config=False
         self.a.transport=self.io
         self.a.source='live';self.a.device_id=self.device.identity
+        self.a.board=self.device('http://127.0.0.2','/api/status');self.a.board_at=time.monotonic()
         self.a.capability=self.io('http://127.0.0.2','/api/ptk')
         self.server.monitor.url='http://127.0.0.2'
         self.server.station.draft['beacon_device']={'url':'http://127.0.0.3','device_id':'beacon-test'}
@@ -53,6 +55,8 @@ class UnifiedTests(unittest.TestCase):
         return result
 
     def post(self,path,data,origin=None):
+        if self.a.source=='live' and self.a.board:
+            self.a.board_at=time.monotonic()  # 模拟调度器的新鲜回读。
         c=http.client.HTTPConnection('127.0.0.1',self.server.server_port,timeout=5)
         headers={'Content-Type':'application/json'}
         if origin:headers['Origin']=origin
@@ -139,7 +143,7 @@ class UnifiedTests(unittest.TestCase):
         self.assertEqual(status,200,r);self.assertEqual(canonical(self.device.frame),canonical(ORIGINAL))
 
     def test_live_requires_explicit_start_and_stop_cancels_old_token(self):
-        self.assertEqual(self.post('/gcs/api/servos/live',{'servo':0,'action':'start'})[0],400)
+        self.assertEqual(self.post('/gcs/api/servos/live',{'servo':5,'action':'start'})[0],400)
         self.assertFalse(self.device.pwm_enabled)
         _,s=self.post('/gcs/api/servos/live',{'servo':4,'action':'start'})
         self.assertEqual(self.post('/gcs/api/connect',{'source':'offline'})[0],409)
@@ -147,6 +151,37 @@ class UnifiedTests(unittest.TestCase):
         self.assertFalse(self.device.pwm_enabled)
         self.assertEqual(self.post('/gcs/api/servos/live',{'servo':4,'action':'update','id':s['id'],'parameters':{'neutral':2050}})[0],409)
         self.assertFalse(any(path=='/api/ptk-write' for path,_ in self.device.calls))
+
+    def test_each_live_channel_is_isolated_and_can_restore_its_backup(self):
+        self.a.board={'device_id':self.device.identity,'servo_test':{'direct_target_updates':True,'all_channel_direct_target_updates':True}}
+        for servo in range(5):
+            status,s=self.post('/gcs/api/servos/live',{'servo':servo,'action':'start'})
+            self.assertEqual(status,200,s);self.assertEqual(s['servo'],servo)
+            self.assertEqual(self.device.active_servo,servo)
+            status,_=self.post('/gcs/api/servos/live',{'servo':(servo+1)%5,'action':'preview','id':s['id'],'parameters':{'neutral':2050}})
+            self.assertEqual(status,409)
+            status,r=self.post('/gcs/api/servos/live',{'servo':servo,'action':'update','id':s['id'],'field':'neutral','parameters':{'neutral':2050}})
+            self.assertEqual(status,200,r);self.assertEqual(r['snapshot']['servo'],servo)
+            self.assertEqual(self.post('/gcs/api/servos/live',{'servo':servo,'action':'stop'})[0],200)
+            status,r=self.post('/gcs/api/servos/restore',{'servo':servo,'name':s['backup']})
+            self.assertEqual(status,200,r);self.assertEqual(canonical(self.device.frames[servo]),canonical(ORIGINAL))
+            self.assertTrue(all(canonical(frame)==canonical(ORIGINAL) for frame in self.device.frames))
+
+    def test_profile_save_readback_and_reconnect(self):
+        self.device.profile_supported=True
+        self.a.board['servo_test']['profile_storage_supported']=True
+        status,r=self.post('/gcs/api/servos/identity',{'servo':1,'label':'左拍动','role':'前侧'})
+        self.assertEqual(status,200,r)
+        status,r=self.post('/gcs/api/servos/read',{'servo':1})
+        self.assertEqual(status,200,r)
+        self.assertEqual(self.device.profiles[1]['frame_hex'],ORIGINAL.hex())
+        self.assertEqual(self.device.profiles[1]['label'],'左拍动')
+        self.a.workspace.servos['channels'][1]['label']='local change'
+        with patch.object(app.Monitor,'run'),patch.object(app.Monitor,'run_aux'),patch.object(app.Monitor,'run_codes'),patch('fusion_runtime.FusionRuntime.run'):
+            status,r=self.post('/gcs/api/connect',{'source':'live','url':'http://127.0.0.2','device_id':self.device.identity})
+        self.assertEqual(status,200,r)
+        self.assertEqual(self.a.workspace.servos['channels'][1]['label'],'左拍动')
+        self.assertEqual(self.a.workspace.servos['channels'][1]['parameters'],app.bridge_codec.decode_block(ORIGINAL)['parameters'])
 
     def test_drag_preview_moves_without_writing_parameters(self):
         _,s=self.post('/gcs/api/servos/live',{'servo':4,'action':'start'})
@@ -161,6 +196,19 @@ class UnifiedTests(unittest.TestCase):
         status,r=self.post('/gcs/api/servos/live',{'servo':4,'action':'update','id':s['id'],
             'field':'neutral','parameters':{'neutral':2052}})
         self.assertEqual(status,200,r);self.assertEqual(r['snapshot']['parameters']['neutral'],2052)
+
+    def test_verified_write_reports_saved_when_output_restart_fails(self):
+        status,s=self.post('/gcs/api/servos/live',{'servo':2,'action':'start'})
+        self.assertEqual(status,200,s)
+        self.device.fail_enable_after_write=True
+        status,result=self.post('/gcs/api/servos/live',{'servo':2,'action':'update','id':s['id'],
+            'field':'neutral','parameters':{'neutral':2050}})
+        self.assertEqual(status,200,result)
+        self.assertTrue(result['parameter_written'])
+        self.assertEqual(result['snapshot']['parameters']['neutral'],2050)
+        self.assertIn('supply_undervoltage',result['output_error'])
+        self.assertFalse(result['session']['active'])
+        self.assertFalse(self.device.pwm_enabled)
 
     def test_beacon_runs_without_robot_or_eye_sampling_and_binds_identity(self):
         self.a.source='offline'

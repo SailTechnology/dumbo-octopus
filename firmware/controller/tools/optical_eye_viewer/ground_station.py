@@ -85,7 +85,7 @@ def http_json(url, path, payload=None):
 
 def default_draft():
     signature = 'Rf=22M;Cf=47pF;post=1k+3.3uF;manual_fixed'
-    return {'schema_version':1, 'name':'头部双眼与场地信标', 'installation':'moving_eyes',
+    return {'schema_version':1, 'name':'头部双眼与场地信标', 'installation':'moving_eyes', 'left_eye':0,
         'geometry_source':'', 'geometry_confirmed':False,
         'decoder':{'source':'configured_beacons','window_s':.75,'update_interval_ms':100},
         'eyes':[{'id':f'eye{i}','label':'左眼' if i==0 else '右眼','enabled':True,
@@ -124,8 +124,10 @@ class GroundStation:
             self.points, self.bundles = saved.get('points',self.points), saved.get('bundles',{})
             self.run_ids = saved.get('run_ids',self.run_ids)
             self._preview_decoder()
-        except (OSError, ValueError, KeyError, TypeError):
+        except FileNotFoundError:
             pass
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            raise RuntimeError(f'光学校准配置读取失败，原文件已保留：{self.root / "workspace.json"}') from error
 
     def _write(self, name, data):
         self.root.mkdir(parents=True, exist_ok=True)
@@ -141,6 +143,9 @@ class GroundStation:
     @staticmethod
     def _validate_draft(data):
         data = copy.deepcopy(data)
+        data.setdefault('left_eye', 0)
+        if type(data['left_eye']) is not int or data['left_eye'] not in (0, 1):
+            raise ValueError('左右眼分配必须选择硬件 eye0 或 eye1')
         if data.get('schema_version') != 1 or data.get('installation') not in ('moving_eyes','moving_beacons'):
             raise ValueError('安装方式无效')
         eyes, beacons = data.get('eyes'), data.get('beacons')
@@ -159,7 +164,8 @@ class GroundStation:
                     raise ValueError('请填三维坐标')
         for index, eye in enumerate(eyes):
             if eye.get('hardware_eye_index')!=index or eye['id']!=f'eye{index}':
-                raise ValueError('左右眼固定对应eye0/0x44与eye1/0x45，不能按亮度交换')
+                raise ValueError('原始硬件ID固定对应eye0/0x44与eye1/0x45；逻辑左右由left_eye指定')
+            eye['label'] = '左眼' if index == data['left_eye'] else '右眼'
             if len(eye['rpy_deg'])!=3:
                 raise ValueError('眼安装姿态需要三个角')
             for value in eye['rpy_deg']:

@@ -4,7 +4,7 @@ const icon = name => `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = (value, digits=2) => typeof value === 'number' && Number.isFinite(value) ? value.toFixed(digits) : '—';
 const sourceName = s => ({offline:'未连接设备',demo:'旧版演示记录',live:'实机观测',replay:'记录回放'}[s] || '等待连接');
-const titles = {motion:'运动试验',overview:'机器人工作台',engineering:'工程试验',servos:'舵机调参',monitor:'光学监视',diagnostics:'原始信号诊断',calibrate:'双眼标定',beacons:'信标灯',fusion:'光学惯性融合',layout:'信标布置',simulation:'视野与 EKF 预演',sensors:'传感器观测',mission:'任务规划',records:'记录与回放',settings:'连接与诊断'};
+const titles = {tools:'工具',parameters:'动作调参',motion:'运动试验',overview:'机器人工作台',engineering:'工程试验',servos:'舵机调参',monitor:'光学监视',diagnostics:'原始信号诊断',calibrate:'双眼标定',beacons:'信标灯',fusion:'光学惯性融合',layout:'信标布置',simulation:'视野与 EKF 预演',sensors:'传感器观测',mission:'任务规划',records:'记录与回放',settings:'安装与设备'};
 const actionNames = {waypoint:'航点',hold:'定点停留',observe:'光学观测',grasp:'抓取',surface:'上浮'};
 let state, workspace, page='overview', selectedServo=4, servoDraft, mission, missionDirty=false, servoDirty=false;
 let beaconData, beaconPlan, beaconDirty=false, opticalTab='signal', toastTimer, requestBusy=false;
@@ -41,7 +41,7 @@ function robotScene() {
 
 function overviewPage() {
   $('main').innerHTML=heading('机器人工作台','先连接与检查，再进入运动试验；舵机维护、光学实验与记录独立管理。',`<span class="mode-note" id="overview-mode">未连接设备 · 等待真实数据</span>${button('quick-record','开始记录','folder')}`,'WORKSPACE / OVERVIEW')+
-  `<div class="metrics">${metric('电池电压','m-voltage','V','保留原始换算 · 尚未整机标定','wave')}${metric('舵机总电流','m-current','A','五路独立观测','sliders')}${metric('当前深度','m-depth','m','深度传感器待接入','route')}${metric('IMU 温度','m-temp','°C','ICM-45686','wave')}</div>
+  `<div class="metrics">${metric('电池电压','m-voltage','V','保留原始换算 · 尚未整机标定','wave')}${metric('舵机总电流','m-current','A','五路独立观测','sliders')}${metric('当前深度','m-depth','cm','深度传感器待接入','route')}${metric('IMU 温度','m-temp','°C','ICM-45686','wave')}</div>
   <div class="overview-grid"><section class="panel scene-panel"><div class="panel-header"><div><h2 class="panel-title">V1 原生总装</h2><div class="panel-subtitle">D296 腕膜 · 10 mm 钢根 · V10 绞盘</div></div><span class="scene-tag" id="scene-label">V1 / ORIGINAL CAD</span></div>${robotScene()}<div class="scene-footer"><span>ROLL <b id="roll-read">—</b></span><span>PITCH <b id="pitch-read">—</b></span><span>YAW <b id="yaw-read">—</b></span><span class="scene-axis">IMU 实时姿态 / 指令关节 / 可拖动视角</span></div></section>
   <section class="panel"><div class="panel-header"><h2 class="panel-title">系统状态</h2><a class="button link" href="#settings">诊断 ${icon('arrow')}</a></div><div class="health-list" id="health-list"></div><div class="health-bottom"><span>主控输出</span><span id="pwm-label">未知</span></div></section></div>
   <div class="lower-grid">${chartPanel('姿态趋势','overview-chart','最近 60 秒 / °',['Roll','Pitch','Yaw'])}<section class="panel"><div class="panel-header"><div><h2 class="panel-title">五路舵机电流</h2><div class="panel-subtitle">瞬时负载观测 / A</div></div><a class="button link" href="#servos">调参 ${icon('arrow')}</a></div><div class="current-grid">${Array.from({length:5},(_,i)=>`<div class="current-column"><div class="current-track"><i id="bar-${i}"></i></div><span>S${i}</span><strong id="amp-${i}">—</strong></div>`).join('')}</div><div class="panel-footnote">柱高以 1 A 为显示满量程；电流不直接等于输出扭矩。</div></section></div>
@@ -51,12 +51,18 @@ function overviewPage() {
   $('quick-record').onclick=()=>task($('quick-record'),async()=>{await api('/gcs/api/record/start',{});toast('记录已开始，数据来源会随文件保存');});
 }
 
+function servoParameterHint(key){
+  const f=workspace.fields[key],limit=workspace.ptk_limits?.[key]||[f[2],f[3]],step=key==='stall_time_ms'?100:1;
+  const unit=f[1]||'参数值';
+  return '<small class="servo-parameter-range">范围 '+limit[0]+'～'+limit[1]+' '+esc(unit)+' · 步长 '+step+(key==='inversion'?' · 0 正向 / 1 反向':'')+'</small>';
+}
 function servoPage(){
   const row=servoDraft.channels[selectedServo],other=Object.keys(workspace.fields).filter(k=>!['neutral','min_angle','max_angle'].includes(k));
-  $('main').innerHTML=heading('舵机调参','开始调参后，拖动滑块看位置；松开自动保存。',`<select id="servo-select" aria-label="选择舵机">${servoDraft.channels.map(c=>`<option value="${c.id}" ${c.id===selectedServo?'selected':''}>S${c.id} · ${esc(c.label)}</option>`).join('')}</select>`)+
-  `<div class="split servo-details"><details class="panel" id="servo-advanced"><summary class="panel-body">更多参数 · 增益、阻尼、方向与行程</summary><div class="panel-body"><div class="panel-header"><h2 class="panel-title" id="servo-title">S${selectedServo} / ${esc(row.label)}</h2><span id="readback-tag"></span></div><form id="servo-form"><div class="field-grid"><label>名称<input name="label" value="${esc(row.label)}" required></label><label>用途<input name="role" value="${esc(row.role)}"></label></div>${['neutral','min_angle','max_angle'].map(k=>`<label ${selectedServo===4?'hidden':''}>${workspace.fields[k][0]}<input type="${selectedServo===4?'hidden':'number'}" name="${k}" min="0" max="4096" step="1" value="${row.parameters[k]??''}" placeholder="未读取"></label>`).join('')}<div class="field-grid editor-section">${other.map(k=>{const f=workspace.fields[k],l=workspace.ptk_limits?.[k];return `<label>${f[0]}<input name="${k}" type="number" min="${l?.[0]??f[2]}" max="${l?.[1]??f[3]}" step="${k==='stall_time_ms'?100:1}" value="${row.parameters[k]??''}" placeholder="未读取"></label>`;}).join('')}</div><div class="form-actions">${button('servo-apply','应用参数','check','primary')}${button('servo-save','只存草稿')}${button('servo-read','重新读取','link')}${button('servo-copy','使用读回值')}<span class="muted" id="servo-apply-status"></span></div><div hidden><select id="ptk-action"><option value="block">整块读取</option></select></div><details class="editor-section"><summary>查看读回与原始记录</summary><p id="readback-note" class="tiny muted"></p><table id="readback-table"></table><pre id="ptk-raw"></pre></details></form><div class="page-actions editor-section">${button('servo-import','导入草稿','folder')}${button('servo-export','导出草稿','download')}${button('servo-preview','查看修改差异')}</div></div></details></div>`;
+  $('main').innerHTML=heading('舵机调参','先读取并修改参数；需要观察位置时，再开启手动测试。',`<select id="servo-select" aria-label="选择舵机">${servoDraft.channels.map(c=>`<option value="${c.id}" ${c.id===selectedServo?'selected':''}>S${c.id} · ${esc(c.label)}</option>`).join('')}</select>`)+
+  `<div class="split servo-details"><section class="panel" id="servo-advanced"><div class="panel-header"><h2 class="panel-title">舵机参数</h2></div><div class="panel-body"><div class="panel-header"><h2 class="panel-title" id="servo-title">S${selectedServo} / ${esc(row.label)}</h2><span id="readback-tag"></span></div><form id="servo-form"><div class="field-grid"><label>名称<input name="label" value="${esc(row.label)}" required></label><label>用途<input name="role" value="${esc(row.role)}"></label></div><div class="page-actions">${button('servo-identity-save','保存名称到主板','check')}</div><p class="tiny muted">参数可显示主板保存的上次读回；修改前请重新读取舵机。</p>${['neutral','min_angle','max_angle'].map(k=>`<label ${'hidden'}>${workspace.fields[k][0]}${servoParameterHint(k)}<input type="${'hidden'}" name="${k}" min="0" max="4096" step="1" value="${row.parameters[k]??''}" placeholder="未读取"></label>`).join('')}<div class="field-grid editor-section">${other.map(k=>{const f=workspace.fields[k],l=workspace.ptk_limits?.[k];return `<label>${f[0]}${servoParameterHint(k)}<input name="${k}" type="number" min="${l?.[0]??f[2]}" max="${l?.[1]??f[3]}" step="${k==='stall_time_ms'?100:1}" value="${row.parameters[k]??''}" placeholder="未读取"></label>`;}).join('')}</div><p class="tiny muted">位置范围为舵机计数，不是角度。最小位置 ≤ 中位 ≤ 最大位置，最小位置必须小于最大位置；最小脉宽必须小于最大脉宽。以上为当前允许输入范围。</p><div class="form-actions">${button('servo-apply','应用参数','check','primary')}${button('servo-save','只存草稿')}${button('servo-read','重新读取','link')}${button('servo-copy','使用读回值')}<span class="muted" id="servo-apply-status"></span></div><div hidden><select id="ptk-action"><option value="block">整块读取</option></select></div><details class="editor-section"><summary>查看读回与原始记录</summary><p id="readback-note" class="tiny muted"></p><table id="readback-table"></table><pre id="ptk-raw"></pre></details></form><div class="page-actions editor-section">${button('servo-import','导入草稿','folder')}${button('servo-export','导出草稿','download')}${button('servo-preview','查看修改差异')}</div></div></section></div>`;
   $('servo-select').onchange=e=>{captureServoForm();selectedServo=Number(e.target.value);servoPage();updatePage();};
   $('servo-form').onsubmit=e=>e.preventDefault();
+  $('servo-identity-save').onclick=e=>{e.preventDefault();task($('servo-identity-save'),async()=>{updateServoLive();captureServoForm();const row=servoDraft.channels[selectedServo];await api('/gcs/api/servos/identity',{servo:selectedServo,label:row.label,role:row.role});toast(`S${selectedServo} 名称已保存到主板并核对`);});};
   $('servo-form').oninput=()=>{servoDirty=true;captureServoForm();drawReadback();};
   $('servo-save').onclick=e=>{e.preventDefault();task($('servo-save'),async()=>{captureServoForm();servoDraft=await api('/gcs/api/servos/save',servoDraft);servoDirty=false;toast('草稿已保存');});};
   $('servo-export').onclick=()=>task($('servo-export'),async()=>{captureServoForm();servoDraft=await api('/gcs/api/servos/save',servoDraft);servoDirty=false;download('/gcs/api/export?kind=servos');});
@@ -71,7 +77,7 @@ function servoPage(){
     if(!Object.keys(changes).length){toast('参数已是当前值');return;}
     const result=await api('/gcs/api/servos/write',{servo:selectedServo,parameters:changes,snapshot_id:r.snapshot_id});workspace.readbacks[String(selectedServo)]=result.snapshot;state=await api('/gcs/api/state');drawReadback();setText('servo-apply-status','已保存到舵机');toast('参数已保存');
   });};
-  window.mountPtkTools?.();drawReadback();window.mountServoGroup?.();
+  window.mountPtkTools?.();drawReadback();window.mountServoGroup?.();mountServoSections();
 }
 function captureServoForm(){if(!$('servo-form'))return;const form=$('servo-form'),row=servoDraft.channels[selectedServo];row.label=form.elements.label.value;row.role=form.elements.role.value;for(const key of Object.keys(workspace.fields)){const v=form.elements[key].value;row.parameters[key]=v===''?null:Number(v);}}
 function drawReadback(){if(!$('readback-table'))return;const record=workspace.readbacks[String(selectedServo)],valid=record?.valid===true && (!record.snapshot_id||record.snapshot_id===state?.ptk_snapshot_id) && record.device_id===state?.link.device_id && state?.source==='live';$('readback-tag').innerHTML=tag(valid?'完整回读已校验':'尚无有效回读',valid?'green':'');$('readback-note').textContent=valid?'左侧草稿与本次实机回读不同的值以橙色标出。':'完整回读通过前保持未知；不会把通信成功当作参数读取成功。';$('readback-table').innerHTML=Object.entries(workspace.fields).map(([key,f])=>{const v=valid?record.parameters[key]:null;return `<tr><td>${f[0]}</td><td class="${v!==null&&servoDraft.channels[selectedServo].parameters[key]!==null&&v!==servoDraft.channels[selectedServo].parameters[key]?'different':''}">${v??'—'}</td></tr>`;}).join('');$('servo-copy').disabled=!valid;$('ptk-raw').textContent=record?JSON.stringify(record.response,null,2):'尚无实机回包';}
@@ -114,13 +120,15 @@ function recordsPage(){
   $('replay-play').onclick=()=>task($('replay-play'),async()=>{await api('/gcs/api/replay/control',{playing:!state.replay.playing});});
   $('replay-seek').oninput=()=>task(null,async()=>api('/gcs/api/replay/control',{position_s:Number($('replay-seek').value)}));
   $('replay-speed').onchange=()=>task(null,async()=>api('/gcs/api/replay/control',{speed:Number($('replay-speed').value)}));
+  mountBoardLogs();
   refreshRecordList().catch(e=>toast(e.message,true));
 }
 async function refreshRecordList(){const data=await api('/gcs/api/workspace');if(!$('records-list'))return;workspace.records=data.records;$('records-list').innerHTML=data.records.length?data.records.map(row=>`<tr><td>${esc(row.name)}</td><td>${fmt(row.bytes/1024,1)} KB</td><td><div class="page-actions"><button class="button compact" data-replay="${esc(row.name)}">回放</button><a class="button compact" href="/gcs/api/record?name=${encodeURIComponent(row.name)}">JSONL</a><a class="button compact" href="/gcs/api/record.csv?name=${encodeURIComponent(row.name)}">CSV</a></div></td></tr>`).join(''):'<tr><td colspan="3"><div class="empty">尚无试验记录，点击“开始记录”保存当前来源的观测。</div></td></tr>';document.querySelectorAll('[data-replay]').forEach(el=>el.onclick=()=>task(el,async()=>{await api('/gcs/api/replay/load',{name:el.dataset.replay});series=[];toast('回放已载入，可播放或拖动进度');}));}
 
 function settingsPage(){
-  $('main').innerHTML=heading('连接与诊断','核对机器人身份、固件和观测链路，所有实物操作都显式触发。',button('settings-connect','连接机器人','link','primary'),'SYSTEM / CONNECTION')+
-  `<div class="settings-grid"><section class="panel"><div class="panel-header"><h2 class="panel-title">机器人主控</h2><span id="settings-link-tag">${tag('未连接')}</span></div><div class="panel-body" id="device-info"></div></section><section class="panel"><div class="panel-header"><h2 class="panel-title">设备能力</h2><span class="tag">由当前版本决定</span></div><div class="panel-body"><div class="definition"><span>观测接口</span><b>IMU / 双光学眼 / 五路电流</b></div><div class="definition"><span>舵机读取</span><b>S4 · 完整参数块读取</b></div><div class="definition"><span>舵机写入 / 运动</span><b>S4 参数保存 / 中位与两端实时调整</b></div><div class="definition"><span>任务上传执行</span><b>等待主控实现</b></div><div class="definition"><span>信标</span><b>独立 R8 / 十路 HTTP 控制</b></div><div class="definition"><span>软件停止</span><b>S4 停发 PWM + 独立信标关灯</b></div></div></section></div><section class="panel"><div class="panel-header"><h2 class="panel-title">试验工作流</h2></div><div class="panel-body"><div class="notice">1. 核对并连接机器人 → 2. 连接信标、同步频率 → 3. 完成暗态和方向标定 → 4. 记录观测、规划场地任务 → 5. 导出并回放。主控的 OTA 维护入口继续保留在原固件工具中。</div><p class="tiny muted">软件停止只覆盖已接入的软件通道，不能切断设备电源。当前没有水深、漏水或独立位置真值接口，这些状态保持未接入。工作区保存前自动保留旧版，原始试验记录按来源区分。</p><div class="page-actions"><a class="button" href="#beacons">${icon('eye')}连接协作信标</a><a class="button" href="#records">${icon('folder')}试验记录</a><a class="button" href="#diagnostics">原始光学诊断 ${icon('arrow')}</a></div></div></section>`;
+  $('main').innerHTML=heading('安装与设备','设置 IMU 安装方向，查看主板配置与连接状态。',button('settings-connect','连接机器人','link','primary'),'SYSTEM / CONNECTION')+
+  `<div class="settings-grid"><section class="panel"><div class="panel-header"><h2 class="panel-title">机器人主控</h2><span id="settings-link-tag">${tag('未连接')}</span></div><div class="panel-body" id="device-info"></div></section><section class="panel"><div class="panel-header"><h2 class="panel-title">设备能力</h2><span class="tag">由当前版本决定</span></div><div class="panel-body"><div class="definition"><span>观测接口</span><b>IMU / 双光学眼 / 五路电流</b></div><div class="definition"><span>舵机读取</span><b>S0～S4 · 完整参数块读取</b></div><div class="definition"><span>舵机写入 / 运动</span><b>S0～S4 参数保存 / 中位与两端实时调整</b></div><div class="definition"><span>任务上传执行</span><b>等待主控实现</b></div><div class="definition"><span>信标</span><b>独立 R8 / 十路 HTTP 控制</b></div><div class="definition"><span>软件停止</span><b>全部 PWM 停止 + 独立信标关灯</b></div></div></section></div><section class="panel"><div class="panel-header"><h2 class="panel-title">试验工作流</h2></div><div class="panel-body"><div class="notice">1. 核对并连接机器人 → 2. 连接信标、同步频率 → 3. 完成暗态和方向标定 → 4. 记录观测、规划场地任务 → 5. 导出并回放。主控的 OTA 维护入口继续保留在原固件工具中。</div><p class="tiny muted">软件停止只覆盖已接入的软件通道，不能切断设备电源。当前没有水深、漏水或独立位置真值接口，这些状态保持未接入。工作区保存前自动保留旧版，原始试验记录按来源区分。</p><div class="page-actions"><a class="button" href="#beacons">${icon('eye')}连接协作信标</a><a class="button" href="#records">${icon('folder')}试验记录</a><a class="button" href="#diagnostics">原始光学诊断 ${icon('arrow')}</a></div></div></section>`;
+  mountImuInstallation();
   $('settings-connect').onclick=()=>$('connect-dialog').showModal();
 }
 
@@ -129,15 +137,17 @@ function drawPlot(id,keys,colors=['#61d8d1','#ffad60','#8ebeff']) {
 
 function setText(id,value){if($(id))$(id).textContent=value;}
 function updatePage(){if(!state)return;const s=state,t=s.telemetry||{},r=t.rpy||[];
+  window.StationMotion?.update(s,{serviceUp:pollFailures<=2});
   $('source-label').textContent=s.source==='live'&&!s.link.connected?'主板无新数据':sourceName(s.source);$('source-button').classList.toggle('live',s.source==='live'&&s.link.connected);$('source-button').querySelector('.dot').className='dot'+(s.source==='live'&&s.link.connected?'':' amber');$('footer-dot').className='dot'+(s.source==='live'&&s.link.connected?'':' amber');
   setText('footer-status',s.source==='live'?(s.link.connected?'主板已连接':'主板离线 / 等待新数据'):s.source==='replay'?`回放 · 原始来源 ${sourceName(s.replay?.source)}`:'未连接设备 · 等待真实数据');
+  window.ControllerDiscovery?.render(s);
   setText('footer-detail',s.recording.active?`正在记录 ${s.recording.count} 帧 · ${sourceName(s.recording.source)}`:'所有数据保存在本机');
   if(page==='overview'){
     updateWorkbenchStatus();
-    setText('m-voltage',fmt(s.power.pack_v));setText('m-current',fmt(s.power.total_current_a));setText('m-depth',fmt(t.depth_m));setText('m-temp',fmt(t.temperature_c,1));
+    setText('m-voltage',fmt(s.power.pack_v));setText('m-current',fmt(s.power.total_current_a));setText('m-depth',fmt(Number.isFinite(t.depth_cm)?t.depth_cm:Number.isFinite(t.depth_m)?t.depth_m*100:null));setText('m-temp',fmt(t.temperature_c,1));
     ['roll-read','pitch-read','yaw-read'].forEach((id,i)=>setText(id,fmt(r[i],1)+'°'));if($('robot-body'))$('robot-body').setAttribute('transform',`rotate(${Number.isFinite(r[0])?Math.max(-20,Math.min(20,r[0])):0} 350 200)`);
     setText('scene-label','V1 / ORIGINAL CAD');
-    setText('overview-mode',s.source==='offline'?'未连接设备 · 等待真实数据':s.source==='replay'?`记录回放 · ${sourceName(s.replay?.source)} · 非现场`:s.link.connected?(s.servo_live?.active?'S4 实时调参中':'实机观测'):'主板离线 · 数据已失效');
+    setText('overview-mode',s.source==='offline'?'未连接设备 · 等待真实数据':s.source==='replay'?`记录回放 · ${sourceName(s.replay?.source)} · 非现场`:s.link.connected?(s.servo_live?.active?`S${s.servo_live.servo} 实时调参中`:'实机观测'):'主板离线 · 数据已失效');
     const liveConnected=s.source==='live'&&s.link.connected,eyeStatus=i=>s.source==='replay'?'回放 / 非现场':s.source==='offline'?'未连接':s.eyes.items[i]?.connected?'在线':'无新数据';
     const health=[['wave','惯性测量单元',s.source==='replay'?'回放 / 非现场':s.sensors.imu],['eye','左光学眼 / 0x44',eyeStatus(0)],['eye','右光学眼 / 0x45',eyeStatus(1)],['sliders','舵机控制',!liveConnected?'未连接 / 待回读':s.capabilities.servo_write?'S0～S4 参数读写已就绪':s.capabilities.ptk_read?'舵机参数可读':'等待能力回读'],['link','独立光学信标',s.beacon?.connected?'已连接':'未连接'],['route','深度与漏水','未接入']];
     $('health-list').innerHTML=health.map(([ico,name,value])=>`<div class="health-row"><span class="name">${icon(ico)}${name}</span>${tag(value,/在线|已连接|已就绪/.test(value)?'green':'')}</div>`).join('');setText('pwm-label',s.source==='replay'?'回放 / 非现场':s.sensors.pwm_enabled===false?'停发 PWM':s.sensors.pwm_enabled===true?'PWM 已使能':'未知');
@@ -160,26 +170,29 @@ function updatePage(){if(!state)return;const s=state,t=s.telemetry||{},r=t.rpy||
     $('event-list').innerHTML=s.events.map(e=>`<div class="event-row"><span class="dot ${e.level==='warning'?'amber':''}" style="margin-top:7px"></span><time>${new Date(e.time).toLocaleTimeString('zh-CN',{hour12:false})}</time><div class="event-copy">${esc(e.title)}<small>${esc(e.detail)}</small></div></div>`).join('');
   }
   if(page==='settings'){
+    updateImuInstallation();
     if($('settings-link-tag'))$('settings-link-tag').innerHTML=tag(s.link.connected?'身份已核对':sourceName(s.source),s.link.connected?'green':'amber');
     const data=[['数据来源',sourceName(s.source)],['设备 ID',s.link.device_id||'尚未连接'],['固件版本',s.link.version||'—'],['主板地址',s.link.url||'—'],['信号强度',fmt(s.link.rssi_dbm,0)+' dBm'],['状态年龄',fmt(s.link.age_ms,0)+' ms'],['IMU 新鲜度',t.imu_valid?'有效':'未取得新鲜样本']];$('device-info').innerHTML=data.map(([k,v])=>`<div class="definition"><span>${k}</span><b>${esc(v)}</b></div>`).join('');
   }
   window.updateMotionLive?.();
+  window.updateParametersLive?.();
   refreshControls();
 }
 function refreshControls(){window.updateMotionControls?.();window.refreshPtkControls?.();const live=state?.source==='live',recording=state?.recording.active;if($('servo-read'))$('servo-read').disabled=!(state?.capabilities.ptk_servos||[4]).includes(selectedServo)||!live||!state?.capabilities.ptk_read||window.isPtkBusy?.()||state?.servo_live?.active;if($('ptk-action')){const cap=workspace?.capability?.actions||'';for(const option of $('ptk-action').options)option.disabled=option.value!=='block'&&!cap.includes(option.value);}if($('record-start'))$('record-start').disabled=recording||state?.source==='replay';if($('record-stop'))$('record-stop').disabled=!recording;if($('quick-record'))$('quick-record').disabled=recording||state?.source==='replay';const connected=state?.beacon?.connected;if($('capture-start'))$('capture-start').disabled=!connected||!state?.link.connected;document.querySelectorAll('[data-pending="true"]').forEach(el=>el.disabled=true);}
 
 function route(){let [target,sub]=location.hash.slice(1).split('/');
+  $('main').classList.remove('servo-workbench');
   if(page==='motion')window.leaveMotionPage?.().catch(e=>toast(e.message,true));
   if(page==='engineering'){stopEngineeringPlayback();engineeringToken++;}
   if(target==='optics'){location.replace('#'+({beacon:'beacons',calibrate:'calibrate',fusion:'fusion',signal:'monitor'}[sub]||'monitor'));return;}
   if($('servo-form'))captureServoForm();if(page==='mission')captureMissionInputs();
   if(page==='simulation'){pauseSimulation();clearTimeout(simulationJobTimer);}
-  if(page==='servos'&&window.stopServoLive&&ownedLiveId)window.stopServoLive().catch(e=>toast(e.message,true));
+
   window.disposeCad?.();if($('beacon-table'))readBeaconTable();if(page==='mission')stopPreview();
   page=target in titles?target:'overview';$('breadcrumb').textContent=titles[page];
   document.querySelectorAll('[data-page]').forEach(el=>el.classList.toggle('active',el.dataset.page===page));const advanced=document.querySelector('.advanced-nav');if(advanced?.querySelector(`[data-page="${page}"]`))advanced.open=true;
-  const pages={overview:overviewPage,motion:motionPage,engineering:engineeringPage,servos:servoPage,monitor:()=>legacyPage('monitor'),diagnostics:()=>legacyPage('diagnostics'),calibrate:()=>legacyPage('calibrate'),beacons:beaconsPage,fusion:()=>legacyPage('fusion'),sensors:sensorPage,mission:missionPage,records:recordsPage,settings:settingsPage,layout:layoutPage,simulation:simulationPage};
-  pages[page]();updatePage();window.scrollTo(0,0);
+  const pages={tools:toolsPage,parameters:parametersPage,overview:overviewPage,motion:motionPage,engineering:engineeringPage,servos:servoPage,monitor:()=>legacyPage('monitor'),diagnostics:()=>legacyPage('diagnostics'),calibrate:()=>legacyPage('calibrate'),beacons:beaconsPage,fusion:()=>legacyPage('fusion'),sensors:sensorPage,mission:missionPage,records:recordsPage,settings:settingsPage,layout:layoutPage,simulation:simulationPage};
+  pages[page]();window.StationMotion?.mount(page);updatePage();window.scrollTo(0,0);
 }
 window.addEventListener('message',e=>{if(e.origin!==location.origin||e.source!==document.querySelector('.legacy-frame')?.contentWindow)return;
   if(e.data?.type==='gcs:navigate'&&e.data.page in titles)location.hash=e.data.page;
@@ -203,3 +216,12 @@ window.addEventListener('hashchange',()=>workspace&&route());
 window.addEventListener('resize',()=>updatePage());
 setInterval(()=>setText('clock',new Date().toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})),1000);
 document.addEventListener('DOMContentLoaded',async()=>{try{workspace=await api('/gcs/api/workspace');frequencyRegistry=await api('/gcs/api/frequency-plans');const connection=workspace.connections||{},form=$('connect-form');if(connection.robot?.url)form.elements.url.value=connection.robot.url;if(connection.robot?.device_id)form.elements.device_id.value=connection.robot.device_id;if(connection.beacon?.url)form.elements.beacon_url.value=connection.beacon.url;if(connection.beacon?.device_id)form.elements.beacon_device_id.value=connection.beacon.device_id;servoDraft=structuredClone(workspace.servos);mission=structuredClone(workspace.mission);state=await api('/gcs/api/state');route();poll();}catch(error){$('main').innerHTML=`<div class="empty">地面站启动失败：${esc(error.message)}<br>请重新运行启动脚本。</div>`;toast(error.message,true);}},{once:true});
+
+function toolsPage(){
+ const entries=[['motion','动作预演','三维观察、波形预演与运动记录'],['sensors','传感器','姿态、角速度、电流和采样状态'],['monitor','光学监视','双眼原始信号与光学观测'],['beacons','信标灯','连接和配置光学信标'],['calibrate','双眼标定','采集并保存标定数据'],['fusion','光学惯性融合','融合状态与观测'],['layout','信标布置','编辑场地和信标位置'],['diagnostics','信号诊断','检查原始信号'],['simulation','视野预演','检查场地可见范围'],['mission','任务规划','编辑航点与任务'],['engineering','工程试验','其他实验工具']];
+ $('main').innerHTML=heading('工具','按需要打开；日常调参使用左侧的动作和舵机。')+'<div class="tools-grid">'+entries.map(([p,t,d])=>`<a class="tool-card" href="#${p}"><h2>${t}</h2><p>${d}</p></a>`).join('')+'</div>';
+}
+
+function mountServoSections(){
+ window.mountServoWorkbench?.();
+}

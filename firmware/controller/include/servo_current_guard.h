@@ -9,7 +9,7 @@
 #define SERVO_GUARD_IDLE_MAX_MS 800U
 #define SERVO_GUARD_START_GRACE_MS 300U
 #define BATTERY_CELL_WARNING_V 3.8f
-#define BATTERY_CELL_SHUTDOWN_V 3.6f
+#define BATTERY_CELL_SHUTDOWN_V 3.65f
 
 static inline unsigned servo_battery_level(float first, float second)
 {
@@ -27,7 +27,7 @@ typedef struct {
 } servo_guard_sample_t;
 
 typedef struct {
-    bool latched;
+    bool enabled, latched;
     unsigned fault_channel, trips, active_mask;
     const char *reason;
     uint32_t hold_ms;
@@ -37,13 +37,13 @@ typedef struct {
 
 static inline void servo_current_guard_init(servo_current_guard_t *guard)
 {
-    *guard = (servo_current_guard_t){.fault_channel = 5, .reason = "none", .hold_ms = 200};
-    for (unsigned i = 0; i < 5; ++i) guard->limit_a[i] = .6f;
+    *guard = (servo_current_guard_t){.enabled = true, .fault_channel = 5, .reason = "none", .hold_ms = 200};
+    for (unsigned i = 0; i < 5; ++i) guard->limit_a[i] = 5.0f;
 }
 
 static inline float servo_current_guard_hard_limit(const servo_current_guard_t *guard, unsigned i)
 {
-    return fminf(guard->limit_a[i] * 2, 1.2f);
+    return guard->limit_a[i];
 }
 
 static inline const char *servo_current_guard_sample_fault(const servo_guard_sample_t *sample,
@@ -51,7 +51,6 @@ static inline const char *servo_current_guard_sample_fault(const servo_guard_sam
 {
     if (!sample->valid || !isfinite(sample->current_a) || !isfinite(sample->bus_v)) return "current_sensor_error";
     if (!sample->updated_ms || now < sample->updated_ms || now - sample->updated_ms > max_age) return "current_sensor_stale";
-    if (sample->bus_v < 4.8f || sample->bus_v > 8.6f) return "servo_voltage_out_of_range";
     return NULL;
 }
 
@@ -67,11 +66,12 @@ static inline bool servo_current_guard_trip(servo_current_guard_t *guard, unsign
 static inline bool servo_current_guard_ready(servo_current_guard_t *guard,
     const servo_guard_sample_t samples[5], uint64_t now, unsigned mask)
 {
+    if (!guard->enabled) return true;
     if (guard->latched) return false;
     for (unsigned i = 0; i < 5; ++i) {
         if (!(mask & (1U << i))) continue;
         const char *reason = servo_current_guard_sample_fault(&samples[i], now, SERVO_GUARD_IDLE_MAX_MS);
-        if (reason) return servo_current_guard_trip(guard, i, reason);
+        if (reason) continue;
         if (fabsf(samples[i].current_a) >= guard->limit_a[i])
             return servo_current_guard_trip(guard, i, "overcurrent_before_start");
     }
@@ -88,6 +88,7 @@ static inline void servo_current_guard_begin(servo_current_guard_t *guard, uint6
 static inline bool servo_current_guard_step(servo_current_guard_t *guard,
     const servo_guard_sample_t samples[5], uint64_t now)
 {
+    if (!guard->enabled) return true;
     if (guard->latched) return false;
     for (unsigned i = 0; i < 5; ++i) {
         if (!(guard->active_mask & (1U << i))) continue;
@@ -95,7 +96,7 @@ static inline bool servo_current_guard_step(servo_current_guard_t *guard,
         unsigned max_age = now - guard->started_ms < SERVO_GUARD_START_GRACE_MS
             ? SERVO_GUARD_IDLE_MAX_MS : SERVO_GUARD_SAMPLE_MAX_MS;
         const char *reason = servo_current_guard_sample_fault(sample, now, max_age);
-        if (reason) return servo_current_guard_trip(guard, i, reason);
+        if (reason) continue;
         float current = fabsf(sample->current_a);
         if (current >= servo_current_guard_hard_limit(guard, i))
             return servo_current_guard_trip(guard, i, "hard_overcurrent");

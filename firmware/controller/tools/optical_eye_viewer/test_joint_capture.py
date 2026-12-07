@@ -3,7 +3,9 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from joint_capture import JointCaptureClient, StreamUnsupported, WIRE_HEADER, WIRE_FRAME, decode_binary_batch
+from joint_capture import (JointCaptureClient, StreamUnsupported, WIRE_HEADER, WIRE_FRAME,
+                           EYE_WIRE_HEADER, EYE_WIRE_TIMES, decode_binary_batch,
+                           decode_optical_binary_batch)
 
 
 COLUMNS = ["seq", "clock_epoch", "sensor_time_us", "board_time_us", "fifo_read_us",
@@ -38,6 +40,19 @@ class FakeClient(JointCaptureClient):
 
 
 class BinaryTransportTests(unittest.TestCase):
+    def test_optical_payload_keeps_four_timestamps_and_signed_counts(self):
+        header = EYE_WIRE_HEADER.pack(b"EYE1", 40, 37, 1, 0, 17, 123, 8, 4, 9, 3)
+        counts = [-8388608, -1, 0, 8388607]
+        row = (EYE_WIRE_TIMES.pack(3_100_004, 997, 1994, 2968) +
+               b"".join(n.to_bytes(3, "little", signed=True) for n in counts) + bytes([254, 255, 0, 1, 1]))
+        result = decode_optical_binary_batch(header + row)
+        self.assertEqual((result["boot_id"],result["board_boot_id"],result["lost"]), (17,123,3))
+        self.assertEqual(result["frames"], [{"seq": 8, "eye": 1, "raw_ch": counts,
+                                            "read_us_ch": [3100004,3101001,3101998,3102972],
+                                            "counter_ch": [254,255,0,1]}])
+        with self.assertRaises(ValueError):
+            decode_optical_binary_batch(header + row[:-1])
+
     def payload(self):
         header = WIRE_HEADER.pack(b"IMU1", 1, 80, 128, 1, 3, 123, 2, 9000, 1, 1, 0, 4096, b"abcd12345678")
         row = WIRE_FRAME.pack(1, 1250, 8000, 8100, 2, 4, 1250, 5, 1.008,
@@ -65,10 +80,21 @@ class BinaryTransportTests(unittest.TestCase):
         data = WIRE_HEADER.pack(*fields) + small[80:]*512
         self.assertEqual(len(decode_binary_batch(data)["frames"]),512)
         one,two = batch(),batch(4)
-        one["transport"] = two["transport"] = "binary_v1"
+        one["transport"] = two["transport"] = "delta_v1"
         client = FakeClient([one,two])
         client.poll();client.poll()
         self.assertIn("limit=512",client.paths[-1])
+
+    def test_packed_imu_matches_full_wire_and_rejects_truncation(self):
+        raw=self.payload()
+        header=list(WIRE_HEADER.unpack_from(raw));header[0]=b"IMD1";header[4]=2
+        # All groups selected explicitly, then an identical row with no changes.
+        body=WIRE_HEADER.pack(*header)+b"\xff\xff"+b"".join(
+            b"\xff"+raw[80+i:88+i] for i in range(0,128,8))+b"\0\0"
+        frames=decode_binary_batch(body)["frames"]
+        self.assertEqual(frames,decode_binary_batch(raw)["frames"]*2)
+        for invalid in (body[:-1],body+b"x",body[:82],body[:82]+b"\0"):
+            with self.assertRaises(ValueError):decode_binary_batch(invalid)
 
     def test_rejects_partial_or_wrong_version_payload(self):
         for data in [b"", self.payload()[:-1], self.payload()+b"x", b"bad!"+self.payload()[4:]]:

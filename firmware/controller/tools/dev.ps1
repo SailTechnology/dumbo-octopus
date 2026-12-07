@@ -16,6 +16,11 @@ if (-not (Test-Path -LiteralPath $pio)) {
     throw 'PlatformIO Core is missing. Install the PlatformIO IDE extension and initialize Core first.'
 }
 
+& $python -X utf8 (Join-Path $projectRoot 'tools/generate_parameters.py')
+if ($LASTEXITCODE -ne 0) { throw 'Parameter generation failed' }
+& $python -X utf8 (Join-Path $projectRoot 'tools/generate_controls.py')
+if ($LASTEXITCODE -ne 0) { throw 'Command catalog generation failed' }
+
 # Keep authoritative sources in the repository; stage a real ASCII build directory.
 $aliasParent = 'H:\Temp\Codex\dumbo-controller'
 $projectAlias = Join-Path $aliasParent 'source'

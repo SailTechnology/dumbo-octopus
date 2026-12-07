@@ -1,6 +1,13 @@
+#include "parameter_store.h"
+#include "fin_bench.h"
+#include "installation_motion.h"
 #include <math.h>
 #include "board_config.h"
+#include "imu_mount.h"
 #include "servo_test.h"
+#include "servo_pwm_rates.h"
+#include "control_command.h"
+#include "control_service.h"
 #include "power_monitor.h"
 #include "navigation.h"
 #include "driver/ledc.h"
@@ -10,20 +17,31 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "cpu_load.h"
 
-#define PERIOD_US 20000U
 #define DUTY_COUNTS 16384U
+#define SERVO_PROBE_STARTUP_GRACE_MS 350U
 static const char *TAG = "servo_test";
 static SemaphoreHandle_t s_mutex;
 static portMUX_TYPE s_snapshot_lock = portMUX_INITIALIZER_UNLOCKED;
-static servo_test_snapshot_t s_state = {.reason = "starting"};
-static servo_test_snapshot_t s_snapshot = {.reason = "starting"};
+static servo_test_snapshot_t s_state = {.reason = "starting", .servo = 4, .pwm_frequency_hz = SERVO_PWM_DEFAULT_HZ};
+static servo_test_snapshot_t s_snapshot = {.reason = "starting", .servo = 4, .pwm_frequency_hz = SERVO_PWM_DEFAULT_HZ};
 static bool s_gpio8_claimed;
 static unsigned s_claimed_index = 4;
 static bool s_ota_locked;
+static bool s_probe;
+static float s_probe_contact_a;
+static unsigned s_probe_hits;
+static uint64_t s_probe_sample_ms;
+static uint64_t s_probe_started_ms;
 static servo_group_snapshot_t s_group, s_group_snapshot;
+static uint64_t s_group_test_start_ms,s_group_test_next_ms,s_group_test_updated_ms;
 static motion_snapshot_t s_motion = {.reason="idle"}, s_motion_snapshot = {.reason="idle"};
 static uint32_t s_motion_sequence;
+static uint64_t s_motion_next_ms;
+static servo_program_snapshot_t s_program = {.reason="idle"}, s_program_snapshot = {.reason="idle"};
+static uint32_t s_program_sequence;
+static uint64_t s_program_next_ms;
 static const int s_pins[5] = {BOARD_SERVO0_GPIO, BOARD_SERVO1_GPIO, BOARD_SERVO2_GPIO,
                               BOARD_SERVO3_GPIO, BOARD_SERVO4_GPIO};
 /* Preserve channel zero for the existing S4 UART/LEDC restoration path. */
@@ -35,7 +53,8 @@ static const ledc_channel_t s_channels[5] = {LEDC_CHANNEL_1, LEDC_CHANNEL_2, LED
  * is unnecessary for these fixed duties and software-limited target steps. */
 static esp_err_t write_channel(unsigned int index, unsigned int pulse_us)
 {
-    const uint32_t duty = (pulse_us * DUTY_COUNTS + PERIOD_US / 2) / PERIOD_US;
+    const uint32_t period_us = 1000000U / s_state.pwm_frequency_hz;
+    const uint32_t duty = (pulse_us * DUTY_COUNTS + period_us / 2) / period_us;
     esp_err_t err = ledc_set_duty(LEDC_LOW_SPEED_MODE, s_channels[index], duty);
     if (err == ESP_OK) err = ledc_update_duty(LEDC_LOW_SPEED_MODE, s_channels[index]);
     return err;
@@ -58,13 +77,10 @@ static bool battery_fresh(const power_snapshot_t *power, uint64_t now)
         now >= power->updated_ms && now - power->updated_ms <= 500;
 }
 
-static bool battery_ready(const power_snapshot_t *power, uint64_t now)
+static bool supply_fresh(const power_snapshot_t *power, uint64_t now)
 {
-    if (!battery_fresh(power, now))
-        return servo_current_guard_trip(&s_group.protection, 5, "battery_sensor_error");
-    if (servo_battery_level(power->midpoint_v, power->upper_cell_v) == 2)
-        return servo_current_guard_trip(&s_group.protection, 5, "battery_shutdown");
-    return true;
+    return power->samples && power->adc_valid[0] && power->battery_input_present &&
+        isfinite(power->pack_v) && now >= power->updated_ms && now - power->updated_ms <= 500;
 }
 
 static bool policy_selftest(void)
@@ -84,6 +100,7 @@ static void publish(void)
     s_snapshot = s_state;
     s_group_snapshot = s_group;
     s_motion_snapshot = s_motion;
+    s_program_snapshot = s_program;
     portEXIT_CRITICAL(&s_snapshot_lock);
 }
 
@@ -91,6 +108,13 @@ void servo_motion_get(motion_snapshot_t *snapshot)
 {
     portENTER_CRITICAL(&s_snapshot_lock);
     *snapshot = s_motion_snapshot;
+    portEXIT_CRITICAL(&s_snapshot_lock);
+}
+
+void servo_program_get(servo_program_snapshot_t *snapshot)
+{
+    portENTER_CRITICAL(&s_snapshot_lock);
+    *snapshot = s_program_snapshot;
     portEXIT_CRITICAL(&s_snapshot_lock);
 }
 
@@ -111,6 +135,8 @@ void servo_test_get(servo_test_snapshot_t *snapshot)
 /* All LEDC writes are serialized by this module's mutex. */
 static void stop_locked(const char *reason)
 {
+    control_invalidate_locked();
+    s_program.active=false;s_program.reason=reason;++s_program.revision;
     esp_err_t err = ESP_OK;
     if (s_state.ready) for (unsigned i = 0; i < 5; ++i) {
         if (i == s_claimed_index && s_gpio8_claimed) continue;
@@ -121,41 +147,80 @@ static void stop_locked(const char *reason)
         ++s_state.stops;
         ESP_LOGI(TAG, "S4 PWM stopped: %s", reason);
     }
-    if (s_motion.active) { s_motion.active=false; s_motion.reason=reason; }
+    if (s_motion.active) { s_motion.active=false; s_motion.reason=reason; navigation_motion_stop(); }
+    s_probe=false;
     s_state.enabled = false;
+    s_group.enabled = false;
     s_group.group_active = false;
+    s_group.test_active = false;
     s_state.deadline_ms = 0;
     s_state.session_deadline_ms = 0;
     s_state.reason = reason;
     s_state.last_error = err;
+    fin_bench_stopped_locked(reason,err==ESP_OK);
+}
+
+static bool manual_active_locked(void)
+{
+    return s_state.enabled && !s_motion.active && !s_program.active &&
+        !s_group.group_active && !s_probe;
+}
+
+/* 2026-11-15: low cell voltage stops PWM but keeps Wi-Fi/debugging alive.
+ * Independent of the optional current-protection switch. No auto restart. */
+static bool battery_stop_required(const power_snapshot_t *power,uint64_t now)
+{
+    return !s_group.external_supply_mode && battery_fresh(power,now) &&
+        servo_battery_level(power->midpoint_v,power->upper_cell_v)==2;
+}
+
+static bool battery_fault_latched(void)
+{
+    return s_group.protection.latched &&
+        strcmp(s_group.protection.reason,"battery_low_pwm_stop")==0;
+}
+
+static bool battery_guard_locked(const power_snapshot_t *power,uint64_t now)
+{
+    if (!battery_stop_required(power,now)) return false;
+    if (!battery_fault_latched()) {
+        servo_current_guard_trip(&s_group.protection,5,"battery_low_pwm_stop");
+        s_group.protection.reason="battery_low_pwm_stop";
+        s_group.protection.fault_channel=5;
+        stop_locked("battery_low_pwm_stop");
+    }
+    s_state.locked_out=true;
+    return true;
 }
 
 void servo_test_stop(const char *reason)
 {
     if (!s_mutex) return;
-    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    xSemaphoreTakeRecursive(s_mutex, portMAX_DELAY);
     stop_locked(reason);
     publish();
-    xSemaphoreGive(s_mutex);
+    xSemaphoreGiveRecursive(s_mutex);
 }
 
 void servo_test_lock_out(bool locked)
 {
     if (!s_mutex) return;
-    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    xSemaphoreTakeRecursive(s_mutex, portMAX_DELAY);
     s_ota_locked = locked;
     s_state.locked_out = locked || s_gpio8_claimed || s_group.protection.latched;
     if (locked) stop_locked("ota");
     publish();
-    xSemaphoreGive(s_mutex);
+    xSemaphoreGiveRecursive(s_mutex);
 }
 
 esp_err_t servo_test_claim_channel(unsigned int index)
 {
     if (index >= 5) return ESP_ERR_INVALID_ARG;
     if (!s_mutex) return ESP_ERR_INVALID_STATE;
-    xSemaphoreTake(s_mutex,portMAX_DELAY);
+    xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
     esp_err_t err=ESP_ERR_INVALID_STATE;
+    if (manual_active_locked() && !s_state.locked_out && !s_gpio8_claimed)
+        stop_locked("preempted_manual");
     if (s_state.ready && !s_state.enabled && !s_state.locked_out && !s_gpio8_claimed) {
         stop_locked("ptk_readonly");
         s_gpio8_claimed=true;
@@ -164,15 +229,15 @@ esp_err_t servo_test_claim_channel(unsigned int index)
         err=ESP_OK;
         publish();
     }
-    xSemaphoreGive(s_mutex);
+    xSemaphoreGiveRecursive(s_mutex);
     return err;
 }
 
 esp_err_t servo_test_release_channel(unsigned int index)
 {
     if (!s_mutex) return ESP_ERR_INVALID_STATE;
-    xSemaphoreTake(s_mutex,portMAX_DELAY);
-    if (!s_gpio8_claimed || index != s_claimed_index) { xSemaphoreGive(s_mutex); return ESP_ERR_INVALID_STATE; }
+    xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
+    if (!s_gpio8_claimed || index != s_claimed_index) { xSemaphoreGiveRecursive(s_mutex); return ESP_ERR_INVALID_STATE; }
     const ledc_channel_config_t channel={
         .gpio_num=s_pins[index],.speed_mode=LEDC_LOW_SPEED_MODE,
         .channel=s_channels[index],.timer_sel=LEDC_TIMER_0,
@@ -188,7 +253,7 @@ esp_err_t servo_test_release_channel(unsigned int index)
         s_state.ready=false; s_state.reason="ptk_restore_failed"; s_state.last_error=err;
     }
     publish();
-    xSemaphoreGive(s_mutex);
+    xSemaphoreGiveRecursive(s_mutex);
     return err;
 }
 
@@ -196,71 +261,104 @@ esp_err_t servo_test_claim_gpio8(void) { return servo_test_claim_channel(4); }
 esp_err_t servo_test_release_gpio8(void) { return servo_test_release_channel(4); }
 
 esp_err_t servo_test_command(bool enable, unsigned int pulse_us, unsigned int lease_ms)
+{ return servo_test_command_channel(4, enable, pulse_us, lease_ms); }
+
+static esp_err_t channel_command(unsigned int index, bool enable, unsigned int pulse_us, unsigned int lease_ms, bool probe, float contact_a)
 {
+    if(probe && (lease_ms<200 || lease_ms>3000 || !isfinite(contact_a) || contact_a<.1f || contact_a>.8f))return ESP_ERR_INVALID_ARG;
     if (!s_mutex) return ESP_ERR_INVALID_STATE;
-    if (pulse_us > SERVO_TEST_MAX_US || lease_ms < 100 || lease_ms > SERVO_TEST_MAX_LEASE_MS)
+    if (index >= 5 || pulse_us > SERVO_TEST_MAX_US)
         return ESP_ERR_INVALID_ARG;
     navigation_snapshot_t nav; navigation_get(&nav);
     power_snapshot_t power; power_monitor_get(&power);
     servo_guard_sample_t samples[5]; guard_samples(&power, samples);
     const uint64_t now = esp_timer_get_time() / 1000;
-    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    xSemaphoreTakeRecursive(s_mutex, portMAX_DELAY);
     esp_err_t err = ESP_OK;
-    if (!s_state.ready || s_state.locked_out || s_group.group_active || nav.recording || nav.calibrating || nav.accel_calibrating)
+    if (!s_state.ready || s_state.locked_out || s_group.group_active || s_program.active || nav.recording || nav.calibrating || nav.accel_calibrating)
         err = ESP_ERR_INVALID_STATE;
-    else if ((enable && s_state.enabled) || (!enable && (!s_state.enabled || now >= s_state.deadline_ms)))
+    else if ((enable && s_state.enabled) || (!enable && (!s_state.enabled || s_state.servo != index)))
         err = ESP_ERR_INVALID_STATE;
     if (err == ESP_OK) {
-        if (enable && (!battery_ready(&power, now) || !servo_current_guard_ready(&s_group.protection, samples, now, 1U << 4))) {
+        if (battery_guard_locked(&power,now)) err=ESP_ERR_INVALID_STATE;
+    }
+    if (err == ESP_OK) {
+        if (enable && !servo_current_guard_ready(&s_group.protection, samples, now, 1U << index)) {
             s_state.locked_out = true;
             s_state.reason = s_group.protection.reason;
             err = ESP_ERR_INVALID_STATE;
         }
     }
+    if(err==ESP_OK && !enable && s_probe!=probe)err=ESP_ERR_INVALID_STATE;
     if (err == ESP_OK) {
-        err = write_pulse(pulse_us);
+        err = write_channel(index, pulse_us);
         if (err == ESP_OK) {
             s_state.enabled = true;
+            s_state.servo = index;
             s_state.pulse_us = s_state.target_us = pulse_us;
-            s_state.deadline_ms = now + lease_ms;
+            s_state.deadline_ms = probe ? now+lease_ms : 0;
+            if(enable){s_probe=probe;s_probe_hits=0;s_probe_sample_ms=0;s_probe_started_ms=now;}
+            s_probe_contact_a=contact_a;
             s_state.session_deadline_ms = 0;
             s_state.reason = "active";
-            s_group.pulse_us[4] = pulse_us;
-            if (enable) servo_current_guard_begin(&s_group.protection, now, 1U << 4);
+            s_group.pulse_us[index] = pulse_us;
+            if (enable) servo_current_guard_begin(&s_group.protection, now, 1U << index);
             ++s_state.accepted_commands;
         } else stop_locked("driver_error");
     }
     s_state.last_error = err;
     publish();
-    xSemaphoreGive(s_mutex);
+    xSemaphoreGiveRecursive(s_mutex);
     return err;
 }
 
+esp_err_t servo_test_command_channel(unsigned int index, bool enable, unsigned int pulse_us, unsigned int lease_ms)
+{ return channel_command(index,enable,pulse_us,lease_ms,false,0); }
+
+esp_err_t servo_test_set_channel(unsigned int index, unsigned int pulse_us)
+{
+    if(index>=5 || pulse_us>SERVO_TEST_MAX_US)return ESP_ERR_INVALID_ARG;
+    if(!s_mutex)return ESP_ERR_INVALID_STATE;
+    xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
+    esp_err_t e=ESP_ERR_INVALID_STATE;
+    if(!s_state.locked_out && !s_gpio8_claimed && !s_motion.active && !s_program.active &&
+       !s_group.group_active && !s_probe) {
+        if(s_state.enabled && s_state.servo!=index)stop_locked("preempted_manual");
+        e=channel_command(index,!s_state.enabled,pulse_us,0,false,0);
+    }
+    xSemaphoreGiveRecursive(s_mutex);return e;
+}
+
+esp_err_t servo_probe_command(unsigned int index, bool enable, unsigned int pulse_us, unsigned int lease_ms, float contact_a)
+{ return channel_command(index,enable,pulse_us,lease_ms,true,contact_a); }
+
 esp_err_t servo_group_command(bool enable, const uint16_t pulses[5], unsigned int lease_ms)
 {
-    if (!s_mutex || !pulses || lease_ms < 100 || lease_ms > SERVO_TEST_MAX_LEASE_MS) return ESP_ERR_INVALID_ARG;
+    (void)lease_ms;
+    if (!s_mutex || !pulses) return ESP_ERR_INVALID_ARG;
     for (unsigned i = 0; i < 5; ++i)
-        if (pulses[i] < SERVO_GROUP_MIN_US || pulses[i] > SERVO_GROUP_MAX_US) return ESP_ERR_INVALID_ARG;
+        if (pulses[i] > SERVO_GROUP_MAX_US) return ESP_ERR_INVALID_ARG;
     navigation_snapshot_t nav; navigation_get(&nav);
     power_snapshot_t power; power_monitor_get(&power);
     servo_guard_sample_t samples[5]; guard_samples(&power, samples);
     const uint64_t now = esp_timer_get_time() / 1000;
-    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    xSemaphoreTakeRecursive(s_mutex, portMAX_DELAY);
     esp_err_t err = ESP_OK;
-    if (!s_state.ready || s_state.locked_out || s_motion.active || nav.recording || nav.calibrating || nav.accel_calibrating ||
-        (enable && s_state.enabled) || (!enable && (!s_group.group_active || now >= s_state.deadline_ms)))
+    if (!s_state.ready || s_state.locked_out || s_motion.active || s_program.active || s_group.test_active || nav.recording || nav.calibrating || nav.accel_calibrating ||
+        (enable && s_state.enabled) || (!enable && !s_group.group_active))
         err = ESP_ERR_INVALID_STATE;
-    if (err == ESP_OK && enable && (!battery_ready(&power, now) || !servo_current_guard_ready(&s_group.protection, samples, now, 31))) {
+    if (err == ESP_OK && enable && !servo_current_guard_ready(&s_group.protection, samples, now, 31)) {
         s_state.locked_out = true;
         s_state.reason = s_group.protection.reason;
         err = ESP_ERR_INVALID_STATE;
     }
+    if (err == ESP_OK && battery_guard_locked(&power,now)) err=ESP_ERR_INVALID_STATE;
     if (err == ESP_OK) {
         for (unsigned i = 0; i < 5 && err == ESP_OK; ++i) err = write_channel(i, pulses[i]);
         if (err == ESP_OK) {
             s_state.enabled = s_group.group_active = true;
             s_state.pulse_us = s_state.target_us = pulses[4];
-            s_state.deadline_ms = now + lease_ms;
+            s_state.deadline_ms = 0;
             s_state.reason = "group_active";
             for (unsigned i = 0; i < 5; ++i) s_group.pulse_us[i] = pulses[i];
             if (enable) servo_current_guard_begin(&s_group.protection, now, 31);
@@ -270,25 +368,94 @@ esp_err_t servo_group_command(bool enable, const uint16_t pulses[5], unsigned in
     }
     s_state.last_error = err;
     publish();
-    xSemaphoreGive(s_mutex);
+    xSemaphoreGiveRecursive(s_mutex);
     return err;
+}
+
+esp_err_t servo_group_test_start(void)
+{
+    if(!s_mutex)return ESP_ERR_INVALID_STATE;
+    xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
+    const uint16_t center[5]={1500,1500,1500,1500,1500};
+    if(manual_active_locked() && !s_state.locked_out && !s_gpio8_claimed)stop_locked("preempted_manual");
+    esp_err_t err=servo_group_command(true,center,0);
+    if(err==ESP_OK){
+        s_group.test_active=true;s_group.test_elapsed_ms=0;
+        s_group_test_start_ms=s_group_test_updated_ms=esp_timer_get_time()/1000;
+        s_group_test_next_ms=s_group_test_start_ms+1000U/s_state.pwm_frequency_hz;
+        s_state.reason="group_test";publish();
+    }
+    xSemaphoreGiveRecursive(s_mutex);return err;
 }
 
 esp_err_t servo_group_configure(const float limits[5], unsigned int hold_ms)
 {
     if (!s_mutex || !limits || hold_ms < 50 || hold_ms > 500) return ESP_ERR_INVALID_ARG;
     for (unsigned i = 0; i < 5; ++i)
-        if (!isfinite(limits[i]) || limits[i] < .05f || limits[i] > 1.0f) return ESP_ERR_INVALID_ARG;
-    xSemaphoreTake(s_mutex, portMAX_DELAY);
+        if (!isfinite(limits[i]) || limits[i] <= 0) return ESP_ERR_INVALID_ARG;
+    xSemaphoreTakeRecursive(s_mutex, portMAX_DELAY);
     esp_err_t err = ESP_ERR_INVALID_STATE;
-    if (!s_state.enabled && !s_state.locked_out) {
+    if (!s_state.enabled && !s_ota_locked && !s_gpio8_claimed) {
         for (unsigned i = 0; i < 5; ++i) s_group.protection.limit_a[i] = limits[i];
         s_group.protection.hold_ms = hold_ms;
         err = ESP_OK;
     }
     publish();
-    xSemaphoreGive(s_mutex);
+    xSemaphoreGiveRecursive(s_mutex);
     return err;
+}
+
+esp_err_t servo_group_set_external_supply(bool enabled)
+{
+    if (!s_mutex) return ESP_ERR_INVALID_STATE;
+    xSemaphoreTakeRecursive(s_mutex, portMAX_DELAY);
+    esp_err_t err=ESP_ERR_INVALID_STATE;
+    if (!s_state.enabled && !s_gpio8_claimed && !s_ota_locked && !s_group.shutdown_requested) {
+        s_group.external_supply_mode=enabled;
+        err=ESP_OK;
+    }
+    publish(); xSemaphoreGiveRecursive(s_mutex); return err;
+}
+
+esp_err_t servo_group_set_pwm_frequency(unsigned int hz)
+{
+    if (!servo_pwm_rate_supported(hz)) return ESP_ERR_INVALID_ARG;
+    if (!s_mutex) return ESP_ERR_INVALID_STATE;
+    xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
+    esp_err_t err=ESP_ERR_INVALID_STATE;
+    if (s_state.ready && !s_state.enabled && !s_gpio8_claimed && !s_ota_locked) {
+        unsigned previous=s_state.pwm_frequency_hz;
+        err=ledc_set_freq(LEDC_LOW_SPEED_MODE,LEDC_TIMER_0,hz);
+        if(err==ESP_OK && ledc_get_freq(LEDC_LOW_SPEED_MODE,LEDC_TIMER_0)==hz) {
+            s_state.pwm_frequency_hz=hz;
+        } else {
+            if(err==ESP_OK) err=ESP_FAIL;
+            if(ledc_set_freq(LEDC_LOW_SPEED_MODE,LEDC_TIMER_0,previous)!=ESP_OK ||
+               ledc_get_freq(LEDC_LOW_SPEED_MODE,LEDC_TIMER_0)!=previous) {
+                stop_locked("pwm_frequency_restore_failed");
+                s_state.ready=false;
+            }
+        }
+    }
+    s_state.last_error=err;
+    publish();xSemaphoreGiveRecursive(s_mutex);return err;
+}
+
+esp_err_t servo_group_set_current_protection(bool enabled)
+{
+    if(!s_mutex)return ESP_ERR_INVALID_STATE;
+    xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
+    esp_err_t err=ESP_ERR_INVALID_STATE;
+    if(!s_state.enabled && !s_ota_locked && !s_gpio8_claimed) {
+        s_group.protection.enabled=enabled;
+        if(!enabled && !battery_fault_latched()) {
+            s_group.protection.latched=false;
+            s_group.protection.reason="disabled";
+            s_state.locked_out=false;
+        }
+        err=ESP_OK;
+    }
+    publish();xSemaphoreGiveRecursive(s_mutex);return err;
 }
 
 esp_err_t servo_group_reset_fault(void)
@@ -297,13 +464,15 @@ esp_err_t servo_group_reset_fault(void)
     power_snapshot_t power; power_monitor_get(&power);
     servo_guard_sample_t samples[5]; guard_samples(&power, samples);
     uint64_t now = esp_timer_get_time() / 1000;
-    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    xSemaphoreTakeRecursive(s_mutex, portMAX_DELAY);
     esp_err_t err = ESP_ERR_INVALID_STATE;
     servo_current_guard_t candidate = s_group.protection;
     candidate.latched = false;
     unsigned mask = candidate.active_mask ? candidate.active_mask : 31;
+    bool voltage_reset_ok=!battery_fault_latched() || (s_group.external_supply_mode?
+        supply_fresh(&power,now):(battery_fresh(&power,now) && !battery_stop_required(&power,now)));
     if (!s_state.enabled && !s_gpio8_claimed && !s_ota_locked &&
-        battery_fresh(&power, now) && servo_battery_level(power.midpoint_v, power.upper_cell_v) != 2 &&
+        voltage_reset_ok && !battery_stop_required(&power,now) &&
         servo_current_guard_ready(&candidate, samples, now, mask)) {
         candidate.reason = "none";
         candidate.fault_channel = 5;
@@ -313,7 +482,7 @@ esp_err_t servo_group_reset_fault(void)
         err = ESP_OK;
     }
     publish();
-    xSemaphoreGive(s_mutex);
+    xSemaphoreGiveRecursive(s_mutex);
     return err;
 }
 
@@ -326,29 +495,49 @@ static bool motion_imu_fresh(const navigation_snapshot_t *nav, uint64_t now)
 
 esp_err_t servo_motion_start(const motion_config_t *config)
 {
+    if (!config) return ESP_ERR_INVALID_ARG;
+    motion_config_t internal=*config;
+    imu_mount_get(internal.mount_deg,NULL);
+    config=&internal;
     if (!motion_config_valid(config)) return ESP_ERR_INVALID_ARG;
     if (!s_mutex) return ESP_ERR_INVALID_STATE;
     power_snapshot_t power; power_monitor_get(&power);
     navigation_snapshot_t nav; navigation_get(&nav);
     servo_guard_sample_t samples[5]; guard_samples(&power,samples);
     uint64_t now=esp_timer_get_time()/1000;
-    xSemaphoreTake(s_mutex,portMAX_DELAY);
+    xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
     esp_err_t err=ESP_ERR_INVALID_STATE;
-    float angles[3],rates[3];
-    bool imu_ok=motion_imu_fresh(&nav,now) && motion_body(config,nav.attitude_quaternion,nav.gyro_rps,angles,rates);
+    imu_mount_get(internal.mount_deg,NULL);
+    installation_motion_preserve(&internal, &s_motion.config);
+    battery_guard_locked(&power,now);
+    if(manual_active_locked() && !s_state.locked_out && !s_gpio8_claimed &&
+       !nav.recording && !nav.calibrating && !nav.accel_calibrating)stop_locked("preempted_manual");
     if (s_state.ready && !s_state.enabled && !s_state.locked_out && !s_gpio8_claimed &&
         !nav.recording && !nav.calibrating && !nav.accel_calibrating &&
-        (!config->stabilize || (imu_ok && fabsf(angles[0])<=35 && fabsf(angles[1])<=35))) {
-        if (battery_ready(&power,now) && servo_current_guard_ready(&s_group.protection,samples,now,31)) {
+        (!config->inertial_assist || !config->stabilize || motion_imu_fresh(&nav,now))) {
+        if (servo_current_guard_ready(&s_group.protection,samples,now,31)) {
             err=ESP_OK;
-            for(unsigned i=0;i<5 && err==ESP_OK;i++)err=write_channel(i,config->center_us[i]);
+            for(unsigned i=0;i<5 && err==ESP_OK;i++)err=write_channel(i,(uint16_t)lroundf(config->center_us[i]+config->trim_us[i]));
             if(err==ESP_OK) {
+                uint32_t revision=s_motion.parameter_revision+1;
+                bool saved=s_motion.parameters_saved && parameter_equal(&s_motion.config,config);
                 motion_begin(&s_motion,config,now,++s_motion_sequence);
+                s_motion.parameter_revision=revision;s_motion.parameters_saved=saved;
+                if(config->stabilize && config->inertial_assist)
+                    s_motion.navigation_epoch=navigation_motion_reset();
+                if(fin_bench_replay_enabled_locked()){
+                    for(unsigned i=0;i<5;i++)s_motion.output_us[i]=config->center_us[i]+config->trim_us[i];
+                    if(!fin_bench_replay_started_locked(esp_timer_get_time(),&power)){
+                        stop_locked("bench_replay_start_failed");s_state.last_error=ESP_FAIL;
+                        publish();xSemaphoreGiveRecursive(s_mutex);return ESP_FAIL;
+                    }
+                }else motion_advance(&s_motion,now,motion_imu_fresh(&nav,now),nav.attitude_quaternion,nav.gyro_rps);
+                s_motion_next_ms=now+(1000U/s_state.pwm_frequency_hz);
                 s_state.enabled=s_group.group_active=true;
                 s_state.deadline_ms=s_motion.deadline_ms;
                 s_state.reason="motion_running";
-                for(unsigned i=0;i<5;i++)s_group.pulse_us[i]=config->center_us[i];
-                s_state.pulse_us=s_state.target_us=config->center_us[4];
+                for(unsigned i=0;i<5;i++)s_group.pulse_us[i]=(uint16_t)lroundf(config->center_us[i]+config->trim_us[i]);
+                s_state.pulse_us=s_state.target_us=s_group.pulse_us[4];
                 servo_current_guard_begin(&s_group.protection,now,31);
                 ++s_group.accepted_commands;
             } else stop_locked("motion_driver_error");
@@ -357,74 +546,86 @@ esp_err_t servo_motion_start(const motion_config_t *config)
             s_state.reason=s_group.protection.reason;
         }
     }
-    s_state.last_error=err; publish(); xSemaphoreGive(s_mutex); return err;
+    s_state.last_error=err; publish(); xSemaphoreGiveRecursive(s_mutex); return err;
 }
 
 esp_err_t servo_motion_refresh(uint32_t session_id)
 {
     if(!s_mutex)return ESP_ERR_INVALID_STATE;
-    uint64_t now=esp_timer_get_time()/1000;
-    xSemaphoreTake(s_mutex,portMAX_DELAY);
+    xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
     esp_err_t err=ESP_ERR_INVALID_STATE;
     if(s_motion.active && s_state.enabled && !s_state.locked_out &&
        session_id==s_motion.session_id) {
-        if(now>=s_motion.end_ms)stop_locked("motion_complete");
-        else if(now>=s_motion.deadline_ms)stop_locked("motion_lease_expired");
-        else {
-            if(!s_motion.config.autonomous)s_state.deadline_ms=s_motion.deadline_ms=now+MOTION_LEASE_MS;
-            err=ESP_OK;
-        }
+        err=ESP_OK; /* Compatibility ACK; there is no renewal requirement. */
     }
-    publish(); xSemaphoreGive(s_mutex); return err;
+    publish(); xSemaphoreGiveRecursive(s_mutex); return err;
 }
 
 esp_err_t servo_motion_set_frequency(uint32_t session_id, float target_hz)
 {
-    if(!motion_range(target_hz,.1f,1.5f))return ESP_ERR_INVALID_ARG;
+    if(!isfinite(target_hz) || target_hz<=0)return ESP_ERR_INVALID_ARG;
     if(!s_mutex)return ESP_ERR_INVALID_STATE;
-    xSemaphoreTake(s_mutex,portMAX_DELAY);
-    const uint64_t now=esp_timer_get_time()/1000;
+    xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
     esp_err_t err=ESP_ERR_INVALID_STATE;
     if(s_motion.active && s_state.enabled && !s_state.locked_out &&
        session_id==s_motion.session_id) {
-        if(now>=s_motion.end_ms)stop_locked("motion_complete");
-        else if(now>=s_motion.deadline_ms)stop_locked("motion_lease_expired");
-        else if(now<s_motion.updated_ms || now-s_motion.updated_ms>100)stop_locked("motion_timing_fault");
-        else if(motion_set_frequency(&s_motion,target_hz))err=ESP_OK;
+        if(motion_set_frequency(&s_motion,target_hz)){err=ESP_OK;++s_motion.parameter_revision;s_motion.parameters_saved=false;}
     }
     /* Deliberately does not renew the lease or write PWM from the HTTP task. */
-    publish(); xSemaphoreGive(s_mutex); return err;
+    publish(); xSemaphoreGiveRecursive(s_mutex); return err;
+}
+
+esp_err_t servo_pool_frequency(uint32_t session_id,uint32_t revision,uint64_t sample_ms,float hz)
+{
+    if(!s_mutex)return ESP_ERR_INVALID_STATE;
+    xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
+    bool ok=s_state.enabled && !s_state.locked_out && s_group.protection.enabled &&
+        motion_pool_request(&s_motion,session_id,revision,sample_ms,esp_timer_get_time()/1000,hz);
+    publish();xSemaphoreGiveRecursive(s_mutex);
+    return ok?ESP_OK:ESP_ERR_INVALID_STATE;
 }
 
 static void servo_task(void *argument)
 {
     (void)argument;
+    cpu_load_track_task(CPU_LOAD_CONTROL);
     TickType_t wake = xTaskGetTickCount();
     while (true) {
         power_snapshot_t power; power_monitor_get(&power);
         navigation_snapshot_t nav; navigation_get(&nav);
+        xSemaphoreTakeRecursive(s_mutex, portMAX_DELAY);
         const uint64_t now = esp_timer_get_time() / 1000;
-        xSemaphoreTake(s_mutex, portMAX_DELAY);
         s_group.pack_v = power.pack_v;
         s_group.cell_v[0] = power.midpoint_v;
         s_group.cell_v[1] = power.upper_cell_v;
         s_group.battery_valid=battery_fresh(&power,now);
-        if (s_group.battery_valid) {
+        s_group.supply_valid=supply_fresh(&power,now);
+        if (s_group.external_supply_mode) {
+            s_group.low_battery=s_group.supply_valid && power.pack_v <= 7.6f;
+        } else if (s_group.battery_valid) {
             unsigned battery_level = servo_battery_level(power.midpoint_v, power.upper_cell_v);
             s_group.low_battery = battery_level > 0;
-            if (battery_level == 2) {
-                s_group.shutdown_requested = true;
-                servo_current_guard_trip(&s_group.protection, 5, "battery_shutdown");
-                stop_locked("battery_shutdown");
-                s_state.locked_out = true;
+        } else s_group.low_battery=false;
+        battery_guard_locked(&power,now);
+        s_state.bus_v = power.channels[s_state.servo].bus_v;
+        s_state.current_a = power.channels[s_state.servo].current_a;
+        if(s_state.enabled && s_probe) {
+            const power_channel_t *sample=&power.channels[s_state.servo];
+            /* Idle monitoring can leave this channel's last sample older than
+             * the 250 ms moving-probe limit. Allow one acquisition interval
+             * after enabling, then require a fresh sample. */
+            bool startup = now >= s_probe_started_ms &&
+                now - s_probe_started_ms <= SERVO_PROBE_STARTUP_GRACE_MS;
+            if(!power.samples || sample->error!=ESP_OK || !isfinite(sample->current_a) ||
+               now<sample->updated_ms || (!startup && now-sample->updated_ms>250))
+                stop_locked("servo_probe_sensor_fault");
+            else if(fabsf(sample->current_a)>=1.0f)stop_locked("servo_probe_hard_limit");
+            else if(sample->updated_ms!=s_probe_sample_ms) {
+                s_probe_sample_ms=sample->updated_ms;
+                s_probe_hits=fabsf(sample->current_a)>=s_probe_contact_a?s_probe_hits+1:0;
+                if(s_probe_hits>=2)stop_locked("servo_probe_contact");
             }
-        } else if (s_state.enabled) {
-            servo_current_guard_trip(&s_group.protection, 5, "battery_sensor_error");
-            stop_locked("battery_sensor_error");
-            s_state.locked_out = true;
         }
-        s_state.bus_v = power.channels[SERVO_TEST_INDEX].bus_v;
-        s_state.current_a = power.channels[SERVO_TEST_INDEX].current_a;
         if (s_state.enabled) {
             servo_guard_sample_t samples[5]; guard_samples(&power, samples);
             if (!servo_current_guard_step(&s_group.protection, samples, now)) {
@@ -432,10 +633,68 @@ static void servo_task(void *argument)
                 s_state.locked_out = true;
             }
         }
-        if (s_state.enabled && now >= s_state.deadline_ms)
+        if (s_state.enabled && s_state.deadline_ms && now >= s_state.deadline_ms)
             stop_locked(s_motion.active && s_motion.config.autonomous ? "motion_complete" : "connection_timeout");
-        if (s_motion.active && (nav.recording || nav.calibrating || nav.accel_calibrating)) stop_locked("motion_imu_busy");
-        if (s_motion.active && now-s_motion.updated_ms>=20) {
+        if(s_group.test_active && now>=s_group_test_next_ms){
+            uint64_t elapsed=now-s_group_test_start_ms;
+            s_group.test_elapsed_ms=elapsed>4000?4000:(uint32_t)elapsed;
+            if(elapsed>=4000)stop_locked("group_test_complete");
+            else if(now-s_group_test_updated_ms>100)stop_locked("group_test_timing_fault");
+            else {
+                unsigned period_ms=1000U/s_state.pwm_frequency_hz;
+                s_group_test_next_ms+=((now-s_group_test_next_ms)/period_ms+1)*period_ms;
+                uint16_t pulse=(uint16_t)lround(1500+20*sin(2*MOTION_PI*elapsed/4000));
+                esp_err_t err=ESP_OK;
+                for(unsigned i=0;i<5&&err==ESP_OK;i++){err=write_channel(i,pulse);s_group.pulse_us[i]=pulse;}
+                if(err!=ESP_OK)stop_locked("group_test_driver_error");
+                else {s_state.pulse_us=s_state.target_us=pulse;s_group_test_updated_ms=now;}
+            }
+        }
+        if(s_program.active && now>=s_program_next_ms) {
+            unsigned period_ms=1000U/s_state.pwm_frequency_hz;
+            uint64_t missed=(now-s_program_next_ms)/period_ms;
+            s_program_next_ms+=(missed+1)*period_ms;
+            s_program.missed_deadlines+=(uint32_t)missed;
+            if(now-s_program.updated_ms>100)stop_locked("servo_program_timing_fault");
+            else {
+                servo_program_advance(&s_program,now);
+                esp_err_t err=write_channel(s_program.servo,s_program.pulse_us);
+                if(err!=ESP_OK){s_state.last_error=err;stop_locked("servo_program_driver_error");}
+                else {
+                    s_state.pulse_us=s_state.target_us=s_program.pulse_us;
+                    s_group.pulse_us[s_program.servo]=s_program.pulse_us;
+                }
+            }
+        }
+        if(fin_bench_live()){
+            const char *reason=fin_bench_guard_locked(now,&power,&s_group,&s_motion);
+            if(reason)stop_locked(reason);
+        }
+        if(s_motion.active && fin_bench_replay_enabled_locked()){
+            uint16_t pulses[5];uint32_t index;
+            int step=fin_bench_replay_next_locked(esp_timer_get_time(),pulses,&index);
+            if(step<0)stop_locked("bench_replay_timing_fault");
+            else if(step){
+                esp_err_t err=ESP_OK;
+                for(unsigned i=0;i<5&&err==ESP_OK;i++)err=write_channel(i,pulses[i]);
+                if(err!=ESP_OK)stop_locked("bench_replay_driver_error");
+                else if(!fin_bench_replay_written_locked(index,esp_timer_get_time(),&power))stop_locked("bench_replay_trace_fault");
+                else{
+                    for(unsigned i=0;i<5;i++){s_group.pulse_us[i]=pulses[i];s_motion.output_us[i]=pulses[i];}
+                    s_motion.updated_ms=now;s_state.pulse_us=s_state.target_us=pulses[4];
+                }
+            }
+        }else if (s_motion.active && now>=s_motion_next_ms) {
+            unsigned period_ms=1000U/s_state.pwm_frequency_hz;
+            uint64_t interval=now-s_motion.updated_ms;
+            uint64_t missed=(now-s_motion_next_ms)/period_ms;
+            s_motion_next_ms+=(missed+1)*period_ms;
+            s_motion.missed_deadlines+=(uint32_t)missed;
+            s_motion.inertial_valid=motion_imu_fresh(&nav,now) && nav.motion_ins_valid &&
+                nav.motion_epoch==s_motion.navigation_epoch && s_motion.navigation_epoch!=0;
+            s_motion.inertial_window_ready=s_motion.inertial_valid && nav.motion_window_ready;
+            s_motion.mean_az=(float)nav.motion_mean_az;s_motion.inertial_vz=(float)nav.motion_vz;
+            s_motion.inertial_z=(float)nav.motion_z;
             if (!motion_advance(&s_motion,now,motion_imu_fresh(&nav,now),nav.attitude_quaternion,nav.gyro_rps)) {
                 stop_locked(s_motion.reason);
             } else {
@@ -445,38 +704,101 @@ static void servo_task(void *argument)
                     err=write_channel(i,pulse); s_group.pulse_us[i]=pulse;
                 }
                 if(err!=ESP_OK)stop_locked("motion_driver_error");
+                else {
+                    uint32_t dt=(uint32_t)interval;
+                    if(!s_motion.interval_count || dt<s_motion.interval_min_ms)s_motion.interval_min_ms=dt;
+                    if(dt>s_motion.interval_max_ms)s_motion.interval_max_ms=dt;
+                    if(dt>(period_ms==20?25:8))++s_motion.late_intervals;
+                    s_motion.interval_total_ms+=dt; ++s_motion.interval_count;
+                }
             }
+        }
+        if(fin_bench_live()){
+            const char *reason=fin_bench_guard_locked(now,&power,&s_group,&s_motion);
+            if(reason)stop_locked(reason);
         }
         publish();
-        bool shutdown = s_group.shutdown_requested;
-        xSemaphoreGive(s_mutex);
-        if (shutdown) {
-            ESP_LOGE(TAG, "Cell <=3.6V: stopping PWM, Wi-Fi and all CPU computation; deep sleep without wake sources");
-            for (unsigned i = 0; i < 5; ++i) {
-                gpio_reset_pin(s_pins[i]);
-                gpio_set_level(s_pins[i], 0);
-                gpio_set_direction(s_pins[i], GPIO_MODE_OUTPUT);
-                gpio_hold_en(s_pins[i]);
-            }
-            gpio_deep_sleep_hold_en();
-            esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
-            esp_deep_sleep_start();
-        }
-        vTaskDelayUntil(&wake, pdMS_TO_TICKS(10));
+        xSemaphoreGiveRecursive(s_mutex);
+        vTaskDelayUntil(&wake, pdMS_TO_TICKS(5));
     }
+}
+
+esp_err_t servo_program_start(unsigned int index, const servo_program_config_t *config,
+                              double seconds_up, double seconds_down,
+                              double hold_a_seconds, double hold_b_seconds, uint32_t expected_revision)
+{
+    if(index>=5 || !servo_program_valid(config,seconds_up,seconds_down,hold_a_seconds,hold_b_seconds))return ESP_ERR_INVALID_ARG;
+    if(!s_mutex)return ESP_ERR_INVALID_STATE;
+    power_snapshot_t power;power_monitor_get(&power);
+    navigation_snapshot_t nav;navigation_get(&nav);
+    servo_guard_sample_t samples[5];guard_samples(&power,samples);
+    uint64_t now=esp_timer_get_time()/1000;
+    xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
+    esp_err_t err=ESP_ERR_INVALID_STATE;
+    battery_guard_locked(&power,now);
+    if(manual_active_locked() && !s_state.locked_out && !s_gpio8_claimed &&
+       !nav.recording && !nav.calibrating && !nav.accel_calibrating && expected_revision==s_program.revision) {
+        stop_locked("preempted_manual");expected_revision=s_program.revision;
+    }
+    if(s_state.ready && !s_state.enabled && !s_state.locked_out && !s_gpio8_claimed &&
+       !s_program.active && !nav.recording && !nav.calibrating && !nav.accel_calibrating &&
+       expected_revision==s_program.revision && servo_current_guard_ready(&s_group.protection,samples,now,1U<<index)) {
+        uint32_t revision=s_program.revision+1;
+        s_program=(servo_program_snapshot_t){.active=true,.servo=index,.session_id=++s_program_sequence,
+            .revision=revision,.config=*config,.position=config->neutral,.direction=1,
+            .half_period_s=seconds_up,.half_period_down_s=seconds_down,
+            .hold_a_s=hold_a_seconds,.hold_b_s=hold_b_seconds,
+            .holding=hold_a_seconds>0,.hold_until_ms=now+(uint64_t)llround(hold_a_seconds*1000),
+            .updated_ms=now,.reason="running"};
+        s_program.pulse_us=servo_program_pulse(&s_program);
+        s_program_next_ms=now+(1000U/s_state.pwm_frequency_hz);
+        err=write_channel(index,s_program.pulse_us);
+        if(err==ESP_OK){
+            s_state.enabled=true;s_state.servo=index;s_state.reason="servo_program_running";
+            s_state.pulse_us=s_state.target_us=s_program.pulse_us;
+            s_group.pulse_us[index]=s_program.pulse_us;
+            s_state.deadline_ms=s_state.session_deadline_ms=0;s_probe=false;
+            servo_current_guard_begin(&s_group.protection,now,1U<<index);
+            ++s_state.accepted_commands;
+        }else stop_locked("servo_program_driver_error");
+    }
+    s_state.last_error=err;publish();xSemaphoreGiveRecursive(s_mutex);return err;
+}
+
+esp_err_t servo_program_set_speed(uint32_t session, uint32_t revision, double seconds_up, double seconds_down,
+                                  double hold_a_seconds, double hold_b_seconds)
+{
+    if(!isfinite(seconds_up) || seconds_up<.02 || !isfinite(seconds_down) || seconds_down<.02 ||
+       !isfinite(hold_a_seconds) || hold_a_seconds<0 || !isfinite(hold_b_seconds) || hold_b_seconds<0)return ESP_ERR_INVALID_ARG;
+    if(!s_mutex)return ESP_ERR_INVALID_STATE;
+    xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
+    esp_err_t err=ESP_ERR_INVALID_STATE;
+    if(s_program.active && s_state.enabled && s_program.session_id==session && s_program.revision==revision){
+        s_program.half_period_s=seconds_up;s_program.half_period_down_s=seconds_down;
+        s_program.hold_a_s=hold_a_seconds;s_program.hold_b_s=hold_b_seconds;
+        if(s_program.holding)s_program.hold_until_ms=s_program.updated_ms+(uint64_t)llround(
+            s_program.direction<0?hold_b_seconds*1000:hold_a_seconds*1000);
+        ++s_program.revision;err=ESP_OK;
+    }
+    publish();xSemaphoreGiveRecursive(s_mutex);return err;
 }
 
 esp_err_t servo_test_start(void)
 {
-    s_mutex = xSemaphoreCreateMutex();
+    s_mutex = xSemaphoreCreateRecursiveMutex();
     if (!s_mutex) return ESP_ERR_NO_MEM;
     servo_current_guard_init(&s_group.protection);
     s_motion.config=motion_defaults();
+    motion_config_t loaded;
+    esp_err_t load=parameter_store_load(&loaded);
+    if(load==ESP_OK) {s_motion.config=loaded;s_motion.parameters_saved=true;}
+    s_motion.parameter_load_error=load;
+    s_motion.parameter_revision=1;
     s_state.policy_selftest_passed = policy_selftest();
     if (!s_state.policy_selftest_passed) return ESP_FAIL;
     const ledc_timer_config_t timer = {
         .speed_mode = LEDC_LOW_SPEED_MODE, .duty_resolution = LEDC_TIMER_14_BIT,
-        .timer_num = LEDC_TIMER_0, .freq_hz = 50, .clk_cfg = LEDC_USE_APB_CLK,
+        .timer_num = LEDC_TIMER_0, .freq_hz = SERVO_PWM_DEFAULT_HZ, .clk_cfg = LEDC_USE_APB_CLK,
     };
     esp_err_t err = ledc_timer_config(&timer);
     for (unsigned i = 0; i < 5 && err == ESP_OK; ++i) {
@@ -493,9 +815,81 @@ esp_err_t servo_test_start(void)
     s_state.ready = true;
     stop_locked("disabled");
     publish();
-    if (xTaskCreatePinnedToCore(servo_task, "servo_test", 6144, NULL, 4, NULL, 0) != pdPASS) {
+    /* Keep the 5 ms control/protection loop independent of optical bus waits. */
+    if (xTaskCreatePinnedToCore(servo_task, "servo_test", 6144, NULL, 8, NULL, 0) != pdPASS) {
         s_state.ready = false; s_state.last_error = ESP_ERR_NO_MEM; publish(); return ESP_ERR_NO_MEM;
     }
-    ESP_LOGI(TAG, "S0..S4 initially LOW; group 1400..1600us; per-channel current guard and lease enabled");
+    esp_err_t command_err=control_service_start();
+    if(command_err!=ESP_OK){s_state.ready=false;publish();return command_err;}
+    ESP_LOGI(TAG, "S0..S4 initially LOW; asynchronous command service ready");
     return ESP_OK;
+}
+
+esp_err_t servo_imu_mount_save(const float angles[3])
+{
+    if(!s_mutex)return ESP_ERR_INVALID_STATE;
+    xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
+    esp_err_t err=ESP_ERR_INVALID_STATE;
+    if(!s_state.enabled && !s_gpio8_claimed && !s_ota_locked)
+        err=imu_mount_save(angles);
+    xSemaphoreGiveRecursive(s_mutex);
+    return err;
+}
+
+/* Apply a complete validated transaction at a control tick boundary. Never emits PWM. */
+esp_err_t servo_parameters_apply(const motion_config_t *config,uint32_t revision)
+{
+    if(!config || !motion_config_valid(config))return ESP_ERR_INVALID_ARG;
+    if(!s_mutex)return ESP_ERR_INVALID_STATE;
+    xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
+    esp_err_t e=ESP_ERR_INVALID_STATE;
+    if(s_state.ready && !s_ota_locked && !s_gpio8_claimed && revision==s_motion.parameter_revision &&
+       (!s_state.enabled || (s_motion.active && parameter_live_compatible(&s_motion.config,config)))) {
+        bool changed=!parameter_equal(&s_motion.config,config);
+        s_motion.config=*config;imu_mount_get(s_motion.config.mount_deg,NULL);
+        if(changed) {
+            motion_pool_cancel(&s_motion);
+            ++s_motion.parameter_revision;s_motion.parameters_saved=false;
+            /* Old integrator belongs to old gains. Preserve phase/output/clocks. */
+            controller_reset(&s_motion.controller);
+        }
+        e=ESP_OK;
+    }
+    publish();xSemaphoreGiveRecursive(s_mutex);return e;
+}
+esp_err_t servo_parameters_save(uint32_t revision)
+{
+    if(!s_mutex)return ESP_ERR_INVALID_STATE;
+    xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
+    esp_err_t e=ESP_ERR_INVALID_STATE;
+    if(s_state.ready && !s_state.enabled && !s_gpio8_claimed && !s_ota_locked && revision==s_motion.parameter_revision) {
+        e=parameter_store_save(&s_motion.config);
+        if(e==ESP_OK)s_motion.parameters_saved=true;
+    }
+    publish();xSemaphoreGiveRecursive(s_mutex);return e;
+}
+
+esp_err_t servo_parameters_apply_save(const motion_config_t *config,uint32_t revision)
+{
+    if(!config || !motion_config_valid(config))return ESP_ERR_INVALID_ARG;
+    if(!s_mutex)return ESP_ERR_INVALID_STATE;
+    xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
+    esp_err_t e=ESP_ERR_INVALID_STATE;
+    if(s_state.ready && !s_state.enabled && !s_gpio8_claimed && !s_ota_locked && revision==s_motion.parameter_revision) {
+        motion_config_t saved=*config;imu_mount_get(saved.mount_deg,NULL);
+        e=parameter_store_save(&saved);
+        if(e==ESP_OK){e=servo_parameters_apply(&saved,revision);if(e==ESP_OK){s_motion.parameters_saved=true;publish();}}
+    }
+    xSemaphoreGiveRecursive(s_mutex);return e;
+}
+
+bool servo_control_enter(void)
+{
+    if(!s_mutex)return false;
+    return xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY)==pdTRUE;
+}
+void servo_control_leave(void) { xSemaphoreGiveRecursive(s_mutex); }
+bool servo_installation_idle(void)
+{
+    return s_mutex && s_state.ready && !s_state.enabled && !s_gpio8_claimed && !s_ota_locked;
 }

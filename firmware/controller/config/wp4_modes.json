@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "evidence": "Offline candidate only. D120/H80 substitute, gap5, A45/B40. WP0 mappings and wrist travel unmeasured; expanded responses are transfer hypotheses.",
+  "nominal_net_weight_g": 2.35,
+  "reference_weight_interval_g": [2.2, 2.5],
+  "wp3_tested_weight_samples_g": [2.133, 2.5, 3.0],
+  "common_warp": 0.14,
+  "differential_warp": 0.096607,
+  "frequency_hz": 0.75,
+  "startup_s": 1.0,
+  "transition_s": 2.0,
+  "frequency_slew_hz_s": 0.25,
+  "update_cycles": 1.0,
+  "motion_max_age_s": 2.0,
+  "imu_max_age_s": 0.15,
+  "max_tick_s": 0.1,
+  "frequency_limits_hz": [0.1, 1.5],
+  "local_model_frequency_limits_hz": [0.6, 0.9],
+  "trim_frequency_limits_hz": [0.75, 1.0],
+  "kp": [0.04, 0.22, 0.00030],
+  "kd": [0.32, 0.0, 0.0018],
+  "ki": [0.0008, 0.004, 0.000006],
+  "integral_limit": [0.04, 0.012, 0.0006],
+  "arm": {"open_deg": 0.0, "closed_deg": 0.0, "hold_deg": 0.0, "close_fraction": 0.2, "phase_cycles": 0.0, "status": "Unset: zero excursion until WP5/WP0 provide measured mapping and travel."},
+  "modes": [
+    {"name": "M1", "model_index": 1, "enable": [true, true, true], "vertical_velocity_only": true, "arm_cycle": false},
+    {"name": "M2", "model_index": 1, "enable": [true, true, true], "vertical_velocity_only": false, "arm_cycle": false},
+    {"name": "M3", "model_index": 0, "enable": [false, false, true], "vertical_velocity_only": false, "arm_cycle": true},
+    {"name": "M4", "model_index": 0, "enable": [true, true, true], "vertical_velocity_only": false, "arm_cycle": false}
+  ]
+}

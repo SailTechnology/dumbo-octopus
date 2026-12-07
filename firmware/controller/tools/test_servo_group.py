@@ -46,7 +46,7 @@ try:
     before = request('/api/status')
     result['before'] = before
     ota = request('/api/ota')
-    if before['version'] not in ('0.6.17-n8r8','0.6.18-n8r8') or not ota['boot_confirmed']:
+    if before['version'] not in ('0.6.17-n8r8','0.6.18-n8r8','0.7.4-n8r8','0.7.5-n8r8') or not ota['boot_confirmed']:
         raise RuntimeError('Expected confirmed firmware with five-channel support')
     if before['servo_pwm_enabled'] or any(before['navigation'][k] for k in ('recording','calibrating','accel_calibrating')):
         raise RuntimeError('Another experiment is active')

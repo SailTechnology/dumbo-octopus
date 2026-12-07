@@ -107,6 +107,9 @@ typedef struct {
     double tilt_aided_velocity_mps[3];
     double linear_accel_mps2[3];
     double gravity_mps2;
+    uint32_t motion_epoch;
+    bool motion_ins_valid, motion_window_ready;
+    double motion_mean_az, motion_vz, motion_z, motion_elapsed_s;
 } navigation_snapshot_t;
 
 typedef struct {
@@ -159,10 +162,16 @@ typedef struct {
 
 esp_err_t navigation_start(void);
 void navigation_get(navigation_snapshot_t *snapshot);
+uint32_t navigation_motion_reset(void);
+void navigation_motion_stop(void);
 void navigation_get_timebase_trace(navigation_timebase_trace_t *trace);
 esp_err_t navigation_command(navigation_command_t command);
 esp_err_t navigation_export_begin(const navigation_record_t **records, size_t *count);
 void navigation_export_end(void);
+/* Exclusive loan of the idle legacy recorder arena; never destroys an existing recording. */
+bool navigation_pool_borrow(void **arena,size_t *bytes);
+size_t navigation_pool_bytes(void);
+void navigation_pool_release(void);
 void navigation_device_id(char result[13]);
 esp_err_t navigation_intrinsics_validate(const navigation_intrinsics_t *model);
 // NULL clears only the optional full model; legacy six-face NVS is retained.

@@ -4,7 +4,6 @@
 #include <string.h>
 #include "board_config.h"
 #include "ota_update.h"
-#include "boot_health.h"
 #include "servo_test.h"
 #include "navigation.h"
 #include "cJSON.h"
@@ -15,8 +14,10 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#include "esp_netif.h"
 #include "mbedtls/sha256.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 
 #if __has_include("ota_credentials.local.h")
 #include "ota_credentials.local.h"
@@ -34,6 +35,30 @@ static bool s_busy, s_boot_confirmed;
 static size_t s_received, s_total;
 static esp_err_t s_last_error;
 static esp_timer_handle_t s_restart_timer;
+static esp_timer_handle_t s_verify_timer;
+static SemaphoreHandle_t s_boot_mutex;
+static bool s_core_healthy;
+static int64_t s_restart_fallback_us;
+#define BOOT_VERIFY_TIMEOUT_MS 90000LL
+#define OTA_RESTART_DELAY_US 500000
+#define OTA_RESTART_FALLBACK_US 2000000
+
+static bool authenticated(httpd_req_t *req);
+
+bool ota_update_boot_confirmed(void)
+{
+    portENTER_CRITICAL(&s_lock);
+    bool confirmed = s_boot_confirmed;
+    portEXIT_CRITICAL(&s_lock);
+    return confirmed;
+}
+
+static void boot_confirmed(void)
+{
+    portENTER_CRITICAL(&s_lock);
+    s_boot_confirmed = true;
+    portEXIT_CRITICAL(&s_lock);
+}
 
 bool ota_update_is_busy(void)
 {
@@ -50,34 +75,126 @@ static void progress(bool busy, size_t received, size_t total, esp_err_t error)
     portEXIT_CRITICAL(&s_lock);
 }
 
-static void restart(void *argument) { esp_restart(); }
+static void restart(void *argument)
+{
+    (void)argument;
+    portENTER_CRITICAL(&s_lock);
+    bool requested = s_restart_fallback_us != 0;
+    s_restart_fallback_us = 0;
+    portEXIT_CRITICAL(&s_lock);
+    if (requested) esp_restart();
+}
+
+static esp_err_t schedule_restart(void)
+{
+    int64_t deadline = esp_timer_get_time() + OTA_RESTART_FALLBACK_US;
+    portENTER_CRITICAL(&s_lock);
+    s_restart_fallback_us = deadline;
+    portEXIT_CRITICAL(&s_lock);
+    esp_err_t err = esp_timer_start_once(s_restart_timer, OTA_RESTART_DELAY_US);
+    if (err != ESP_OK) {
+        portENTER_CRITICAL(&s_lock);
+        s_restart_fallback_us = 0;
+        portEXIT_CRITICAL(&s_lock);
+    }
+    return err;
+}
+
+static void verification_timeout(void *argument)
+{
+    (void)argument;
+    if (!s_boot_mutex || !xSemaphoreTake(s_boot_mutex, portMAX_DELAY)) return;
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+    if (!ota_update_boot_confirmed() && esp_timer_get_time() / 1000 >= BOOT_VERIFY_TIMEOUT_MS &&
+        esp_ota_get_state_partition(running, &state) == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY) {
+        ESP_LOGE(TAG, "No authenticated HTTP boot confirmation within 90s; rolling back");
+        s_last_error = esp_ota_mark_app_invalid_rollback_and_reboot();
+        /* A missing rollback candidate must remain an explicit error, never VALID. */
+        ESP_LOGE(TAG, "Rollback returned: %s", esp_err_to_name(s_last_error));
+    }
+    xSemaphoreGive(s_boot_mutex);
+}
+
+esp_err_t ota_update_boot_init(void)
+{
+    if (s_boot_mutex) return ESP_OK;
+    s_boot_mutex = xSemaphoreCreateMutex();
+    if (!s_boot_mutex) {
+        esp_ota_img_states_t failed_state = ESP_OTA_IMG_UNDEFINED;
+        if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &failed_state) == ESP_OK &&
+            failed_state == ESP_OTA_IMG_PENDING_VERIFY) esp_ota_mark_app_invalid_rollback_and_reboot();
+        return ESP_ERR_NO_MEM;
+    }
+    esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+    esp_err_t err = esp_ota_get_state_partition(esp_ota_get_running_partition(), &state);
+    if (err == ESP_OK && state == ESP_OTA_IMG_VALID) { boot_confirmed(); return ESP_OK; }
+    if (err != ESP_OK || state != ESP_OTA_IMG_PENDING_VERIFY) return ESP_OK;
+    /* Independent of HTTP and peripheral initialization, including a hung business route. */
+    const esp_timer_create_args_t timer = {.callback = verification_timeout, .name = "ota_verify"};
+    err = esp_timer_create(&timer, &s_verify_timer);
+    int64_t remaining_us = (int64_t)(BOOT_VERIFY_TIMEOUT_MS * 1000) - esp_timer_get_time();
+    if (err == ESP_OK) err = esp_timer_start_once(s_verify_timer, remaining_us > 0 ? remaining_us : 1);
+    if (err != ESP_OK) {
+        s_last_error = err;
+        /* Fail closed if the independent timeout cannot be armed. */
+        esp_ota_mark_app_invalid_rollback_and_reboot();
+    }
+    return err;
+}
 
 void ota_update_boot_check(bool peripherals_healthy)
 {
-    if (s_boot_confirmed || !s_restart_timer || ota_update_is_busy()) return;
-    const esp_partition_t *running = esp_ota_get_running_partition();
+    const int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&s_lock);
+    s_core_healthy = peripherals_healthy;
+    const bool restart_due = s_restart_fallback_us && now >= s_restart_fallback_us;
+    portEXIT_CRITICAL(&s_lock);
+    /* The heartbeat's RTOS delay is independent of the esp_timer callback.
+     * Both paths claim the same request before rebooting. */
+    if (restart_due) restart(NULL);
+    if (!ota_update_boot_confirmed() && now / 1000 >= BOOT_VERIFY_TIMEOUT_MS)
+        verification_timeout(NULL);
+}
+
+static void confirm_from_http(void)
+{
+    if (!s_boot_mutex || !xSemaphoreTake(s_boot_mutex, pdMS_TO_TICKS(50))) return;
     esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+    const esp_partition_t *running = esp_ota_get_running_partition();
     esp_err_t query = esp_ota_get_state_partition(running, &state);
-    if (query == ESP_OK && state == ESP_OTA_IMG_VALID) { s_boot_confirmed = true; return; }
-    const uint64_t now = esp_timer_get_time() / 1000;
-    wifi_ap_record_t ap;
-    static boot_health_t health;
-    if (boot_health_ready(&health, now, peripherals_healthy && esp_wifi_sta_get_ap_info(&ap) == ESP_OK)) {
-        /* USB provisioning can start with erased otadata. Establish a valid
-         * current slot so the first wireless update has a rollback candidate. */
+    portENTER_CRITICAL(&s_lock);
+    bool healthy = s_core_healthy;
+    portEXIT_CRITICAL(&s_lock);
+    esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    esp_netif_ip_info_t ip = {0};
+    bool online = sta && esp_netif_get_ip_info(sta, &ip) == ESP_OK && ip.ip.addr != 0;
+    if (query == ESP_OK && state == ESP_OTA_IMG_VALID) boot_confirmed();
+    else if (healthy && online && !ota_update_is_busy() &&
+             (((query == ESP_OK || query == ESP_ERR_NOT_FOUND) && state == ESP_OTA_IMG_UNDEFINED) ||
+              (query == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY &&
+               esp_timer_get_time() / 1000 < BOOT_VERIFY_TIMEOUT_MS))) {
+        /* Erased otadata during wired provisioning also requires authenticated HTTP. */
         esp_err_t err = ESP_OK;
         if (query != ESP_OK || state == ESP_OTA_IMG_UNDEFINED) err = esp_ota_set_boot_partition(running);
         if (err == ESP_OK) err = esp_ota_mark_app_valid_cancel_rollback();
-        if (err == ESP_OK) { s_boot_confirmed = true; ESP_LOGI(TAG, "Boot checks passed; %s marked VALID", running->label); }
-        else { s_last_error = err; ESP_LOGE(TAG, "Boot confirmation: %s", esp_err_to_name(err)); }
-    } else if (now >= 60000 && query == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY) {
-        ESP_LOGE(TAG, "New image failed boot checks; rolling back");
-        s_last_error = esp_ota_mark_app_invalid_rollback_and_reboot();
+        if (err == ESP_OK) {
+            boot_confirmed();
+            if (s_verify_timer) esp_timer_stop(s_verify_timer);
+            ESP_LOGI(TAG, "Authenticated HTTP boot confirmation: %s VALID", running->label);
+        } else s_last_error = err;
     }
+    xSemaphoreGive(s_boot_mutex);
 }
 
 static esp_err_t ota_get(httpd_req_t *req)
 {
+    if (authenticated(req)) {
+        char target[13] = {0}, id[13]; navigation_device_id(id);
+        if (!httpd_req_get_hdr_value_len(req, "X-Device-ID") ||
+            (httpd_req_get_hdr_value_str(req, "X-Device-ID", target, sizeof(target)) == ESP_OK && !strcmp(target, id)))
+            confirm_from_http();
+    }
     const esp_partition_t *running = esp_ota_get_running_partition();
     const esp_partition_t *next = esp_ota_get_next_update_partition(NULL);
     const esp_partition_t *boot = esp_ota_get_boot_partition();
@@ -97,7 +214,7 @@ static esp_err_t ota_get(httpd_req_t *req)
     cJSON_AddNumberToObject(json, "max_image_bytes", next ? next->size : 0);
     cJSON_AddBoolToObject(json, "authentication_required", true);
     cJSON_AddBoolToObject(json, "credential_configured", sizeof(DUMBO_OTA_TOKEN) > 32);
-    cJSON_AddBoolToObject(json, "boot_confirmed", s_boot_confirmed);
+    cJSON_AddBoolToObject(json, "boot_confirmed", ota_update_boot_confirmed());
     cJSON_AddNumberToObject(json, "image_state", state);
 #ifdef CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE
     cJSON_AddTrueToObject(json, "rollback_enabled");
@@ -125,6 +242,17 @@ static bool authenticated(httpd_req_t *req)
         httpd_req_get_hdr_value_str(req, "Authorization", supplied, sizeof(supplied)) != ESP_OK) return false;
     snprintf(expected, sizeof(expected), "Bearer %s", DUMBO_OTA_TOKEN);
     return !strcmp(supplied, expected);
+}
+
+static esp_err_t ota_confirm(httpd_req_t *req)
+{
+    if (!authenticated(req)) return httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "OTA credential required");
+    char target[13] = {0}, id[13]; navigation_device_id(id);
+    if (httpd_req_get_hdr_value_str(req, "X-Device-ID", target, sizeof(target)) != ESP_OK || strcmp(target, id))
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Matching device ID required");
+    confirm_from_http();
+    if (!ota_update_boot_confirmed()) httpd_resp_set_status(req, "409 Conflict");
+    return ota_get(req);
 }
 
 static esp_err_t receive_exact(httpd_req_t *req, void *buffer, size_t count)
@@ -174,7 +302,7 @@ static esp_err_t ota_post(httpd_req_t *req)
     const esp_partition_t *partition = esp_ota_get_next_update_partition(NULL);
     const esp_partition_t *running = esp_ota_get_running_partition();
     navigation_snapshot_t nav; navigation_get(&nav);
-    if (ota_update_is_busy() || !s_boot_confirmed || nav.recording || nav.calibrating || nav.accel_calibrating) {
+    if (ota_update_is_busy() || !ota_update_boot_confirmed() || nav.recording || nav.calibrating || nav.accel_calibrating) {
         httpd_resp_set_status(req, "409 Conflict"); return httpd_resp_sendstr(req, "Stop navigation operations; wait for boot confirmation");
     }
     if (!partition || partition->address == running->address || req->content_len < PREFIX_SIZE || req->content_len > partition->size)
@@ -214,7 +342,7 @@ static esp_err_t ota_post(httpd_req_t *req)
     mbedtls_sha256_free(&hash); free(chunk);
     if (err == ESP_OK) { err = esp_ota_end(handle); opened = false; }
     if (err == ESP_OK) err = esp_ota_set_boot_partition(partition);
-    if (err == ESP_OK) err = esp_timer_start_once(s_restart_timer, 500000);
+    if (err == ESP_OK) err = schedule_restart();
     if (err != ESP_OK) {
         if (opened) esp_ota_abort(handle);
         /* Restore the running boot selection if committing or scheduling failed. */
@@ -239,7 +367,9 @@ esp_err_t ota_update_register(httpd_handle_t server)
     esp_err_t err = esp_timer_create(&timer, &s_restart_timer);
     const httpd_uri_t get = {.uri = "/api/ota", .method = HTTP_GET, .handler = ota_get};
     const httpd_uri_t post = {.uri = "/api/ota", .method = HTTP_POST, .handler = ota_post};
+    const httpd_uri_t confirm = {.uri = "/api/ota/confirm", .method = HTTP_POST, .handler = ota_confirm};
     if (err == ESP_OK) err = httpd_register_uri_handler(server, &get);
     if (err == ESP_OK) err = httpd_register_uri_handler(server, &post);
+    if (err == ESP_OK) err = httpd_register_uri_handler(server, &confirm);
     return err;
 }

@@ -23,7 +23,8 @@ int main(void)
     uint16_t checksum = ads122_crc16(data,4); data[4]=checksum>>8; data[5]=checksum;
     assert(ads122_crc_ok(data,4));
     for (int b=0;b<48;++b) { data[b/8]^=1u<<(b%8); assert(!ads122_crc_ok(data,4)); data[b/8]^=1u<<(b%8); }
-    assert(ADS122_REG0(0)==0x81 && ADS122_REG0(3)==0xb1 && ADS122_REG1==0xd4 && ADS122_REG2==0x60);
+    assert(ADS122_REG0(0)==0x81 && ADS122_REG0(3)==0xb1 && ADS122_REG1==0xd4 && ADS122_REG2==0x40);
+    assert(!ADS122_CRC_ENABLED && ADS122_RDATA_BYTES==4 && ADS122_RREG_BYTES==1);
     optical_calibration_t c, before;
     optical_calibration_default(&c); assert(optical_calibration_valid(&c));
     optical_measurement_t m;

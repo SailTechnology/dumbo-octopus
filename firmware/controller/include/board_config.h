@@ -26,16 +26,20 @@
 #define BOARD_BATTERY_MID_GPIO GPIO_NUM_2
 #define BOARD_EXTERNAL_LED_GPIO GPIO_NUM_38
 #define BOARD_ONBOARD_LED_GPIO GPIO_NUM_21
-#define BOARD_STATUS_LED_MAX_BRIGHTNESS 102
-/* User restored both status indicators at 40% for powered servo bring-up. */
+#define BOARD_STATUS_LED_MAX_BRIGHTNESS 204
+/* Steady status indication at 80% for camera-visible recording boundaries. */
 #define BOARD_STATUS_LEDS_ENABLED 1
-#define BOARD_DEBUG_TX_GPIO GPIO_NUM_43
-#define BOARD_DEBUG_RX_GPIO GPIO_NUM_44
 #define BOARD_INA3221_0_ADDRESS 0x40
 #define BOARD_INA3221_1_ADDRESS 0x41
 #define BOARD_CURRENT_SHUNT_OHMS 0.010f
 #define BOARD_BATTERY_PACK_DIVIDER 5.99f
+/* ac276ed30abc: 7.912 V measured at the battery, 1306 mV at ADC, 2026-11-03. */
+#define BOARD_BATTERY_PACK_CALIBRATION 1.01138447f
 #define BOARD_BATTERY_MID_DIVIDER 3.00f
+
+/* The unchanged depth harness is software-remapped from UART2 to I2C_NUM_1. */
+#define BOARD_DEPTH_I2C_SDA_GPIO GPIO_NUM_44
+#define BOARD_DEPTH_I2C_SCL_GPIO GPIO_NUM_43
 
 /* Boot default: hold all servo signals low before explicit S4 bench enable. */
 esp_err_t board_init_safe(void);

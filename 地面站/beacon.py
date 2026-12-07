@@ -1,6 +1,7 @@
 """Independent beacon controller, sharing the optical station's frequency plan."""
 import copy
 import math
+import re
 import time
 from core import finite, text_value
 from frequency_plans import infer_plan, inspect_sampling
@@ -20,6 +21,7 @@ class BeaconLink:
         self.continuous = False
         self.renew_at = 0
         self.run_lease_ms = 3600000
+        self.sample_run = app.workspace.store.load('pool_sample_beacon', {})
 
     def sync_target(self):
         target = self.app.server.station.draft['beacon_device']
@@ -54,8 +56,11 @@ class BeaconLink:
             if self.continuous and not self.status.get('running'):
                 self.continuous=False
             if self.continuous and time.monotonic()>=self.renew_at:
-                self.post({'action':'start','lease_ms':self.run_lease_ms},self.app.server.stop_epoch)
-                self.renew_at=time.monotonic()+self.run_lease_ms/2000
+                epoch=self.app.server.stop_epoch
+                with self.app.server.gcs_control:
+                    if self.continuous and self.status.get('running') and not self.owns_sample(self.status,self.sample_run):
+                        self.post({'action':'start','lease_ms':self.run_lease_ms},epoch)
+                        self.renew_at=time.monotonic()+self.run_lease_ms/2000
             if time.monotonic()-self.device_checked>2:
                 status=self.app.transport(self.target['url'], '/api/status')
                 if status.get('device_id')!=self.target['device_id']:
@@ -65,19 +70,25 @@ class BeaconLink:
         except (OSError, RuntimeError, ValueError) as error:
             self.error = str(error)
 
-    def verify(self):
+    def verify(self, target=None):
         self.sync_target()
+        if target is not None and self.target != target:
+            raise RuntimeError('独立信标连接已改变；不向新目标发命令')
         if not self.target.get('url') or not self.target.get('device_id'):
             raise RuntimeError('请先连接并核对独立信标')
-        cap = self.app.transport(self.target['url'], '/api/beacons')
-        if cap.get('device_id') != self.target['device_id'] or cap.get('protocol') != 'dumbo_beacons_v1':
+        target = target or self.target
+        cap = self.app.transport(target['url'], '/api/beacons')
+        if cap.get('device_id') != target['device_id'] or cap.get('protocol') != 'dumbo_beacons_v1':
             self.checked = 0
             raise RuntimeError('信标设备身份或协议不符')
+        changed = (self.status.get('mode'),self.status.get('applied_command_id')) != (cap.get('mode'),cap.get('applied_command_id'))
         self.status, self.checked = cap, time.monotonic()
         self.error = ''
         self.app.server.station.beacon_status.update(connected=True,control_supported=True,
             run_supported=bool(cap.get('limits',{}).get('run_max_lease_ms')),device_id=self.target['device_id'],
             checked_at=time.time(),capabilities=copy.deepcopy(cap),device_status=copy.deepcopy(self.device_status))
+        if changed:
+            self.app.server.station._remember_beacon(cap)  # Includes R8-local lease expiry.
         return cap
 
     def connect(self, payload, *, allow_read_only=False):
@@ -152,30 +163,113 @@ class BeaconLink:
         self.app.workspace.event('信标逐路设置已保存', detail='已保留所有通道的手动数值；未控制灯光')
         return self.snapshot()
 
-    def post(self, request, epoch=None):
-        self.verify()
+    def post(self, request, epoch=None, *, target=None, require=None):
+        before=self.verify(target)
+        if require is not None and not require(before):
+            raise RuntimeError('信标从上一次回读后已改变，未发送命令')
+        target = target or self.target
         if request['action'] != 'off' and epoch is not None and epoch != self.app.server.stop_epoch:
             raise RuntimeError('控灯操作已被较新的关闭请求取消')
-        response = self.app.transport(self.target['url'], '/api/beacons', request)
+        response = self.app.transport(target['url'], '/api/beacons', request)
         if response.get('accepted') is not True or type(response.get('command_id')) is not int:
             raise RuntimeError('信标未受理命令')
-        check = self.verify()
+        check = self.verify(target)
         if check.get('applied_command_id') != response['command_id']:
             raise RuntimeError('未回读到匹配的信标应用 ID；输出状态待确认')
         self.app.server.station._remember_beacon(check, command=True)
         return check
 
-    def matching_plan(self, cap):
+    def matching_plan(self, cap, rows=None):
         applied = {row['channel']: row for row in cap.get('channels', [])}
-        for row in self.plan():
+        if rows is not None and (len(cap.get('channels',[]))!=10 or set(applied)!=set(range(1,11))):
+            raise RuntimeError('R8 未回读十路唯一通道')
+        for row in self.plan() if rows is None else rows:
             saved = applied.get(row['channel'], {})
             frequency = row['frequency_hz']
             # Disabled, unspecified channels use the same harmless draft default
             # for transmission and comparison.
             if frequency is None and not row['enabled']:
                 frequency = 8
-            if saved.get('configured_enabled') != row['enabled'] or abs(saved.get('configured_frequency_hz', -1)-frequency) > .0006 or abs(saved.get('configured_duty', -1)-row['duty']) > .0006:
+            if saved.get('configured_enabled') is not row['enabled'] or not abs(saved.get('configured_frequency_hz', -1)-frequency) <= .0006 or not abs(saved.get('configured_duty', -1)-row['duty']) <= .0006:
                 raise RuntimeError('信标应用配置与接收频率方案不同；请先下发配置并回读')
+
+    @staticmethod
+    def owns_sample(cap, receipt):
+        if not receipt or cap.get('running') is not True:
+            return False
+        return (cap.get('device_id') == receipt.get('beacon_device_id') and
+                cap.get('applied_command_id') == receipt.get('beacon_command_id') and
+                any(c.get('enabled') is True and c.get('phase_start_us') == receipt.get('beacon_phase_start_us')
+                    for c in cap.get('channels', [])))
+
+    def finish_sample(self, receipt):
+        """Only turn off the same R8 modulation run. Never follow a changed target."""
+        target = dict(self.target)
+        if target.get('device_id') != receipt.get('beacon_device_id'):
+            raise RuntimeError('信标身份已切换，未发送关灯')
+        cap = self.verify(target)
+        if cap.get('active') is False:
+            return '信标已回读关闭'
+        if not self.owns_sample(cap, receipt):
+            raise RuntimeError('当前信标输出不是本轮，未发送关灯')
+        if self.post({'action':'off'}, target=target,require=lambda c:self.owns_sample(c,receipt)).get('active') is not False:
+            raise RuntimeError('信标关闭未确认')
+        return '本轮信标已回读关闭'
+
+    def start_pool_encoding(self, expected_id, lamps, lease, minimum_left, epoch, board_key=None):
+        """Use the same finite, verified modulation for a light-only check or a board run."""
+        self.sync_target()
+        target = dict(self.target)
+        if (not isinstance(expected_id,str) or not re.fullmatch('[0-9a-f]{12}',expected_id)
+                or target.get('device_id') != expected_id or expected_id == self.app.device_id):
+            raise RuntimeError('请先连接独立 R8 并核对本轮信标身份')
+        cap = self.verify(target)
+        if self.continuous or cap.get('active') is not False:
+            raise RuntimeError('信标已有输出；请先结束辨认或手动关灯，再开始采样')
+        health = self.app.transport(target['url'],'/api/status')
+        if (health.get('device_id') != expected_id or health.get('boot_confirmed') is not True
+                or health.get('timer_healthy') is not True or health.get('ota_busy') is not False
+                or cap.get('timing_fault') is not False or cap.get('outputs_locked') is not False):
+            raise RuntimeError('R8 未就绪、输出锁定或定时故障；未启动采样')
+        if cap.get('limits',{}).get('run_max_lease_ms',0) < lease:
+            raise RuntimeError('R8 单次租约不支持所需时长')
+        channels = [dict(channel=r['channel'],frequency_hz=r['frequency_hz'] or 8,
+                         duty=r['duty'],enabled=r['enabled']) for r in lamps]
+        configured=self.post({'action':'configure','channels':channels},epoch,target=target,
+                             require=lambda c:c.get('active') is False and c.get('applied_command_id')==cap['applied_command_id'])
+        self.matching_plan(configured,lamps)
+        sent = time.monotonic()
+        try:
+            cap = self.post({'action':'start','lease_ms':lease},epoch,target=target,
+                            require=lambda c:c.get('active') is False and c.get('applied_command_id')==configured['applied_command_id'])
+        except Exception as exc:
+            raise RuntimeError(f'R8 启动未确认；未启动主板、不重发，可能已进入 {lease/1000:g} 秒有限租约：{exc}') from exc
+        on = sorted((c for c in cap.get('channels',[]) if c.get('enabled')),key=lambda c:c['channel'])
+        if not on or type(on[0].get('phase_start_us')) is not int or on[0]['phase_start_us'] <= 0:
+            raise RuntimeError('R8 有限租约已发送，但无可核对的运行相位；未启动主板，请核对或关灯')
+        receipt = dict(beacon_device_id=expected_id,beacon_command_id=cap['applied_command_id'],
+                       beacon_phase_start_us=on[0]['phase_start_us'])
+        try:
+            if (cap.get('running') is not True or cap.get('identifying') is not False or cap.get('timing_fault') is not False
+                    or [c['channel'] for c in on] != [r['channel'] for r in lamps if r['enabled']]
+                    or not all(c.get('phase_start_us')==receipt['beacon_phase_start_us'] for c in on)):
+                raise RuntimeError('六路编码启用/相位回读不符')
+            self.matching_plan(cap,lamps)
+            for c in on:
+                if c.get('frequency_hz')!=c['configured_frequency_hz'] or c.get('duty')!=c['configured_duty']:
+                    raise RuntimeError('R8 当前载频或占空比与配置不一致')
+            # Conservatively charge the entire start/readback round-trip to the lease.
+            budget = cap.get('lease_remaining_ms',0)-(time.monotonic()-sent)*1000
+            if not math.isfinite(budget) or budget < minimum_left:
+                raise RuntimeError('R8 回读过迟，剩余租约不足')
+            if board_key is not None:
+                self.sample_run = {**board_key,**receipt}
+                self.app.workspace.store.save('pool_sample_beacon',self.sample_run)
+        except Exception as exc:
+            try: self.finish_sample(receipt)
+            except Exception as stop: raise RuntimeError(f'{exc}；关闭未确认：{stop}') from exc
+            raise
+        return receipt, [c['frequency_hz'] for c in on], sent+min(lease,cap['lease_remaining_ms'])/1000
 
     def command(self, payload):
         action = payload.get('action')
@@ -192,6 +286,8 @@ class BeaconLink:
         else:
             station.capture_cancel.set()
         cap = self.verify()
+        if action != 'off' and self.owns_sample(cap,self.sample_run):
+            raise RuntimeError('本轮板载采样占用六灯；请先取消采样或显式关灯')
         if action == 'off':
             self.continuous=False
             if self.post({'action': 'off'}).get('active'):

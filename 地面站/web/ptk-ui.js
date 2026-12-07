@@ -19,16 +19,15 @@ function mountPtkTools(){
     ptkPending={servo:selectedServo,parameters:changes,snapshot_id:r.snapshot_id};
     showPtkReview('核对 S'+selectedServo+' 参数修改',p.changes,p.formal_write_available);
   });};
-  if(selectedServo!==4)return;
   const section=document.createElement('details');section.className='panel ptk-backups';
-  section.innerHTML=`<summary class="panel-body">恢复历史参数 / 导入导出</summary><div class="panel-header"><div><h2 class="panel-title">参数备份与恢复</h2><div class="panel-subtitle">每次写入前自动保存原始 38 字节参数块</div></div>${button('ptk-backup-refresh','刷新备份','folder')}</div><div class="panel-body"><div class="page-actions"><select id="ptk-backup-list" aria-label="S4 参数备份"><option value="">正在读取…</option></select>${button('ptk-download','导出备份','download')}${button('ptk-restore','恢复所选参数','sliders')}</div><p id="ptk-status" class="tiny muted">整块读取 → 复制到草稿并修改 → 预览差异 → 写入 → 独立读回。未知字段保留原值。</p></div>`;
+  section.innerHTML=`<summary class="panel-body">恢复历史参数 / 导入导出</summary><div class="panel-header"><div><h2 class="panel-title">参数备份与恢复</h2><div class="panel-subtitle">每次写入前自动保存原始 38 字节参数块</div></div>${button('ptk-backup-refresh','刷新备份','folder')}</div><div class="panel-body"><div class="page-actions"><select id="ptk-backup-list" aria-label="S${selectedServo} 参数备份"><option value="">正在读取…</option></select>${button('ptk-download','导出备份','download')}${button('ptk-restore','恢复所选参数','sliders')}</div><p id="ptk-status" class="tiny muted">整块读取 → 复制到草稿并修改 → 预览差异 → 写入 → 独立读回。未知字段保留原值。</p></div>`;
   $('main').append(section);
   $('ptk-backup-refresh').onclick=()=>task($('ptk-backup-refresh'),loadPtkBackups);
   $('ptk-download').onclick=()=>{const name=$('ptk-backup-list').value;if(name)download('/gcs/api/servos/backup?name='+encodeURIComponent(name));};
   $('ptk-restore').onclick=()=>runPtkTask($('ptk-restore'),async()=>{
     const name=$('ptk-backup-list').value;if(!name)return;
-    const result=await api('/gcs/api/servos/restore',{servo:4,name});
-    workspace.readbacks['4']=result.snapshot;state=await api('/gcs/api/state');
+    const result=await api('/gcs/api/servos/restore',{servo:selectedServo,name});
+    workspace.readbacks[String(result.snapshot.servo)]=result.snapshot;state=await api('/gcs/api/state');
     servoDraft.channels[selectedServo].parameters={...result.snapshot.parameters};
     for(const [k,v] of Object.entries(result.snapshot.parameters))$('servo-form').elements[k].value=v;
     syncLiveSliders();drawReadback();toast('已恢复所选参数');
@@ -39,7 +38,7 @@ function mountPtkTools(){
 }
 async function loadPtkBackups(){
   const {backups}=await api('/gcs/api/servos/backups');if(!$('ptk-backup-list'))return;
-  const rows=backups.filter(r=>r.servo===4&&(!state?.link.device_id||r.device_id===state.link.device_id));
+  const rows=backups.filter(r=>r.servo===selectedServo&&(!state?.link.device_id||r.device_id===state.link.device_id));
   $('ptk-backup-list').innerHTML=rows.length?rows.map(r=>`<option value="${esc(r.name)}">${esc(new Date(r.time).toLocaleString('zh-CN'))} · ${r.verified?'写入已核对':'待核对'} · ${r.session_baseline?'开始调参前':esc(Object.keys(r.changes||{}).map(k=>workspace.fields[k]?.[0]||k).join(' / '))}</option>`).join(''):'<option value="">尚无当前设备的写前备份</option>';
   refreshPtkControls();
 }
@@ -51,10 +50,10 @@ function showPtkReview(title,changes,available){
   $('ptk-apply').onclick=()=>runPtkTask($('ptk-apply'),async()=>{
     setText('ptk-review-result','正在核对、备份和写入，请等待结果…');
     try{
-      const data=ptkPending.restore?{servo:4,name:ptkPending.name}:{servo:ptkPending.servo??selectedServo,parameters:ptkPending.parameters,snapshot_id:ptkPending.snapshot_id};
+      const data=ptkPending.restore?{servo:ptkPending.servo,name:ptkPending.name}:{servo:ptkPending.servo??selectedServo,parameters:ptkPending.parameters,snapshot_id:ptkPending.snapshot_id};
       const result=await api('/gcs/api/servos/'+(ptkPending.restore?'restore':'write'),data);
       workspace.readbacks[String(result.snapshot.servo)]=result.snapshot;state=await api('/gcs/api/state');drawReadback();dialog.close();
-      setText('ptk-status',result.message);toast(result.message);if(selectedServo===4)await loadPtkBackups();
+      setText('ptk-status',result.message);toast(result.message);await loadPtkBackups();
     }catch(error){ptkPending=null;setText('ptk-review-result',error.message+'。请重新读取当前参数后核对；不会自动重发写入。');throw error;}
   });
   dialog.showModal();
@@ -63,7 +62,7 @@ function refreshPtkControls(){
   if(!$('servo-preview'))return;
   const valid=Boolean(ptkValidRecord())&&!ptkBusy&&!state?.servo_live?.active,write=valid&&state.capabilities.servo_write,backup=Boolean($('ptk-backup-list')?.value);
   if(!$('servo-preview').dataset.pending)$('servo-preview').disabled=!valid;
-  if($('ptk-restore')&&!$('ptk-restore').dataset.pending)$('ptk-restore').disabled=selectedServo!==4||state?.source!=='live'||!state?.capabilities.servo_write||!backup||Boolean(state?.servo_live?.active);
+  if($('ptk-restore')&&!$('ptk-restore').dataset.pending)$('ptk-restore').disabled=state?.source!=='live'||!state?.capabilities.servo_write||!backup||Boolean(state?.servo_live?.active);
   if($('servo-copy')&&(ptkBusy||state?.servo_live?.active))$('servo-copy').disabled=true;
   window.updateServoLive?.();
   if($('servo-apply')&&!$('servo-apply').dataset.pending)$('servo-apply').disabled=!(state?.capabilities.ptk_servos||[4]).includes(selectedServo)||state?.source!=='live'||ptkBusy;

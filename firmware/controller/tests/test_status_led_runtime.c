@@ -39,6 +39,16 @@ esp_err_t rmt_del_encoder(rmt_encoder_handle_t);
 esp_err_t rmt_transmit(rmt_channel_handle_t, rmt_encoder_handle_t, const void *, size_t, const rmt_transmit_config_t *);
 esp_err_t rmt_tx_wait_all_done(rmt_channel_handle_t, int);
 #include "../main/status_led.c"
+static ps_run_t capture_test;
+bool pool_sample_live(void){return ps_live(capture_test.phase);}
+void pool_sample_summary(ps_run_t *out){*out=capture_test;}
+void pool_sample_led_applied(uint32_t id,ps_phase_t shown,uint64_t emitted){ps_mark_led_start(&capture_test,id,shown,emitted);}
+ps_phase_t pool_sample_tick(uint64_t now,const char *reason,uint64_t *remaining){
+    if(reason)ps_freeze(&capture_test,PS_FAILED,now,reason);
+    else ps_tick(&capture_test,now,false);
+    *remaining=capture_test.phase==PS_DELAY&&capture_test.begin>now?capture_test.begin-now:0;
+    return capture_test.phase;
+}
 
 static int64_t clock_us = 1000;
 static bool ota_busy, servo_busy, imu_busy;
@@ -88,7 +98,8 @@ void vTaskDelay(unsigned ms)
 {
     status_led_test_snapshot_t s;
     status_led_test_get(&s);
-    if (s.active) assert(ms == (s.profile == STATUS_LED_TEST_FAST ? 2u : 5u)); else assert(ms == 50);
+    if (s.active) assert(ms == (s.profile == STATUS_LED_TEST_FAST ? 2u : 5u));
+    else assert(ms == (pool_sample_live()?10u:50u));
     switch (step++) {
     case 0:
         assert(!s.active && s.mode == STATUS_LED_TEST_RESTORE);
@@ -193,7 +204,7 @@ void vTaskDelay(unsigned ms)
     }
     case 17: {
         status_led_snapshot_t led; status_led_get(&led);
-        assert(!strcmp(led.battery_state,"battery_low") && !led.onboard_rgb[0] && !led.onboard_rgb[1]);
+        assert(!strcmp(led.battery_state,"battery_low") && led.onboard_rgb[0]==BOARD_STATUS_LED_MAX_BRIGHTNESS && !led.onboard_rgb[1]);
         test_group.low_battery = false;
         test_group.protection.latched = true;
         clock_us = 2400000;
@@ -208,88 +219,116 @@ void vTaskDelay(unsigned ms)
         return;
     }
     case 19:
-        assert(actual_rgb[0][0]==0&&actual_rgb[0][1]==102&&actual_rgb[0][2]==0);
-        assert(actual_rgb[1][0]==102&&actual_rgb[1][1]==102&&actual_rgb[1][2]==102);
+        assert(actual_rgb[0][0]==0&&actual_rgb[0][1]==204&&actual_rgb[0][2]==0);
+        assert(actual_rgb[1][0]==204&&actual_rgb[1][1]==204&&actual_rgb[1][2]==204);
         servo_reason="motion_manual_stop";
         break;
     case 20:
-        assert(actual_rgb[1][0]==0&&actual_rgb[1][1]==0&&actual_rgb[1][2]==102);
+        assert(actual_rgb[1][0]==0&&actual_rgb[1][1]==0&&actual_rgb[1][2]==204);
         servo_busy=test_group.enabled=true;
         break;
     case 21:
-        assert(actual_rgb[1][0]==51&&actual_rgb[1][1]==0&&actual_rgb[1][2]==102);
+        assert(actual_rgb[1][0]==102&&actual_rgb[1][1]==0&&actual_rgb[1][2]==204);
         test_motion.active=true;test_motion.session_id=1;test_motion.end_ms=60000;test_motion.phase_rad=0;
         break;
     case 22:
-        assert(actual_rgb[1][0]==0&&actual_rgb[1][1]==102&&actual_rgb[1][2]==102);
+        assert(actual_rgb[1][0]==0&&actual_rgb[1][1]==204&&actual_rgb[1][2]==204);
         test_motion.phase_rad=4;
         break;
     case 23:
-        assert(actual_rgb[1][1]==20&&actual_rgb[1][2]==20);
+        assert(actual_rgb[1][1]==204&&actual_rgb[1][2]==204);
         test_motion.config.stabilize=true;clock_us=6000000;
         return;
     case 24:
-        assert(actual_rgb[1][0]==0&&actual_rgb[1][1]==102&&actual_rgb[1][2]==0);
+        assert(actual_rgb[1][0]==0&&actual_rgb[1][1]==204&&actual_rgb[1][2]==0);
         clock_us=6350000;
         return;
     case 25:
-        assert(actual_rgb[1][0]==0&&actual_rgb[1][1]==0&&actual_rgb[1][2]==0);
+        assert(actual_rgb[1][0]==0&&actual_rgb[1][1]==204&&actual_rgb[1][2]==0);
         test_motion.config.autonomous=true;clock_us=7000000;
         return;
     case 26:
-        assert(actual_rgb[1][1]==102&&!actual_rgb[1][0]&&!actual_rgb[1][2]);
+        assert(actual_rgb[1][1]==204&&!actual_rgb[1][0]&&!actual_rgb[1][2]);
         status_led_network_changed(false);clock_us=7350000;
         return;
     case 27:
-        assert(actual_rgb[1][1]==102); /* Second green flash, independent of network. */
+        assert(actual_rgb[1][1]==204); /* Steady and independent of network. */
         status_led_network_changed(true);clock_us=7500000;
         return;
     case 28:
-        assert(!actual_rgb[1][1]);
+        assert(actual_rgb[1][1]==204);
         test_motion.saturated=true;clock_us=8000000;
         return;
     case 29:
-        assert(actual_rgb[1][0]==102&&actual_rgb[1][1]==102&&!actual_rgb[1][2]);
+        assert(actual_rgb[1][0]==204&&actual_rgb[1][1]==204&&!actual_rgb[1][2]);
         test_motion.saturated=false;clock_us=8350000;
         return;
     case 30: {
         status_led_snapshot_t led;status_led_get(&led);
-        assert(!strcmp(led.state,"motion_limited")&&!actual_rgb[1][0]);
+        assert(!strcmp(led.state,"motion_limited")&&actual_rgb[1][0]==204);
         clock_us=9000000;return;
     }
     case 31: {
         status_led_snapshot_t led;status_led_get(&led);
-        assert(!strcmp(led.state,"autonomous_stabilize")&&actual_rgb[1][1]==102&&!actual_rgb[1][0]);
+        assert(!strcmp(led.state,"attitude_assist")&&actual_rgb[1][1]==204&&!actual_rgb[1][0]);
         test_motion.end_ms=12000;return;
     }
     case 32: {
         status_led_snapshot_t led;status_led_get(&led);
-        assert(!strcmp(led.state,"motion_finishing")&&actual_rgb[1][0]==102&&actual_rgb[1][1]==102);
+        assert(!strcmp(led.state,"attitude_assist")&&!actual_rgb[1][0]&&actual_rgb[1][1]==204);
         test_group.protection.latched=true;clock_us=9600000;return;
     }
     case 33:
-        assert(actual_rgb[1][0]==102&&!actual_rgb[1][1]&&!actual_rgb[1][2]);
+        assert(actual_rgb[1][0]==204&&!actual_rgb[1][1]&&!actual_rgb[1][2]);
         assert(status_led_test_command(STATUS_LED_TEST_BOTH,2,1000)==ESP_ERR_INVALID_STATE);
         test_group.protection.latched=false;test_motion.active=false;servo_busy=test_group.enabled=false;
         servo_reason="motion_imu_busy";
         break;
     case 34:
-        assert(actual_rgb[1][0]==102&&!actual_rgb[1][1]);
+        assert(actual_rgb[1][0]==204&&!actual_rgb[1][1]);
         assert(status_led_test_command(STATUS_LED_TEST_BOTH,2,1000)==ESP_ERR_INVALID_STATE);
         servo_reason=NULL;ota_busy=true;clock_us=10000000;return;
     case 35:
-        assert(actual_rgb[1][0]==102&&actual_rgb[1][1]==102&&actual_rgb[1][2]==102);
+        assert(actual_rgb[1][0]==204&&actual_rgb[1][1]==204&&actual_rgb[1][2]==204);
         clock_us=10250000;return;
     case 36:
-        assert(!actual_rgb[1][0]&&!actual_rgb[1][1]&&!actual_rgb[1][2]);
+        assert(actual_rgb[1][0]==204&&actual_rgb[1][1]==204&&actual_rgb[1][2]==204);
         ota_busy=false;servo_reason="motion_complete";clock_us=12000000;return;
     case 37: {
         status_led_snapshot_t led;status_led_get(&led);
         assert(!strcmp(led.state,"motion_complete"));
-        assert(actual_rgb[0][0]==0&&actual_rgb[0][1]==102&&actual_rgb[0][2]==0);
+        assert(actual_rgb[0][0]==0&&actual_rgb[0][1]==204&&actual_rgb[0][2]==0);
         assert(status_led_test_command(STATUS_LED_TEST_BOTH,2,1000)==ESP_OK);
-        longjmp(finished,1);
+        assert(status_led_test_command(STATUS_LED_TEST_RESTORE,0,0)==ESP_OK);
+        servo_reason=NULL;clock_us=20000000;
+        assert(ps_arm(&capture_test,clock_us));return;
     }
+    case 38:
+        assert(actual_rgb[1][0]==204&&actual_rgb[1][1]==204&&!actual_rgb[1][2]);
+        assert(!capture_test.led_start_us);
+        clock_us=capture_test.begin;return;
+    case 39:
+        assert(!actual_rgb[1][0]&&actual_rgb[1][1]==204&&!actual_rgb[1][2]);
+        assert(capture_test.led_start_us==capture_test.begin&&capture_test.led_start_phase==PS_STARTING);
+        capture_test.phase=PS_RECORDING;break;
+    case 40:
+        assert(actual_rgb[1][1]==204&&capture_test.led_start_us==capture_test.begin);
+        capture_test.phase=PS_DIAGNOSTIC;break;
+    case 41:
+        assert(actual_rgb[1][0]==204&&!actual_rgb[1][1]&&actual_rgb[1][2]==204);
+        capture_test.phase=PS_DONE;break;
+    case 42:
+        assert(actual_rgb[1][0]==204&&actual_rgb[1][1]==204&&actual_rgb[1][2]==204);
+        clock_us+=700000;return;
+    case 43:
+        assert(actual_rgb[1][0]==204&&actual_rgb[1][1]==204&&actual_rgb[1][2]==204);
+        capture_test.phase=PS_FAILED;break;
+    case 44:
+        assert(actual_rgb[1][0]==204&&!actual_rgb[1][1]&&!actual_rgb[1][2]);
+        capture_test.phase=PS_CANCELLED;break;
+    case 45:
+        assert(!actual_rgb[1][0]&&!actual_rgb[1][1]&&actual_rgb[1][2]==204);
+        longjmp(finished,1);
     default: assert(false);
     }
     clock_us += (int64_t)ms * 1000;

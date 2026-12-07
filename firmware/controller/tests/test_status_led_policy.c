@@ -7,54 +7,42 @@
 
 int main(void)
 {
-    status_indicator_t light=battery_indicator(true,4.1f,4.0f,0,102);
-    assert(!strcmp(light.state,"battery_good") && light.rgb[1]==102);
-    light=battery_indicator(true,4.1f,3.9f,0,102);
-    assert(!strcmp(light.state,"battery_mid") && light.rgb[0]==102 && light.rgb[1]==51);
-    light=battery_indicator(true,4.2f,3.8f,0,102);
-    assert(!strcmp(light.state,"battery_low") && light.rgb[0]==102);
-    light=battery_indicator(true,4.2f,3.8f,300,102);assert(!light.rgb[0]);
-    light=battery_indicator(false,4.1f,4.1f,0,102);assert(!strcmp(light.state,"battery_unknown"));
-    movement_status_t m={0};
-    light=movement_indicator(&m,1000,102);assert(!strcmp(light.state,"idle")&&light.rgb[2]==102);
-    light=movement_indicator(&m,0,102);assert(light.rgb[2]==2);
-    m.enabled=true;light=movement_indicator(&m,0,102);
-    assert(!strcmp(light.state,"servo_manual")&&light.rgb[0]==51&&light.rgb[2]==102);
-    m.generator=true;m.remaining_ms=15000;
-    light=movement_indicator(&m,0,102);assert(!strcmp(light.state,"fin_generator")&&light.rgb[1]==102&&light.rgb[2]==102);
-    m.phase_rad=4;light=movement_indicator(&m,0,102);assert(light.rgb[1]==20&&light.rgb[2]==20);
-    m.stabilize=true;unsigned single_on=0,double_on=0,ending_on=0;
-    for(unsigned ms=0;ms<2000;ms++) {
-        m.autonomous=false;light=movement_indicator(&m,ms,102);
-        assert(!strcmp(light.state,"attitude_assist")&&!light.rgb[0]&&!light.rgb[2]);
-        single_on+=light.rgb[1]>0;
-        m.autonomous=true;light=movement_indicator(&m,ms,102);
-        assert(!strcmp(light.state,"autonomous_stabilize")&&!light.rgb[0]&&!light.rgb[2]);
-        double_on+=light.rgb[1]>0;
-        m.remaining_ms=3000;light=movement_indicator(&m,ms,102);
-        assert(!strcmp(light.state,"motion_finishing")&&light.rgb[0]==light.rgb[1]&&!light.rgb[2]);
-        ending_on+=light.rgb[0]>0;m.remaining_ms=15000;
+    const movement_status_t modes[]={
+        {0},{.enabled=true},{.enabled=true,.generator=true},
+        {.enabled=true,.generator=true,.stabilize=true},
+        {.enabled=true,.generator=true,.autonomous=true,.remaining_ms=10000},
+        {.enabled=true,.generator=true,.autonomous=true,.remaining_ms=2000},
+        {.enabled=true,.generator=true,.saturated=true},
+        {.stop_reason="motion_complete"},{.stop_reason="manual_stop"},
+        {.ota=true},{.fault=true,.ota=true}
+    };
+    const unsigned colors[][3]={{0,0,204},{102,0,204},{0,204,204},{0,204,0},
+        {0,204,0},{204,204,0},{204,204,0},{204,204,204},{0,0,204},
+        {204,204,204},{204,0,0}};
+    for(unsigned t=0;t<10000;t+=17){
+        for(unsigned i=0;i<sizeof(modes)/sizeof(modes[0]);i++){
+            status_indicator_t v=movement_indicator(&modes[i],t,204);
+            for(unsigned c=0;c<3;c++)assert(v.rgb[c]==colors[i][c]);
+        }
+        for(unsigned i=0;i<4;i++){
+            float cell=3.7f+i*.15f;
+            status_indicator_t online=battery_indicator(true,true,cell,cell,t,204);
+            status_indicator_t offline=battery_indicator(true,false,cell,cell,t,204);
+            assert(!memcmp(online.rgb,offline.rgb,3));
+            assert(online.rgb[0]||online.rgb[1]);
+        }
+        status_indicator_t unknown=battery_indicator(false,false,0,0,t,204);
+        assert(unknown.rgb[0]==204&&unknown.rgb[1]==204&&!unknown.rgb[2]);
+        for(ps_phase_t phase=PS_IDLE;phase<=PS_DIAGNOSTIC;phase++){
+            status_indicator_t a=sample_indicator(phase,10000000,0,204);
+            status_indicator_t b=sample_indicator(phase,1,t,204);
+            assert(!memcmp(a.rgb,b.rgb,3));
+        }
     }
-    assert(single_on==400&&double_on==600&&ending_on==600);
-    m.autonomous=false;light=movement_indicator(&m,350,102);assert(!light.rgb[1]);
-    m.autonomous=true;light=movement_indicator(&m,350,102);assert(light.rgb[1]==102);
-    m.saturated=true;light=movement_indicator(&m,0,102);
-    assert(!strcmp(light.state,"motion_limited")&&light.rgb[0]==102&&light.rgb[1]==102);
-    m.remaining_ms=3000;light=movement_indicator(&m,0,102);assert(!strcmp(light.state,"motion_finishing"));
-    m.ota=true;light=movement_indicator(&m,0,102);assert(!strcmp(light.state,"updating")&&light.rgb[2]==102);
-    m.fault=true;light=movement_indicator(&m,0,102);assert(!strcmp(light.state,"motion_fault")&&light.rgb[0]==102&&!light.rgb[1]&&!light.rgb[2]);
-    m=(movement_status_t){.stop_reason="motion_complete"};
-    light=movement_indicator(&m,0,102);assert(!strcmp(light.state,"motion_complete")&&light.rgb[0]==102&&light.rgb[1]==102&&light.rgb[2]==102);
-    light=movement_indicator(&m,500,102);assert(!light.rgb[0]&&!light.rgb[1]&&!light.rgb[2]);
-    light=movement_indicator(&m,1900,102);assert(!light.rgb[0]);
-    light=movement_indicator(&m,2000,102);assert(light.rgb[0]==102);
-    const char *stops[]={"manual","manual_stop","motion_manual_stop","manual_group_stop"};
-    for(unsigned i=0;i<4;i++){m.stop_reason=stops[i];light=movement_indicator(&m,700,102);assert(!strcmp(light.state,"motion_stopped")&&light.rgb[2]==102&&!light.rgb[0]&&!light.rgb[1]);}
     assert(!movement_fault_reason(NULL)&&!movement_fault_reason("fault_reset")&&!movement_fault_reason("motion_complete"));
     const char *faults[]={"motion_imu_stale","motion_tilt_limit","motion_timing_fault","motion_driver_error","motion_lease_expired","connection_timeout","battery_shutdown","motion_imu_busy"};
     for(unsigned i=0;i<8;i++)assert(movement_fault_reason(faults[i]));
-    m.stop_reason="fault_reset";light=movement_indicator(&m,0,102);assert(!strcmp(light.state,"idle"));
-    puts("Movement policy v2: independent battery, modes, single/double cadence, last 3s, output limit, persistent end/manual stop and fault/OTA priority passed");
+    puts("Status policy v3: steady movement/battery/sample colors across all phases; fault/OTA priority passed");
     assert(status_led_test_parameters_valid(STATUS_LED_TEST_OFF, 1, 1000));
     assert(status_led_test_parameters_valid(STATUS_LED_TEST_BOTH, 32, 120000));
     assert(status_led_test_parameters_valid(STATUS_LED_TEST_BOTH, 0, 1000));

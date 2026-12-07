@@ -8,6 +8,7 @@ import ipaddress
 import json
 from pathlib import Path
 import threading
+import time
 from urllib.parse import urlsplit
 import uuid
 
@@ -88,17 +89,24 @@ def transport(url,path,payload=None,timeout=10):
 
 
 class PtkBridge:
-    def __init__(self,url,device_id='ac276ed30abc',*,io=None,backup_dir=None,servo=4):
+    def __init__(self,url,device_id='ac276ed30abc',*,io=None,backup_dir=None,servo=4,job_mode=False,cached_state=None):
         if type(servo) is not int or not 0 <= servo < 5: raise BridgeError('unsupported_channel','需要 S0～S4 通道')
         self.servo,self.gpio=servo,servo+4
         self.url=url;self.device_id=device_id;self.io=io or transport
         self.backup_dir=Path(backup_dir) if backup_dir else None
+        self.job_mode=job_mode;self.cached_state=cached_state
         self.lock=threading.RLock();self.snapshot=None;self.capability={};self.last_uptime=None;self.last_version=None
 
     def invalidate(self):
         with self.lock:self.snapshot=None;self.capability={}
 
     def _guard(self):
+        if self.job_mode:
+            status, capability = self.cached_state()
+            if status.get('device_id') != self.device_id:
+                raise BridgeError('wrong_device','主板身份不符')
+            self.capability = copy.deepcopy(capability)
+            return status
         status=self.io(self.url,'/api/status')
         if status.get('device_id')!=self.device_id:raise BridgeError('wrong_device','主板身份不符')
         uptime=status.get('uptime_ms');version=status.get('version')
@@ -118,12 +126,44 @@ class PtkBridge:
             raise BridgeError('wrong_device','舵机诊断接口目标不符')
         return status
 
+    def _job(self, mode, payload, timeout):
+        if not self.cached_state:
+            raise BridgeError('session_required','缺少主板会话，不能提交舵机任务')
+        status, _ = self.cached_state()
+        boot = status.get('boot_id')
+        if status.get('device_id') != self.device_id or type(boot) is not int:
+            raise BridgeError('session_required','主板身份或启动会话不可用')
+        def check_session(response):
+            current, _ = self.cached_state()
+            if (current.get('device_id') != self.device_id or current.get('boot_id') != boot or
+                response.get('device_id') != self.device_id or response.get('boot_id') != boot):
+                raise BridgeError('session_changed','主板身份或启动会话已改变；任务结果未确认，未重新提交')
+        started = time.monotonic()
+        reply = self.io(self.url, '/api/ptk/job', {**payload,'mode':mode,'device_id':self.device_id,'boot_id':boot}, timeout=min(timeout,3))
+        check_session(reply)
+        job = reply.get('job_id')
+        if reply.get('accepted') is not True or type(job) is not int or job <= 0:
+            raise BridgeError('invalid_response','舵机任务未确认受理',reply)
+        while time.monotonic()-started < timeout:
+            time.sleep(.08)  # 每次请求之间不占用 BoardLink。
+            state = self.io(self.url, f'/api/ptk/job?id={job}', timeout=min(2, timeout))
+            check_session(state)
+            if state.get('job_id') != job or state.get('servo') != self.servo:
+                raise BridgeError('invalid_response','舵机任务身份不匹配',state)
+            if state.get('status') in ('done','error'):
+                result = state.get('result')
+                if not isinstance(result,dict): raise BridgeError('invalid_response','舵机任务结果不可用',state)
+                return result
+            if state.get('status') != 'running': raise BridgeError('invalid_response','舵机任务状态无效',state)
+        raise BridgeError('job_uncertain','舵机任务超时，结果未确认；不会重新提交')
+
     def read(self,servo=None,*,refresh=True):
         with self.lock:
             if servo is None: servo=self.servo
             if type(servo) is not int or servo!=self.servo:raise BridgeError('unsupported_channel','读取通道与当前绑定不一致')
             status=self._guard() if refresh else {'version':(self.snapshot or {}).get('version')}
-            p=self.io(self.url,'/api/ptk',{'servo':self.servo,'action':'block','window_ms':100})
+            request={'servo':self.servo,'action':'block','window_ms':100}
+            p=self._job('read',request,10) if self.job_mode else self.io(self.url,'/api/ptk',request)
             if p.get('device_id')!=self.device_id or p.get('servo')!=self.servo or p.get('gpio')!=self.gpio or p.get('error')!='ESP_OK' or p.get('restore_error')!='ESP_OK':
                 raise BridgeError('invalid_response','读取失败或引脚未正确恢复',p)
             steps=p.get('steps',[p])
@@ -175,11 +215,16 @@ class PtkBridge:
             name='ptk_'+datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S_')+uuid.uuid4().hex[:8]+'.json'
             backup=self._save(name,receipt)  # Must succeed BEFORE the only mutation POST.
             try:
-                response=self.io(self.url,'/api/ptk-write',{'servo':self.servo,'action':'set','expected_hex':bytes.fromhex(fresh['raw_frame']).hex(),'parameters':changes},timeout=15)
+                request={'servo':self.servo,'action':'set','expected_hex':bytes.fromhex(fresh['raw_frame']).hex(),'parameters':changes}
+                response=self._job('write',request,15) if self.job_mode else self.io(self.url,'/api/ptk-write',request,timeout=15)
                 receipt['write_response']=response
                 if (response.get('device_id')!=self.device_id or response.get('servo')!=self.servo or response.get('gpio')!=self.gpio or
                     not response.get('accepted') or not response.get('committed') or not response.get('target_verified') or not response.get('target_ack') or response.get('recovery_pending')):
-                    raise BridgeError('write_unverified','写入未通过应答及读回验证',response)
+                    if response.get('write_sent') is False:
+                        raise BridgeError('write_not_sent','写入前未读到稳定参数，未执行写入；请重新读取后保存',response)
+                    if response.get('restored') is True and not response.get('recovery_pending'):
+                        raise BridgeError('write_restored','目标值未通过核验，已恢复写入前参数；本次修改未保存',response)
+                    raise BridgeError('write_unverified','写后应答或读回未通过核验，已停止输出；请先读取当前参数核对恢复状态',response)
                 ack_steps=[s for s in response.get('steps',[]) if s.get('action')=='block_write']
                 if len(ack_steps)!=1 or not ack_steps[0].get('response_valid') or any(ack_steps[0].get(k,0) for k in FAULTS) or bytes.fromhex(ack_steps[0].get('response_hex',''))!=codec.BLOCK_WRITE_ACK:
                     raise BridgeError('write_unverified','缺少有效的写入应答',response)

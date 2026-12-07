@@ -19,6 +19,9 @@ from urllib.parse import urlsplit
 
 WIRE_HEADER = struct.Struct("<4sHHHHIIIQQQQI12s8x")
 WIRE_FRAME = struct.Struct("<QQQQIIIId17f4x")
+EYE_WIRE_HEADER = struct.Struct("<4sHHHHIIIIII4x")
+EYE_WIRE_TIMES = struct.Struct("<qIII")
+EYE_WIRE_ROW_BYTES = 37
 WIRE_COLUMNS = ["seq", "clock_epoch", "sensor_time_us", "board_time_us", "fifo_read_us",
                 "dt_us", "timebase_scale", "timebase_rms_us", "flags", "calibration_revision",
                 "accel_mps2", "gyro_rps", "raw_accel_mps2", "raw_gyro_rps", "attitude_quaternion"]
@@ -29,8 +32,39 @@ def decode_binary_batch(body):
         raise ValueError("Truncated IMU binary header")
     (magic, version, header_size, frame_size, count, flags, boot, epoch,
      now, oldest, latest, lost, capacity, device) = WIRE_HEADER.unpack_from(body)
-    if magic != b"IMU1" or version != 1 or header_size != 80 or frame_size != 128:
+    packed = magic == b"IMD1"
+    if magic not in (b"IMU1", b"IMD1") or version != 1 or header_size != 80 or frame_size != 128:
         raise ValueError("Unsupported IMU binary layout")
+    if packed:
+        if count > 512:
+            raise ValueError("Oversized packed IMU page")
+        offset = header_size
+        unpacked = bytearray(body[:header_size])
+        previous = bytearray(frame_size)
+        for _ in range(count):
+            if offset + 2 > len(body):
+                raise ValueError("Truncated IMU group mask")
+            groups = body[offset] | (body[offset+1] << 8)
+            offset += 2
+            while groups:
+                bit = groups & -groups
+                base = (bit.bit_length()-1)*8
+                groups ^= bit
+                if offset >= len(body) or not body[offset]:
+                    raise ValueError("Invalid IMU byte mask")
+                mask = body[offset]
+                offset += 1
+                while mask:
+                    bit = mask & -mask
+                    if offset >= len(body):
+                        raise ValueError("Truncated IMU delta")
+                    previous[base+bit.bit_length()-1] = body[offset]
+                    offset += 1
+                    mask ^= bit
+            unpacked.extend(previous)
+        if offset != len(body):
+            raise ValueError("Trailing IMU delta")
+        body = unpacked
     if count > 512 or len(body) != header_size + count*frame_size:
         raise ValueError("Truncated or oversized IMU binary payload")
     rows = []
@@ -44,7 +78,31 @@ def decode_binary_batch(body):
             "oldest_seq": oldest, "latest_seq": latest, "lost": lost, "capacity": capacity,
             "timebase": "esp_timer_us", "timestamp_kind": "sensor_affine_to_fifo_read_completion",
             "fixed_latency_calibrated": False, "gyro_bias_subtracted": False,
-            "columns": WIRE_COLUMNS, "frames": rows, "transport": "binary_v1"}
+            "columns": WIRE_COLUMNS, "frames": rows, "transport": "delta_v1" if packed else "binary_v1"}
+
+
+def decode_optical_binary_batch(body):
+    if len(body) < EYE_WIRE_HEADER.size:
+        raise ValueError("Truncated optical binary header")
+    (magic, header_bytes, row_bytes, count, flags, boot, board_boot, first, oldest,
+     latest, lost) = EYE_WIRE_HEADER.unpack_from(body)
+    if (magic != b"EYE1" or header_bytes != EYE_WIRE_HEADER.size or row_bytes != EYE_WIRE_ROW_BYTES
+            or count > 512 or len(body) != header_bytes + count * row_bytes
+            or (count and (first < oldest or not first or first + count - 1 > latest))):
+        raise ValueError("Invalid optical binary batch")
+    rows = []
+    for seq in range(first, first + count):
+        offset = header_bytes + (seq - first) * row_bytes
+        first_us, dt1, dt2, dt3 = EYE_WIRE_TIMES.unpack_from(body, offset)
+        raw = [int.from_bytes(body[offset + i:offset + i + 3], "little", signed=True)
+               for i in (20, 23, 26, 29)]
+        rows.append({"seq": seq, "eye": body[offset + 36], "raw_ch": raw,
+                     "read_us_ch": [first_us, first_us + dt1, first_us + dt2, first_us + dt3],
+                     "counter_ch": list(body[offset + 32:offset + 36])})
+    return {"schema": 1, "boot_id": boot, "board_boot_id": board_boot, "timebase": "esp_timer_us",
+            "timestamp_kind": "adc_channel_read_completion", "fixed_latency_calibrated": False,
+            "oldest_seq": oldest, "latest_seq": latest, "lost": lost,
+            "cursor_ahead": bool(flags & 1), "frames": rows}
 
 
 class StreamUnsupported(RuntimeError):
@@ -131,10 +189,10 @@ class JointCaptureClient:
         metadata = {}
         try:
             for _ in range(max_pages):
-                page_limit = 512 if self._transport == "binary_v1" else 128
+                page_limit = {"delta_v1": 512, "binary_v1": 384}.get(self._transport, 128)
                 query = "tail=1&limit=128" if self._cursor is None else "after=%d&limit=%d" % (self._cursor,page_limit)
                 requested = time.monotonic()
-                batch = self._get("/api/nav/frames?" + query + "&format=binary")
+                batch = self._get("/api/nav/frames?" + query + "&format=binary&codec=delta")
                 received = time.monotonic()
                 self._save("batches", {"kind": "imu", "request_monotonic_s": requested,
                                       "response_monotonic_s": received, "body": batch})

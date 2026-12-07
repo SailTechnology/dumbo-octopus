@@ -1,5 +1,6 @@
 """Stage repository sources in a real ASCII directory for Windows ESP tools."""
 import json
+import hashlib
 from pathlib import Path
 import shutil
 import sys
@@ -18,6 +19,17 @@ else:
 
 excluded_dirs = {".git", ".pio", ".vscode", "build", "hardware", "__pycache__", ".pytest_cache"}
 excluded_files = {"compile_commands.json", ".dumbo-build-source.json", "controller.code-workspace"}
+# ESP-IDF keeps previously generated sdkconfig values ahead of defaults. Regenerate
+# only when the authoritative defaults change; otherwise socket/console fixes can
+# silently disappear from the actual image.
+defaults_hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+                   for p in source.glob('sdkconfig*.defaults')}
+if previous.get('defaults_hashes') != defaults_hashes:
+    for generated_name in ('sdkconfig.esp32s3_zero_n8r8', 'sdkconfig.esp32s3_zero'):
+        generated = stage / generated_name
+        assert generated.resolve().is_relative_to(stage)
+        if generated.is_file():
+            generated.unlink()
 files = []
 for path in source.rglob("*"):
     relative = path.relative_to(source)
@@ -46,5 +58,5 @@ for name in set(previous.get("files", [])) - set(files):
     assert target.resolve().is_relative_to(stage)
     if target.is_file():
         target.unlink()
-marker.write_text(json.dumps({"source": str(source), "files": files}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+marker.write_text(json.dumps({"source": str(source), "files": files, "defaults_hashes": defaults_hashes}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 print("Build sources synchronized to " + str(stage))

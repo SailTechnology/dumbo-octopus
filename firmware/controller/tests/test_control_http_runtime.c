@@ -1,0 +1,103 @@
+/* Production JSON/HTTP/dispatcher/service, fake sockets and hardware, real cJSON. */
+#include <stdlib.h>
+#define main core_runtime_main
+#include "test_servo_group_runtime.c"
+#undef main
+#include "cJSON.h"
+typedef struct {size_t content_len,at;const char *body,*query;int status;char response[8192];} httpd_req_t;
+typedef struct {const char *uri;int method;esp_err_t (*handler)(httpd_req_t *);} httpd_uri_t;
+enum {HTTP_GET,HTTP_POST,HTTPD_400_BAD_REQUEST=400};
+static const char *esp_err_to_name(esp_err_t e){return e==ESP_OK?"ESP_OK":"TEST_ERROR";}
+static int httpd_req_get_hdr_value_str(httpd_req_t *r,const char *n,char *out,size_t size)
+{(void)r;(void)n;snprintf(out,size,"application/json");return ESP_OK;}
+static int httpd_req_recv(httpd_req_t *r,char *out,size_t n)
+{if(n>19)n=19;memcpy(out,r->body+r->at,n);r->at+=n;return (int)n;}
+static size_t httpd_req_get_url_query_len(httpd_req_t *r){return r->query?strlen(r->query):0;}
+static int httpd_req_get_url_query_str(httpd_req_t *r,char *out,size_t size){snprintf(out,size,"%s",r->query);return ESP_OK;}
+static int httpd_query_key_value(const char *q,const char *k,char *out,size_t size)
+{(void)k;const char *v=strchr(q,'=');if(!v)return ESP_FAIL;snprintf(out,size,"%s",v+1);return ESP_OK;}
+static int httpd_resp_set_type(httpd_req_t *r,const char *v){(void)r;(void)v;return ESP_OK;}
+static int httpd_resp_set_hdr(httpd_req_t *r,const char *k,const char *v){(void)r;(void)k;(void)v;return ESP_OK;}
+static int httpd_resp_set_status(httpd_req_t *r,const char *v){r->status=atoi(v);return ESP_OK;}
+static int httpd_resp_sendstr(httpd_req_t *r,const char *v){snprintf(r->response,sizeof(r->response),"%s",v);return ESP_OK;}
+static int httpd_resp_send_err(httpd_req_t *r,int s,const char *v){r->status=s;return httpd_resp_sendstr(r,v);}
+static int httpd_register_uri_handler(httpd_handle_t s,const httpd_uri_t *r){(void)s;(void)r;return ESP_OK;}
+uint32_t navigation_board_boot_id(void){return 17;}
+void navigation_device_id(char out[13]){memcpy(out,"fixture00001",13);}
+void movement_log_audit(const char *s,const cJSON *o,int e){(void)s;(void)o;(void)e;}
+/* Cryptographic SHA256 is supplied by mbedTLS on target. This host substitute
+ * only supplies a content fingerprint; no cryptographic qualification claimed. */
+static int mbedtls_sha256(const unsigned char *data,size_t n,unsigned char out[32],int is224)
+{(void)is224;memset(out,0,32);for(size_t i=0;i<n;i++)out[i%32]=(unsigned char)(out[i%32]*33+data[i]);return 0;}
+#define get parameter_field_get
+#include "../main/parameter_codec.c"
+#undef get
+#include "../main/control_codec.c"
+#include "../main/control_http.c"
+
+static httpd_req_t request(const char *body)
+{return (httpd_req_t){.body=body,.content_len=strlen(body),.status=200};}
+static void reject(const char *body)
+{httpd_req_t req=request(body);control_receipt_t r;assert(control_http_request(&req,"/api/control",&r)!=ESP_OK);all_stopped();}
+int main(void)
+{
+    fresh(0);assert(servo_test_start()==ESP_OK);all_stopped();
+    control_snapshot_t snap;control_get(&snap);
+    /* Synchronous set executes once, and an invalid device state keeps revision. */
+    httpd_req_t fast=request("{\"operation\":\"servo.set\",\"arguments\":{\"servo\":0,\"pulse_us\":1500},\"control\":{\"device_id\":\"fixture00001\",\"boot_id\":17,\"expected_revision\":0,\"command_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}}");
+    assert(post(&fast)==ESP_OK && fast.status==200 && strstr(fast.response,"completed"));
+    assert(s_state.enabled && s_state.servo==0);
+    servo_test_stop("test");control_get(&snap);
+    control_command_t invalid={.op=CONTROL_MOTION_FREQUENCY,.expected_revision=0};
+    strcpy(invalid.id,"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    control_receipt_t failed;uint32_t before=snap.revision;
+    assert(control_execute(&invalid,&failed)!=ESP_OK);control_get(&snap);assert(snap.revision==before);
+    char body[2048];snprintf(body,sizeof(body),"{\"operation\":\"servo.enable\",\"arguments\":{\"servo\":0,\"pulse_us\":1500},\"control\":{\"device_id\":\"fixture00001\",\"boot_id\":17,\"async\":true,\"expected_revision\":%u,\"command_id\":\"00000000000000000000000000000001\"}}",snap.revision);
+    httpd_req_t req=request(body);assert(post(&req)==ESP_OK);assert(req.status==202);all_stopped();
+    assert(strstr(req.response,"queued"));control_service_step();assert(s_state.enabled);
+    req=(httpd_req_t){.query="command_id=00000000000000000000000000000001",.status=200};
+    assert(get(&req)==ESP_OK&&req.status==200&&strstr(req.response,"completed"));
+    unsigned commands=s_state.accepted_commands;req=request(body);post(&req);
+    assert(strstr(req.response,"\"duplicate\":true"));control_service_step();assert(commands==s_state.accepted_commands);
+    servo_test_stop("test");all_stopped();
+    reject("{\"operation\":\"servo.enable\",\"arguments\":{\"servo\":0,\"pulse_us\":1500}}");
+    reject("{\"operation\":\"stop\",\"operation\":\"servo.enable\",\"arguments\":{}}");
+    reject("{\"operation\":\"servo.enable\",\"arguments\":{\"servo\":0,\"servo\":1,\"pulse_us\":1500}}");
+    reject("{\"operation\":\"servo.enable\",\"arguments\":{\"servo\":true,\"pulse_us\":1500}}");
+    reject("{\"operation\":\"servo.enable\",\"arguments\":{\"servo\":0.5,\"pulse_us\":1500}}");
+    reject("{\"operation\":\"group.move\",\"arguments\":{\"pulse_us\":[1500]}}");
+    reject("{\"operation\":\"sweep.start\",\"arguments\":{\"half_period_s\":1e999}}");
+    reject("{\"operation\":\"stop\",\"arguments\":{}} trailing");
+    char *boot=strstr(body,"\"boot_id\":17");assert(boot);boot[strlen("\"boot_id\":1")]='8';reject(body);boot[strlen("\"boot_id\":1")]='7';
+    char *device=strstr(body,"fixture00001");device[0]='X';reject(body);device[0]='f';
+    /* A legacy non-stop cannot bypass the common mailbox. */
+    req=request("{\"action\":\"enable\",\"servo\":0,\"pulse_us\":1500}");control_receipt_t r;
+    assert(control_http_request(&req,"/api/servo",&r)==ESP_ERR_INVALID_STATE);assert(!strcmp(r.result,"use_async_control"));all_stopped();
+    req=request("{\"action\":\"stop\"}");assert(control_http_request(&req,"/api/servo",&r)==ESP_OK);all_stopped();
+    req=(httpd_req_t){.query="command_id=ffffffffffffffffffffffffffffffff",.status=200};get(&req);assert(strstr(req.response,"unknown"));
+    control_get(&snap);
+    snprintf(body,sizeof(body),"{\"operation\":\"pwm.frequency\",\"arguments\":{\"frequency_hz\":100},\"control\":{\"device_id\":\"fixture00001\",\"boot_id\":17,\"async\":true,\"expected_revision\":%u,\"command_id\":\"00000000000000000000000000000002\"}}",snap.revision);
+    req=request(body);assert(post(&req)==ESP_OK && req.status==202);assert(timer_frequency==50);
+    control_service_step();assert(timer_frequency==100 && s_state.pwm_frequency_hz==100);all_stopped();
+    req=(httpd_req_t){.query="command_id=00000000000000000000000000000002",.status=200};
+    assert(get(&req)==ESP_OK && req.status==200 && strstr(req.response,"completed"));
+    snprintf(body,sizeof(body),"{\"operation\":\"pwm.frequency\",\"arguments\":{\"frequency_hz\":75},\"control\":{\"device_id\":\"fixture00001\",\"boot_id\":17,\"async\":true,\"expected_revision\":%u,\"command_id\":\"00000000000000000000000000000003\"}}",snap.revision);
+    reject(body);assert(timer_frequency==100);
+    /* A PID overlay uses the same guarded mailbox as manual commands. It must
+     * expire on the board even when the station never sends another packet. */
+    motion_config_t c=motion_defaults();c.frequency_hz=.75f;c.inertial_assist=false;
+    for(unsigned i=0;i<4;i++)c.channel[i]=i;
+    fresh(100);test_nav.sensor_ready=true;test_nav.samples=10;test_nav.updated_ms=test_now;
+    test_nav.attitude_quaternion[0]=1;assert(servo_motion_start(&c)==ESP_OK);
+    fresh(20);test_nav.updated_ms=test_now;tick();control_get(&snap);
+    snprintf(body,sizeof(body),"{\"operation\":\"motion.pool_frequency\",\"arguments\":{\"session_id\":%u,\"parameter_revision\":%u,\"sample_ms\":%llu,\"frequency_hz\":0.8},\"control\":{\"device_id\":\"fixture00001\",\"boot_id\":17,\"async\":true,\"expected_revision\":%u,\"command_id\":\"00000000000000000000000000000004\"}}",s_motion.session_id,s_motion.parameter_revision,(unsigned long long)test_now,snap.revision);
+    req=request(body);assert(post(&req)==ESP_OK && req.status==202);
+    control_service_step();assert(s_motion.pool_sample_ms==test_now && s_motion.config.frequency_hz==.75f);
+    fresh(20);test_nav.updated_ms=test_now;tick();assert(s_motion.current_frequency_hz==.80f);
+    fresh(980);test_nav.updated_ms=test_now;tick();
+    assert(s_motion.active && s_motion.pool_expired && s_motion.current_frequency_hz==.75f);
+    servo_test_stop("fixture");all_stopped();
+    assert(lock_depth==0);
+    puts("PASS production HTTP/JSON: async identity and receipt guards, idle PWM carrier change, bounded pool overlay and board-local fallback without network");
+    return 0;
+}

@@ -15,7 +15,7 @@ def main():
     source = Path(__file__).resolve().parents[1]
     out = args.output.resolve(); out.mkdir(parents=True, exist_ok=True)
     stubs = out/"sdk_stubs"; stubs.mkdir(exist_ok=True)
-    for name in ["esp_err.h", "esp_http_server.h", "driver/i2c_master.h", "esp_heap_caps.h", "esp_log.h", "esp_random.h", "esp_timer.h", "freertos/FreeRTOS.h", "freertos/queue.h", "freertos/task.h", "nvs.h"]:
+    for name in ["esp_err.h", "esp_http_server.h", "driver/i2c_master.h", "driver/gptimer.h", "esp_attr.h", "esp_heap_caps.h", "esp_log.h", "esp_random.h", "esp_rom_sys.h", "esp_timer.h", "freertos/FreeRTOS.h", "freertos/queue.h", "freertos/task.h", "nvs.h", "driver/gpio.h", "freertos/semphr.h", "esp_adc/adc_oneshot.h", "esp_adc/adc_cali.h", "esp_adc/adc_cali_scheme.h"]:
         target = stubs/name; target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text('#include "test_sdk.h"\n', encoding="utf-8")
     env = dict(os.environ); env["PATH"] = str(args.cc.parent)+os.pathsep+env.get("PATH", "")

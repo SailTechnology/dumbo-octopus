@@ -67,6 +67,87 @@ class StationTests(unittest.TestCase):
         self.a.software_stop()
         self.assertEqual(self.calls, [])
 
+    def test_depth_rate_forwards_only_supported_integer_on_bound_boot(self):
+        self.a.source, self.a.device_id = 'live', 'robot-test'
+        self.a.board = dict(device_id='robot-test', boot_id=11)
+        self.a.require_live = lambda: 'http://127.0.0.2'
+        def depth_fixture(url, path, body, timeout):
+            self.assertEqual(path, '/api/depth')
+            self.calls.append(body)
+            return dict(self.a.board, rate_hz=body['rate_hz'])
+        self.a.transport = depth_fixture
+        cmd = dict(self.a.board, action='config', rate_hz=50)
+        self.assertEqual(self.a.depth(cmd)['rate_hz'], 50)
+        cmd20 = dict(cmd, rate_hz=20)
+        self.assertEqual(self.a.depth(cmd20)['rate_hz'], 20)
+        for bad in (dict(rate_hz=49), dict(rate_hz=50.5), dict(boot_id=10)):
+            with self.assertRaises(ValueError):
+                self.a.depth(dict(cmd, **bad))
+        self.assertEqual(self.calls, [cmd, cmd20])
+
+    def test_ptk_snapshots_survive_channel_switch_and_invalidate_on_disconnect(self):
+        self.a.device_id = 'robot-test'
+        self.a.require_live = lambda: 'http://127.0.0.2'
+        first = self.a.ptk_bridge(0)
+        first.snapshot = {'snapshot_id': 's0'}
+        second = self.a.ptk_bridge(1)
+        second.snapshot = {'snapshot_id': 's1'}
+        self.assertEqual(self.a.ptk_bridge(0).snapshot['snapshot_id'], 's0')
+        self.assertEqual(self.a.ptk_bridge(1).snapshot['snapshot_id'], 's1')
+        self.a.retire_monitor()
+        self.assertIsNone(first.snapshot)
+        self.assertIsNone(second.snapshot)
+
+    def test_view_lease_and_stream_contract(self):
+        worker = threading.Thread(target=self.server.serve_forever, daemon=True)
+        worker.start()
+        conn = http.client.HTTPConnection('127.0.0.1', self.server.server_port, timeout=3)
+        try:
+            conn.request('POST', '/gcs/api/view', json.dumps({'page':'optical'}),
+                         {'Content-Type':'application/json'})
+            response = conn.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertEqual(json.loads(response.read())['lease_ms'], 5000)
+            self.assertEqual(self.a.view_page, 'optical')
+            self.assertGreater(self.a.view_expires, time.monotonic())
+            conn.request('GET', '/gcs/api/stream')
+            response = conn.getresponse()
+            self.assertTrue(response.getheader('Content-Type').startswith('text/event-stream'))
+            line = response.readline().decode('utf-8')
+            self.assertTrue(line.startswith('data: '))
+            state = json.loads(line[6:])
+            self.assertIn('telemetry', state)
+            self.assertIn('discovery', state)
+        finally:
+            conn.close()
+            self.a.stop.set()
+            self.server.shutdown()
+            worker.join(3)
+
+    def test_http_serves_frontend_modules_and_blocks_traversal(self):
+        worker = threading.Thread(target=self.server.serve_forever, daemon=True);worker.start()
+        conn = http.client.HTTPConnection('127.0.0.1',self.server.server_port,timeout=3)
+        try:
+            assets=['main.js','main.css','api.js','store.js','components/topbar.js','components/depth.js',
+                    'pages/motion.js','pages/servos.js','pages/optical.js','pages/logs.js',
+                    'fov-geometry.js','cad-viewer.js','dumbo.ico']
+            conn.request('GET','/')
+            response=conn.getresponse();html=response.read().decode('utf-8')
+            self.assertEqual(response.status,200);self.assertIn('/assets/main.js',html)
+            for name in assets:
+                conn.request('GET','/assets/'+name)
+                response=conn.getresponse();body=response.read()
+                self.assertEqual(response.status,200,name)
+                self.assertTrue(body,name)
+                if name.endswith('.js'):self.assertTrue(response.getheader('Content-Type').startswith('application/javascript'),name)
+                if name.endswith('.css'):self.assertTrue(response.getheader('Content-Type').startswith('text/css'),name)
+            for path in ('/assets/../app.py','/assets/%2e%2e/app.py','/assets/%2e%2e%5capp.py',
+                         '/assets/components/%2e%2e/%2e%2e/app.py','/assets/missing.js'):
+                conn.request('GET',path);response=conn.getresponse();response.read()
+                self.assertEqual(response.status,404,path)
+        finally:
+            conn.close();self.server.shutdown();worker.join(3)
+
     def test_disconnected_state_has_no_synthetic_measurements(self):
         for _ in range(2):
             state = self.a.state()
@@ -164,6 +245,7 @@ class StationTests(unittest.TestCase):
 
     def test_partial_ptk_response_does_not_populate_parameters(self):
         self.a.source, self.a.device_id = 'live', 'robot-test'
+        self.a.board, self.a.board_at = {'device_id':'robot-test'}, time.monotonic()
         self.a.capability = {'read_only': True, 'actions': 'listen,block,af,session,scan (AF reads)'}
         original = self.a.transport
         def transport(url, path, payload=None, timeout=3):
@@ -290,7 +372,7 @@ class StationTests(unittest.TestCase):
         self.live_beacon()
         original=self.a.transport
         def transport(url,path,payload=None,timeout=3):
-            if path=='/api/status':raise OSError('offline')
+            if path=='/api/servo':raise OSError('offline')
             return original(url,path,payload,timeout)
         self.a.transport=transport
         result=self.a.software_stop()
@@ -331,9 +413,11 @@ class StationTests(unittest.TestCase):
             self.assertEqual(command({'action':'enable','pulse_us':[1500]*5,'lease_ms':1000})[0],409)
             self.assertEqual(self.calls,[])
             self.a.source,self.a.device_id='live','robot-test'
+            self.a.board,self.a.board_at={'device_id':'robot-test'},time.monotonic()
             self.assertEqual(command({'action':'unknown'})[0],400)
             self.assertEqual(command({'action':'configure','current_limit_a':[.6]*5,'hold_ms':200})[0],200)
             epoch=self.server.stop_epoch
+            self.a.board_at=time.monotonic()-10
             self.assertEqual(command({'action':'stop'})[0],200)
             self.assertGreater(self.server.stop_epoch,epoch)
             self.assertTrue(all(call[1] in ('/api/status','/api/servos') for call in self.calls))

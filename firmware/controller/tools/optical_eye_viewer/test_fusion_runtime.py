@@ -19,6 +19,50 @@ from inertial_fusion import FusionConfig, InertialFusion
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_idle_worker_does_not_open_raw_stream_until_configured(self):
+        self.runtime.clear_configuration()
+        polled = threading.Event()
+        def poll():
+            polled.set()
+            self.monitor.stop.wait(.02)
+            return self.batch([self.sample()])
+        with patch('joint_capture.JointCaptureClient') as client:
+            client.return_value.poll.side_effect = poll
+            worker = threading.Thread(target=self.runtime.run, daemon=True)
+            worker.start()
+            try:
+                self.monitor.stop.wait(.15)
+                client.assert_not_called()
+                self.runtime.configure(self.cfg)
+                self.assertTrue(polled.wait(1))
+            finally:
+                self.monitor.stop.set()
+                worker.join(2)
+            self.assertFalse(worker.is_alive())
+            client.return_value.close.assert_called_once()
+
+    def test_raw_record_request_warms_idle_stream_before_opening_file(self):
+        self.runtime.clear_configuration()
+        self.runtime.last_received = 0
+        self.runtime.stream = {'supported': False}
+        def poll():
+            self.monitor.stop.wait(.02)
+            return self.batch([self.sample()])
+        with patch('joint_capture.JointCaptureClient') as client:
+            client.return_value.poll.side_effect = poll
+            worker = threading.Thread(target=self.runtime.run, daemon=True)
+            worker.start()
+            try:
+                self.runtime.start_recording()
+                self.assertIsNotNone(self.runtime.record_file)
+                self.assertTrue(self.runtime.stream['supported'])
+                client.assert_called_once()
+                self.runtime.stop_recording()
+            finally:
+                self.monitor.stop.set()
+                worker.join(2)
+            self.assertFalse(worker.is_alive())
+
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)

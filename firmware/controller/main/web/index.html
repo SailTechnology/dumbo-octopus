@@ -43,15 +43,15 @@ input,select{color:#e7edf4;background:#152535;border:1px solid #54738b;border-ra
 <table aria-label="五路舵机电流"><thead><tr><th>舵机</th><th>支路电压</th><th>电流</th><th>采样状态</th></tr></thead><tbody id="power-rows"></tbody></table>
 <p>ADC 测点为 VIN，INA 测点为舵机支路；有电压读数不代表已接电池。10 mΩ 下电流步长为 4 mA，保留正负值，未自动扣除零点。ADC 使用芯片出厂校准，整条测量链路仍需万用表和已知负载校准。</p>
 <h2>五号舵机 · 空载小行程测试</h2>
-<p>第五路接口 S4；首次使能会定位到中位。每次指令最多维持 1.5 秒，超时自动停发；小行程以 100 μs/s 缓慢改变。停止 PWM 仍保留舵机供电。</p>
+<p>第五路接口 S4；首次使能会定位到中位。位置由主板保持，点击停止结束；断网或关闭页面不会自动停止。停止 PWM 仍保留舵机供电。</p>
 <div class="actions">
   <button class="servo-motion" type="button" data-pulse="1500" disabled>中位 1500 μs</button>
   <button class="servo-motion" type="button" data-pulse="1480" disabled>中位 −20 μs</button>
   <button class="servo-motion" type="button" data-pulse="1520" disabled>中位 +20 μs</button>
-  <button id="servo-stop" type="button">停止五号 PWM</button>
+  <button id="servo-stop" type="button">停止全部 PWM</button>
 </div>
 <p id="servo-state" role="status">正在读取五号舵机状态…</p>
-<p id="servo-message" role="status">请使用直流供电，并确保舵机可以自由转动。电流达到 0.60 A 时停发 PWM；该阈值用于本次空载筛查。</p>
+<p id="servo-message" role="status">电流保护默认每路 5 A，达到门限即停止全部 PWM 并锁定；实际设置以主板读回为准。</p>
 <h2>惯性姿态与位移实验</h2>
 <p class="notice">当前为陀螺捷联积分，VQF 辅助估计零偏；位置与速度没有外部观测，尚未达到或验证“连续 30 秒误差 ≤10 厘米”。航向为相对值；运动时不会自动清零速度。</p>
 <div class="grid">
@@ -138,8 +138,29 @@ async function servoAction(pulse) {
   servoPending = true;
   const send = async command => {
     if (generation !== servoGeneration) throw new Error('此前动作已取消');
-    const response = await fetch('/api/servo', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({servo:4,...command}),signal:AbortSignal.timeout(2500)});
-    if (!response.ok) throw new Error(`设备拒绝指令（${response.status}），请核对供电、超时或导航状态`);
+    const current=await(await read('/api/control')).json();
+    if(generation!==servoGeneration)throw new Error('此前动作已取消');
+    const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
+    const payload={operation:command.action==='stop'?'stop':'servo.'+command.action,arguments:{servo:4,...command},
+      control:{command_id:id,device_id:current.device_id,boot_id:current.boot_id,expected_revision:current.revision}};
+    let result;
+    byId('servo-message').textContent='正在提交指令…';
+    try{result=await(await fetch('/api/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(2500)})).json();}
+    catch(error){byId('servo-message').textContent='回执待确认，正在查询；不会重发指令。';}
+    const deadline=performance.now()+3500;
+    while(true){
+      if(result){
+        if(result.device_id!==current.device_id||result.boot_id!==current.boot_id)throw Error('设备或启动会话已改变，旧结果无法确认');
+        const r=result.receipt;
+        if(r?.command_id!==id)throw Error('回执身份不符，结果待确认');
+        if(r.phase==='completed'&&r.accepted)return;
+        if(['rejected','cancelled'].includes(r.phase))throw Error('指令未执行：'+r.result);
+        byId('servo-message').textContent=r.phase==='executing'?'主板正在执行…':'主板已接收，等待执行结果…';
+      }
+      if(performance.now()>=deadline)throw Error('结果待确认，请读取当前输出状态；未重发指令');
+      await new Promise(resolve=>setTimeout(resolve,100));
+      try{result=await(await fetch('/api/control?command_id='+id,{cache:'no-store',signal:AbortSignal.timeout(1000)})).json();}catch(error){result=null;}
+    }
   };
   try {
     if (pulse === null) await send({action:'stop'});
@@ -148,9 +169,9 @@ async function servoAction(pulse) {
       if (!status.servo_test?.enabled) await send({action:'enable',pulse_us:1500,lease_ms:1200});
       if (pulse !== 1500 || status.servo_test?.enabled) await send({action:'move',pulse_us:pulse,lease_ms:1200});
     }
-    byId('servo-message').textContent = pulse === null ? '已停发五号 PWM；供电仍保留。' : `已请求 ${pulse} μs；本条指令将在 1.2 秒后超时停发。`;
-  } catch (error) { byId('servo-message').textContent = error.message; }
-  finally { servoPending = false; }
+    if(generation===servoGeneration)byId('servo-message').textContent = pulse === null ? '已停止全部 PWM；供电仍保留。' : `主板已执行 ${pulse} μs，持续保持至手动停止。`;
+  } catch (error) { if(generation===servoGeneration)byId('servo-message').textContent = error.message; }
+  finally { if(generation===servoGeneration)servoPending = false; }
 }
 for (const button of document.querySelectorAll('.servo-motion')) button.addEventListener('click', () => servoAction(Number(button.dataset.pulse)));
 byId('servo-stop').addEventListener('click', () => servoAction(null));

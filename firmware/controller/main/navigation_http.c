@@ -1,4 +1,5 @@
 #include "navigation.h"
+#include "navigation_delta.h"
 #include "esp_heap_caps.h"
 #include <errno.h>
 #include <inttypes.h>
@@ -9,9 +10,59 @@
 
 _Static_assert(sizeof(navigation_frame_t)==128 && offsetof(navigation_frame_t, timebase_scale)==48 && offsetof(navigation_frame_t, attitude_quaternion)==108, "IMU wire layout changed");
 _Static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "IMU wire format requires little endian");
+_Static_assert(80 % _Alignof(navigation_frame_t) == 0, "IMU binary row alignment");
 
 static void wire_u32(unsigned char *p, uint32_t v) { memcpy(p,&v,4); }
 static void wire_u64(unsigned char *p, uint64_t v) { memcpy(p,&v,8); }
+
+static void binary_header(unsigned char *h,const char magic[4],size_t count,uint64_t after,
+                          const navigation_stream_info_t *info,const char *device) {
+    memset(h,0,80);memcpy(h,magic,4);h[4]=1;h[6]=80;h[8]=128;
+    h[10]=(uint8_t)count;h[11]=(uint8_t)(count>>8);
+    wire_u32(h+12,(info->available?1u:0u)|(info->sensor_ready?2u:0u)|(after>info->latest_seq?4u:0u));
+    wire_u32(h+16,info->board_boot_id);wire_u32(h+20,info->clock_epoch);
+    wire_u64(h+24,info->board_now_us);wire_u64(h+32,info->oldest_seq);
+    wire_u64(h+40,info->latest_seq);wire_u64(h+48,info->lost);
+    wire_u32(h+56,NAVIGATION_STREAM_CAPACITY);memcpy(h+60,device,12);
+}
+
+static esp_err_t delta_response(httpd_req_t *req,uint64_t after,bool tail,size_t limit) {
+    enum { BLOCK=16, HEADER=80 };
+    size_t cap=limit*146;
+    if(cap>32768)cap=32768;
+    unsigned char *mem=NULL;
+    while(!mem && cap>=146) {
+        mem=heap_caps_malloc(BLOCK*sizeof(navigation_frame_t)+HEADER+cap,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+        if(!mem)cap/=2;
+    }
+    if(!mem)return httpd_resp_send_err(req,HTTPD_500_INTERNAL_SERVER_ERROR,"No IMU page memory");
+    navigation_frame_t *rows=(navigation_frame_t*)mem;
+    unsigned char *out=mem+BLOCK*sizeof(*rows),previous[128]={0},delta[146];
+    navigation_stream_info_t info;
+    (void)navigation_frames(after,tail,rows,1,&info);
+    uint64_t cursor=after;
+    if(tail){cursor=info.latest_seq>limit?info.latest_seq-limit:0;info.lost=0;}
+    else if(info.lost)cursor=info.oldest_seq-1;
+    size_t n=0,used=0;
+    while(n<limit && cursor<info.latest_seq && cap-used>=sizeof(delta)) {
+        size_t want=limit-n;
+        if(want>BLOCK)want=BLOCK;
+        if(want>info.latest_seq-cursor)want=(size_t)(info.latest_seq-cursor);
+        navigation_stream_info_t live;
+        size_t got=navigation_frames(cursor,false,rows,want,&live);
+        if(!got || live.lost || rows[0].seq!=cursor+1)break;
+        for(size_t i=0;i<got && cap-used>=sizeof(delta);i++){
+            if(rows[i].seq!=cursor+1){free(mem);return httpd_resp_send_err(req,HTTPD_500_INTERNAL_SERVER_ERROR,"IMU page changed");}
+            unsigned char *row=(unsigned char*)(rows+i);memset(row+124,0,4);
+            size_t bytes=navigation_pack_delta(row,previous,delta);
+            memcpy(out+HEADER+used,delta,bytes);memcpy(previous,row,128);
+            used+=bytes;++n;++cursor;
+        }
+    }
+    char device[13];navigation_device_id(device);binary_header(out,"IMD1",n,after,&info,device);
+    httpd_resp_set_type(req,"application/octet-stream");httpd_resp_set_hdr(req,"Cache-Control","no-store");
+    esp_err_t err=httpd_resp_send(req,(char*)out,HEADER+used);free(mem);return err;
+}
 
 // Compact row arrays avoid thousands of cJSON allocations at 800 Hz. Column
 // names and units are explicit and versioned; no host receive time is a sample.
@@ -34,10 +85,21 @@ static esp_err_t nav_frames_get(httpd_req_t *req)
     if (errno || !limit_text[0] || *end || limit < 1 || limit > NAVIGATION_STREAM_BATCH || (!binary && limit > 128) ||
         (strcmp(tail_text, "0") && strcmp(tail_text, "1")))
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid limit or tail");
-    navigation_frame_t *frames = heap_caps_malloc(limit*sizeof(*frames), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    char *buffer = heap_caps_malloc(binary ? 80+128*limit : 8192, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!frames || !buffer) {
-        free(frames); free(buffer);
+    char codec[8]={0};
+    httpd_query_key_value(query,"codec",codec,sizeof(codec));
+    if(binary && !strcmp(codec,"delta"))return delta_response(req,after,!strcmp(tail_text,"1"),limit);
+    const uint32_t memory = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+    char *buffer = heap_caps_malloc(binary ? 80+128*limit : 8192, memory);
+    if (!buffer && binary && limit > 128) {
+        // The client can continue from the returned cursor with a shorter page.
+        limit = 128;
+        buffer = heap_caps_malloc(80+128*limit, memory);
+    }
+    if (!buffer) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Out of memory");
+    navigation_frame_t *frames = binary ? (navigation_frame_t *)(buffer+80) :
+        heap_caps_malloc(limit*sizeof(*frames), memory);
+    if (!frames) {
+        free(buffer);
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Out of memory");
     }
     navigation_stream_info_t info;
@@ -46,21 +108,13 @@ static esp_err_t nav_frames_get(httpd_req_t *req)
     if (binary) {
         // Versioned little-endian header + fixed-size rows, one Content-Length
         // response. Avoid float printf and per-chunk TCP latency at 800 Hz.
-        memset(buffer,0,80+128*count);
-        unsigned char *h=(unsigned char *)buffer;
-        memcpy(h,"IMU1",4); h[4]=1; h[6]=80; h[8]=128; h[10]=(unsigned char)count;
-        h[11]=(unsigned char)(count>>8);
-        wire_u32(h+12,(info.available?1u:0u)|(info.sensor_ready?2u:0u)|(after>info.latest_seq?4u:0u));
-        wire_u32(h+16,info.board_boot_id); wire_u32(h+20,info.clock_epoch);
-        wire_u64(h+24,info.board_now_us); wire_u64(h+32,info.oldest_seq);
-        wire_u64(h+40,info.latest_seq); wire_u64(h+48,info.lost);
-        wire_u32(h+56,NAVIGATION_STREAM_CAPACITY); memcpy(h+60,device,12);
-        // Do not transmit unspecified C padding (last 4 bytes stay zero).
-        for (size_t i=0;i<count;++i) memcpy(buffer+80+128*i,&frames[i],124);
+        binary_header((unsigned char*)buffer,"IMU1",count,after,&info,device);
+        // The sampler copied directly into the response. Clear the tail padding.
+        for (size_t i=0;i<count;++i) memset(buffer+80+128*i+124,0,4);
         httpd_resp_set_type(req,"application/octet-stream");
         httpd_resp_set_hdr(req,"Cache-Control","no-store");
         esp_err_t err=httpd_resp_send(req,buffer,80+128*count);
-        free(frames); free(buffer); return err;
+        free(buffer); return err;
     }
     size_t used = snprintf(buffer, 8192,
         "{\"schema\":1,\"device_id\":\"%s\",\"board_boot_id\":%" PRIu32 ",\"clock_epoch\":%" PRIu32

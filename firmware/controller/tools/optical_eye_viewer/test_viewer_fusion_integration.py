@@ -30,7 +30,8 @@ class ViewerFusionIntegration(unittest.TestCase):
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         def request(path, data=None, origin=None):
-            connection = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=2)
+            # Recording intentionally allows up to 3 s for a real stream to warm up.
+            connection = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=5)
             headers = {'Content-Type': 'application/json'}
             if origin:
                 headers['Origin'] = origin

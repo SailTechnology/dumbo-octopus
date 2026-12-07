@@ -1,0 +1,160 @@
+#include <math.h>
+#include <string.h>
+#include "control_codec.h"
+#include "parameter_codec.h"
+#include "servo_pwm_rates.h"
+
+static bool real(const cJSON *o,const char *key,double *v)
+{
+    const cJSON *n=cJSON_GetObjectItemCaseSensitive(o,key);
+    if(!cJSON_IsNumber(n)||!isfinite(n->valuedouble))return false;
+    *v=n->valuedouble;return true;
+}
+static bool integer(const cJSON *o,const char *key,uint32_t *v,uint32_t max)
+{
+    double n;if(!real(o,key,&n)||n<0||n>max||n!=floor(n))return false;
+    *v=(uint32_t)n;return true;
+}
+static bool vector(const cJSON *o,const char *key,float *v,unsigned count,double low,double high,bool whole)
+{
+    const cJSON *a=cJSON_GetObjectItemCaseSensitive(o,key);
+    if(!cJSON_IsArray(a)||cJSON_GetArraySize(a)!=(int)count)return false;
+    for(unsigned i=0;i<count;i++){
+        const cJSON *n=cJSON_GetArrayItem(a,i);
+        if(!cJSON_IsNumber(n)||!isfinite(n->valuedouble)||n->valuedouble<low||n->valuedouble>high||
+           (whole && n->valuedouble!=floor(n->valuedouble)))return false;
+        v[i]=(float)n->valuedouble;
+    }return true;
+}
+static bool boolean(const cJSON *o,const char *key,bool *v)
+{
+    const cJSON *n=cJSON_GetObjectItemCaseSensitive(o,key);
+    if(!cJSON_IsBool(n))return false;
+    *v=cJSON_IsTrue(n);return true;
+}
+
+static bool decode(const char *route,const char *action,const cJSON *o,control_command_t *c)
+{
+    if(!cJSON_IsObject(o)||!action)return false;
+    if(!strcmp(action,"stop")){c->op=CONTROL_STOP;return true;}
+    if(!strcmp(route,"/api/servo")){
+        if(strcmp(action,"enable") && strcmp(action,"move") && strcmp(action,"set"))return false;
+        c->op=!strcmp(action,"enable")?CONTROL_SERVO_ENABLE:!strcmp(action,"set")?CONTROL_SERVO_SET:CONTROL_SERVO_MOVE;
+        if(!integer(o,"servo",&c->args.servo.servo,4)||!integer(o,"pulse_us",&c->args.servo.pulse_us,4096))return false;
+        const cJSON *probe=cJSON_GetObjectItemCaseSensitive(o,"probe");
+        if(probe && !cJSON_IsBool(probe))return false;
+        c->args.servo.probe=cJSON_IsTrue(probe);
+        if(c->op==CONTROL_SERVO_SET && c->args.servo.probe)return false;
+        if(c->args.servo.probe){
+            double contact;if(!integer(o,"lease_ms",&c->args.servo.lease_ms,3000)||c->args.servo.lease_ms<200||
+               !real(o,"contact_current_a",&contact)||contact<.1||contact>.8)return false;
+            c->args.servo.contact_a=(float)contact;
+        }return true;
+    }
+    if(!strcmp(route,"/api/servos")){
+        if(!strcmp(action,"test")){c->op=CONTROL_GROUP_TEST;return true;}
+        if(!strcmp(action,"enable")||!strcmp(action,"move")){
+            c->op=!strcmp(action,"enable")?CONTROL_GROUP_ENABLE:CONTROL_GROUP_MOVE;
+            float values[5];if(!vector(o,"pulse_us",values,5,0,4096,true))return false;
+            for(unsigned i=0;i<5;i++)c->args.pulses[i]=(uint16_t)values[i];
+            return true;
+        }
+        if(!strcmp(action,"reset_fault")){c->op=CONTROL_FAULT_RESET;return true;}
+        if(!strcmp(action,"current_protection")){c->op=CONTROL_CURRENT_ENABLE;return boolean(o,"enabled",&c->args.enabled);}
+        if(!strcmp(action,"pwm_frequency")){
+            c->op=CONTROL_PWM_FREQUENCY;
+            return integer(o,"frequency_hz",&c->args.number,SERVO_PWM_MAX_HZ) &&
+                servo_pwm_rate_supported(c->args.number);
+        }
+        if(!strcmp(action,"power_mode")){
+            c->op=CONTROL_POWER_MODE;const char *mode=cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(o,"mode"));
+            if(!mode||(strcmp(mode,"battery")&&strcmp(mode,"external_supply")))return false;
+            c->args.enabled=!strcmp(mode,"external_supply");return true;
+        }
+        if(!strcmp(action,"configure")){
+            c->op=CONTROL_CURRENT_LIMITS;
+            if(!vector(o,"current_limit_a",c->args.guard.limits,5,0,3e38,false)||
+               !integer(o,"hold_ms",&c->args.guard.hold_ms,500)||c->args.guard.hold_ms<50)return false;
+            for(unsigned i=0;i<5;i++)if(c->args.guard.limits[i]<=0)return false;
+            return true;
+        }return false;
+    }
+    if(!strcmp(route,"/api/servo-program")){
+        uint32_t revision;double seconds,seconds_down,hold_a=0,hold_b=0;
+        if(!integer(o,"expected_revision",&revision,UINT32_MAX)||!real(o,"half_period_s",&seconds)||seconds<.02)return false;
+        const cJSON *down=cJSON_GetObjectItemCaseSensitive(o,"half_period_down_s");
+        if(down){if(!real(o,"half_period_down_s",&seconds_down)||seconds_down<.02)return false;}
+        else seconds_down=seconds;
+        const cJSON *ha=cJSON_GetObjectItemCaseSensitive(o,"hold_a_s");
+        const cJSON *hb=cJSON_GetObjectItemCaseSensitive(o,"hold_b_s");
+        if(ha && (!real(o,"hold_a_s",&hold_a)||hold_a<0))return false;
+        if(hb && (!real(o,"hold_b_s",&hold_b)||hold_b<0))return false;
+        if(!strcmp(action,"set_speed")){
+            c->op=CONTROL_SWEEP_SPEED;c->args.update.revision=revision;
+            c->args.update.value=seconds;c->args.update.value_down=seconds_down;
+            c->args.update.hold_a=hold_a;c->args.update.hold_b=hold_b;
+            return integer(o,"session_id",&c->args.update.session,UINT32_MAX)&&c->args.update.session;
+        }
+        if(strcmp(action,"start"))return false;
+        c->op=CONTROL_SWEEP_START;c->args.sweep.revision=revision;
+        c->args.sweep.seconds=seconds;c->args.sweep.seconds_down=seconds_down;
+        c->args.sweep.hold_a=hold_a;c->args.sweep.hold_b=hold_b;
+        if(!integer(o,"servo",&c->args.sweep.servo,4))return false;
+        const cJSON *p=cJSON_GetObjectItemCaseSensitive(o,"parameters");uint32_t v[6];
+        const char *keys[]={"min_angle","neutral","max_angle","min_pulse_us","max_pulse_us","inversion"};
+        for(unsigned i=0;i<6;i++)if(!integer(p,keys[i],v+i,i==5?1:4096))return false;
+        c->args.sweep.config=(servo_program_config_t){v[0],v[1],v[2],v[3],v[4],v[5]!=0};
+        return servo_program_valid(&c->args.sweep.config,seconds,seconds_down,hold_a,hold_b);
+    }
+    if(!strcmp(route,"/api/motion")){
+        if(!strcmp(action,"start")){c->op=CONTROL_MOTION_START;return parameter_decode(cJSON_GetObjectItemCaseSensitive(o,"config"),&c->args.parameters.config);}
+        if(!strcmp(action,"pool_frequency")){
+            double ms;c->op=CONTROL_POOL_FREQUENCY;
+            if(!real(o,"sample_ms",&ms)||ms<1||ms>9007199254740991.||ms!=floor(ms))return false;
+            c->args.pool.sample_ms=(uint64_t)ms;
+            return integer(o,"session_id",&c->args.pool.session,UINT32_MAX)&&c->args.pool.session &&
+                integer(o,"parameter_revision",&c->args.pool.revision,UINT32_MAX)&&c->args.pool.revision &&
+                real(o,"frequency_hz",&c->args.pool.hz)&&c->args.pool.hz>=.65&&c->args.pool.hz<=.85;
+        }
+        if(!integer(o,"session_id",&c->args.update.session,UINT32_MAX)||!c->args.update.session)return false;
+        if(!strcmp(action,"heartbeat")){c->op=CONTROL_MOTION_HEARTBEAT;return true;}
+        c->op=CONTROL_MOTION_FREQUENCY;return !strcmp(action,"set_frequency")&&real(o,"frequency_hz",&c->args.update.value)&&
+            c->args.update.value>0&&c->args.update.value<=3e38;
+    }
+    if(!strcmp(route,"/api/parameters")){
+        if(!strcmp(action,"save")){c->op=CONTROL_PARAMETERS_SAVE;return integer(o,"revision",&c->args.number,UINT32_MAX)&&c->args.number;}
+        c->op=CONTROL_PARAMETERS_APPLY;
+        const cJSON *save=cJSON_GetObjectItemCaseSensitive(o,"save_nvs");
+        if(save && !cJSON_IsBool(save))return false;
+        c->args.parameters.save_nvs=cJSON_IsTrue(save);
+        return !strcmp(action,"apply")&&integer(o,"revision",&c->args.parameters.revision,UINT32_MAX)&&c->args.parameters.revision&&
+            parameter_decode(cJSON_GetObjectItemCaseSensitive(o,"config"),&c->args.parameters.config);
+    }
+    if(!strcmp(route,"/api/imu/mount")){c->op=CONTROL_MOUNT_SAVE;return vector(o,"angles_deg",c->args.mount,3,-360,360,false);}
+    return false;
+}
+
+bool control_decode(const char *route,const cJSON *o,control_command_t *c)
+{
+    if(!route||!c||!cJSON_IsObject(o))return false;
+    *c=(control_command_t){0};
+    if(!strcmp(route,"/api/control")){
+        const char *op=cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(o,"operation"));
+        const cJSON *args=cJSON_GetObjectItemCaseSensitive(o,"arguments");
+        static const char *const routes[]={
+#define CONTROL_COMMAND(symbol,name,route,action) route,
+#include "control_catalog.inc"
+#undef CONTROL_COMMAND
+        };
+        static const char *const actions[]={
+#define CONTROL_COMMAND(symbol,name,route,action) action,
+#include "control_catalog.inc"
+#undef CONTROL_COMMAND
+        };
+        if(!op)return false;
+        for(unsigned i=0;i<CONTROL_OP_COUNT;i++)if(!strcmp(op,control_op_name(i)))return decode(routes[i],actions[i],args,c);
+        return false;
+    }
+    const char *action=!strcmp(route,"/api/imu/mount")?"save":cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(o,"action"));
+    return decode(route,action,o,c);
+}

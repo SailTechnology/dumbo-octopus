@@ -4,9 +4,11 @@
 #include "peripheral_probe.h"
 #include "status_led.h"
 #include "status_led_policy.h"
+#include "pool_sample.h"
 #include "navigation.h"
 #include "ota_update.h"
 #include "servo_test.h"
+#include "fin_bench.h"
 #include "driver/rmt_tx.h"
 #include "driver/rmt_encoder.h"
 #include "esp_log.h"
@@ -39,6 +41,7 @@ static bool identity_ok(const peripheral_id_result_t *device);
 
 static const char *test_busy_reason(void)
 {
+    if (pool_sample_live()) return "pool_sampling";
     if (ota_update_is_busy()) return "ota_busy";
     servo_test_snapshot_t servo;
     servo_test_get(&servo);
@@ -242,15 +245,27 @@ static void status_task(void *argument)
         if(!motion.active || motion.session_id!=indicator_session)limited_until_ms=0;
         indicator_session=motion.session_id;
         if(motion.active && motion.saturated)limited_until_ms=now+1000;
-        status_indicator_t battery=battery_indicator(group.battery_valid,group.cell_v[0],group.cell_v[1],now,BOARD_STATUS_LED_MAX_BRIGHTNESS);
+        portENTER_CRITICAL(&s_lock);
+        bool connected=s_has_ip;
+        portEXIT_CRITICAL(&s_lock);
+        status_indicator_t battery=battery_indicator(group.battery_valid,connected,group.cell_v[0],group.cell_v[1],now,BOARD_STATUS_LED_MAX_BRIGHTNESS);
         bool fault=group.protection.latched || group.shutdown_requested ||
             (peripherals.complete && (!identity_ok(&peripherals.imu) || !identity_ok(&peripherals.ina[0]) || !identity_ok(&peripherals.ina[1]))) ||
             movement_fault_reason(servo.reason);
         const movement_status_t movement_status={.fault=fault,.ota=ota_update_is_busy(),.enabled=group.enabled,
-            .generator=motion.active,.stabilize=motion.config.stabilize,.autonomous=motion.config.autonomous,
+            .generator=motion.active,.stabilize=motion.config.stabilize,.autonomous=false,
             .saturated=motion.active && now<limited_until_ms,.phase_rad=motion.phase_rad,
             .remaining_ms=motion.end_ms>now?motion.end_ms-now:0,.stop_reason=servo.reason};
         status_indicator_t movement=movement_indicator(&movement_status,now,BOARD_STATUS_LED_MAX_BRIGHTNESS);
+        uint64_t remaining=0;
+        const char *capture_stop=group.low_battery?"battery_low":group.shutdown_requested?"power_shutdown":
+            group.protection.latched?"protection_latched":fault?"hardware_fault":movement_status.ota?"ota_busy":
+            group.enabled||servo.enabled?"pwm_active":test.active?"led_test":!s_pixels[1].ready?"led_unavailable":NULL;
+        ps_phase_t phase=pool_sample_tick(now_us,capture_stop,&remaining);
+        ps_run_t capture;pool_sample_summary(&capture);
+        bool sample_display=phase!=PS_IDLE && !fault && !movement_status.ota && !group.enabled && !servo.enabled;
+        if(sample_display)
+            movement=sample_indicator(phase,remaining,now,BOARD_STATUS_LED_MAX_BRIGHTNESS);
         const char *state=movement.state;
         uint8_t red=movement.rgb[0],green=movement.rgb[1],blue=movement.rgb[2];
         if (test.active) {
@@ -272,15 +287,21 @@ static void status_task(void *argument)
             uint8_t rgb[3];
             memcpy(rgb,i==0?battery.rgb:movement.rgb,sizeof(rgb));
             if(test.active) {rgb[0]=rgb[2]=0;rgb[1]=level;}
-            /* One RMT owner. During test send only changed levels or a new
-             * command; no HTTP handler writes or reuses RMT source buffers. */
-            if (test.active && test.command_id == previous_command &&
+            char bench_token[33];int bench_edge=-1;
+            if(i==1 && !test.active && !fault && !movement_status.ota && !pool_sample_live())
+                bench_edge=fin_bench_light(rgb,BOARD_STATUS_LED_MAX_BRIGHTNESS,bench_token);
+            /* A steady color needs only one frame; keep the latched output.
+             * Explicit optical-test commands still force their first frame. */
+            if ((!test.active || test.command_id == previous_command) &&
                 memcmp(rgb, previous_rgb[i], sizeof(rgb)) == 0) continue;
             esp_err_t err = pixel_send(&s_pixels[i], rgb[0], rgb[1], rgb[2]);
             if (err == ESP_OK) {
                 ++frames;
                 memcpy(previous_rgb[i], rgb, sizeof(rgb));
                 int64_t emitted = esp_timer_get_time();
+                if(bench_edge>=0)fin_bench_light_sent(bench_edge,bench_token,emitted);
+                if(i==1 && sample_display && !test.active)
+                    pool_sample_led_applied(capture.id,phase,emitted);
                 portENTER_CRITICAL(&s_lock);
                 if (test.command_id == s_test.command_id) {
                     if (s_test.updates[i] && s_test.emitted_on[i] != on) ++s_test.edges[i];
@@ -311,7 +332,8 @@ static void status_task(void *argument)
         if (test.command_id == s_test.command_id && s_pixels[0].ready && s_pixels[1].ready)
             s_test.output_command_id = test.command_id;
         portEXIT_CRITICAL(&s_lock);
-        vTaskDelay(pdMS_TO_TICKS(test.active ? (test.profile == STATUS_LED_TEST_FAST ? 2 : 5) : 50));
+        vTaskDelay(pdMS_TO_TICKS(test.active ? (test.profile == STATUS_LED_TEST_FAST ? 2 : 5) :
+                                ps_live(phase) ? 10 : 50));
     }
 }
 

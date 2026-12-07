@@ -1,0 +1,145 @@
+#include "movement_log.h"
+#include "servo_test.h"
+#include "navigation.h"
+#include "power_monitor.h"
+#include "esp_heap_caps.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/semphr.h"
+#include "cJSON.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define WINDOW_MS 1800000ULL
+#define SAMPLE_CAP 1800u
+#define EVENT_CAP 512u
+typedef struct {
+    uint64_t seq,ms;
+    uint32_t session,revision;
+    float rpy[3],rate[3],correction[3],current[5],voltage,phase,frequency;
+    uint16_t pwm[5],flags;
+} log_sample_t;
+typedef struct {uint64_t seq,ms;int result;char action[40],detail[192];} log_event_t;
+static log_sample_t *s_samples;
+static log_event_t *s_events;
+static uint64_t s_sample_seq,s_event_seq;
+static int64_t s_utc_offset;
+static bool s_clock_valid;
+static SemaphoreHandle_t s_lock;
+static uint64_t millis(void){return esp_timer_get_time()/1000;}
+void movement_log_audit(const char *source,const cJSON *payload,int result) {
+    const char *action=cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(payload,"action"));
+    char name[40];snprintf(name,sizeof(name),"%s/%s",source,action?action:"request");
+    movement_log_event(name,"command result",result);
+    const char *allowed[]={"config","parameters","angles_deg","pulse_us","frequency_hz","current_limit_a","enabled","mode","servo","field"};
+    for(unsigned i=0;i<sizeof(allowed)/sizeof(*allowed);i++) {
+        const cJSON *value=cJSON_GetObjectItemCaseSensitive(payload,allowed[i]);if(!value)continue;
+        if(cJSON_IsObject(value)) {
+            for(const cJSON *p=value->child;p;p=p->next){char *v=cJSON_PrintUnformatted(p);char detail[192];snprintf(detail,sizeof(detail),"%s=%s",p->string,v?v:"");movement_log_event(name,detail,result);cJSON_free(v);}
+        } else {char *v=cJSON_PrintUnformatted(value);char detail[192];snprintf(detail,sizeof(detail),"%s=%s",allowed[i],v?v:"");movement_log_event(name,detail,result);cJSON_free(v);}
+    }
+}
+void movement_log_event(const char *action,const char *detail,int result) {
+    if(!s_events||!s_lock)return;
+    log_event_t e={.ms=millis(),.result=result};
+    snprintf(e.action,sizeof(e.action),"%s",action?action:"");
+    snprintf(e.detail,sizeof(e.detail),"%s",detail?detail:"");
+    xSemaphoreTake(s_lock,portMAX_DELAY);e.seq=++s_event_seq;s_events[(e.seq-1)%EVENT_CAP]=e;xSemaphoreGive(s_lock);
+}
+static void logger_task(void *arg) {
+    (void)arg;TickType_t wake=xTaskGetTickCount();
+    motion_snapshot_t m;servo_group_snapshot_t g;servo_test_snapshot_t servo;
+    navigation_snapshot_t nav;power_snapshot_t power;
+    bool was_enabled=false,was_motion=false;uint32_t revision=0;const char *reason=NULL;
+    while(true) {
+        uint64_t now=millis();servo_motion_get(&m);servo_group_get(&g);servo_test_get(&servo);
+        navigation_get(&nav);power_monitor_get(&power);
+        log_sample_t row={.ms=now,.session=m.session_id,.revision=m.parameter_revision,
+            .voltage=NAN,.phase=m.phase_rad,.frequency=m.current_frequency_hz};
+        bool fresh=nav.sensor_ready&&nav.samples&&nav.driver_error==ESP_OK&&now>=nav.updated_ms&&now-nav.updated_ms<=150;
+        float rpy[3],rate[3];fresh=fresh&&motion_body(&m.config,nav.attitude_quaternion,nav.gyro_rps,rpy,rate);
+        row.flags=(servo.enabled?1:0)|(m.active?2:0)|(fresh?4:0)|(m.saturated?8:0)|(g.protection.latched?16:0)|(g.protection.enabled?32:0);
+        for(unsigned i=0;i<3;i++){row.rpy[i]=fresh?rpy[i]:NAN;row.rate[i]=fresh?rate[i]:NAN;row.correction[i]=m.active?m.correction_us[i]:0;}
+        if(power.samples&&power.adc_valid[0]&&now>=power.updated_ms&&now-power.updated_ms<=500)row.voltage=power.pack_v;
+        for(unsigned i=0;i<5;i++) {
+            row.pwm[i]=servo.enabled&&(g.group_active||servo.servo==i)?g.pulse_us[i]:0;
+            power_channel_t *c=&power.channels[i];row.current[i]=c->error==ESP_OK&&c->updated_ms&&now>=c->updated_ms&&now-c->updated_ms<=power_monitor_current_max_age_ms(&power)?c->current_a:NAN;
+        }
+        xSemaphoreTake(s_lock,portMAX_DELAY);row.seq=++s_sample_seq;s_samples[(row.seq-1)%SAMPLE_CAP]=row;xSemaphoreGive(s_lock);
+        if(servo.enabled!=was_enabled||m.active!=was_motion||reason!=servo.reason) {
+            char detail[160];snprintf(detail,sizeof(detail),"pwm=%u motion=%u session=%lu reason=%s",servo.enabled,m.active,(unsigned long)m.session_id,servo.reason?servo.reason:"");
+            movement_log_event("state",detail,servo.last_error);was_enabled=servo.enabled;was_motion=m.active;reason=servo.reason;
+        }
+        if(revision!=m.parameter_revision){char detail[80];snprintf(detail,sizeof(detail),"revision=%lu controller=%u waveform=%u",(unsigned long)m.parameter_revision,m.config.controller_id,m.config.waveform_id);movement_log_event("parameter_revision",detail,0);revision=m.parameter_revision;}
+        vTaskDelayUntil(&wake,pdMS_TO_TICKS(1000));
+    }
+}
+esp_err_t movement_log_start(void) {
+    s_lock=xSemaphoreCreateMutex();if(!s_lock)return ESP_ERR_NO_MEM;
+    s_samples=heap_caps_calloc(SAMPLE_CAP,sizeof(*s_samples),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+    s_events=heap_caps_calloc(EVENT_CAP,sizeof(*s_events),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+    if(!s_samples||!s_events){free(s_samples);free(s_events);s_samples=NULL;s_events=NULL;return ESP_ERR_NO_MEM;}
+    movement_log_event("boot","30 min rolling PSRAM log; cleared on power loss",0);
+    if(xTaskCreatePinnedToCore(logger_task,"movement_log",8192,NULL,2,NULL,0)!=pdPASS){free(s_samples);free(s_events);s_samples=NULL;s_events=NULL;return ESP_ERR_NO_MEM;}
+    return ESP_OK;
+}
+static void values(cJSON *o,const char *key,const float *v,unsigned n){cJSON *a=cJSON_AddArrayToObject(o,key);for(unsigned i=0;i<n;i++)cJSON_AddItemToArray(a,isfinite(v[i])?cJSON_CreateNumber(v[i]):cJSON_CreateNull());}
+static esp_err_t send_json(httpd_req_t *req,cJSON *o){char *body=cJSON_PrintUnformatted(o);cJSON_Delete(o);if(!body)return ESP_ERR_NO_MEM;httpd_resp_set_type(req,"application/json");httpd_resp_set_hdr(req,"Cache-Control","no-store");esp_err_t e=httpd_resp_sendstr(req,body);cJSON_free(body);return e;}
+static esp_err_t log_get(httpd_req_t *req) {
+    if(!s_samples){httpd_resp_set_status(req,"503 Service Unavailable");return httpd_resp_sendstr(req,"{\"error\":\"Logger unavailable\"}");}
+    char query[160]={0},text[24];uint64_t after=0,end=0;unsigned limit=100;bool events=false;
+    if(httpd_req_get_url_query_len(req)>=sizeof(query))return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Query too long");
+    httpd_req_get_url_query_str(req,query,sizeof(query));
+    const char *keys[]={"after","end","limit"};uint64_t nums[3]={0,0,100};
+    for(unsigned i=0;i<3;i++)if(httpd_query_key_value(query,keys[i],text,sizeof(text))==ESP_OK){char *tail;nums[i]=strtoull(text,&tail,10);if(!*text||*tail||text[0]=='-')return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Invalid cursor");}
+    after=nums[0];end=nums[1];if(nums[2]<1||nums[2]>250)return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Limit 1..250");limit=nums[2];
+    if(httpd_query_key_value(query,"kind",text,sizeof(text))==ESP_OK){if(!strcmp(text,"events"))events=true;else if(strcmp(text,"samples"))return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Invalid kind");}
+    uint64_t now=millis(),latest,first;int64_t offset;bool clock;
+    xSemaphoreTake(s_lock,portMAX_DELAY);latest=events?s_event_seq:s_sample_seq;offset=s_utc_offset;clock=s_clock_valid;xSemaphoreGive(s_lock);
+    unsigned cap=events?EVENT_CAP:SAMPLE_CAP;first=latest>=cap?latest-cap+1:1;
+    if(!end||end>latest)end=latest;
+    cJSON *o=cJSON_CreateObject();char id[13];navigation_device_id(id);
+    cJSON_AddStringToObject(o,"device_id",id);cJSON_AddNumberToObject(o,"boot_id",navigation_board_boot_id());
+    cJSON_AddNumberToObject(o,"server_ms",now);cJSON_AddNumberToObject(o,"window_s",1800);cJSON_AddNumberToObject(o,"sample_hz",1);
+    cJSON_AddStringToObject(o,"storage","psram_volatile");cJSON_AddNumberToObject(o,"memory_bytes",SAMPLE_CAP*sizeof(log_sample_t)+EVENT_CAP*sizeof(log_event_t));
+    cJSON_AddBoolToObject(o,"clock_synced",clock);if(clock)cJSON_AddNumberToObject(o,"utc_offset_ms",offset);else cJSON_AddNullToObject(o,"utc_offset_ms");
+    cJSON_AddNumberToObject(o,"end",end);cJSON_AddNumberToObject(o,"oldest_available",first);
+    bool gap=after&&after<first-1;uint64_t cursor=after>=first?after+1:first;unsigned count=0;uint64_t next=after;
+    cJSON *rows=cJSON_AddArrayToObject(o,"rows");
+    for(;cursor<=end&&count<limit;cursor++) {
+        log_event_t ev;log_sample_t sample;uint64_t seq,ms;
+        xSemaphoreTake(s_lock,portMAX_DELAY);
+        if(events){ev=s_events[(cursor-1)%cap];seq=ev.seq;ms=ev.ms;}else{sample=s_samples[(cursor-1)%cap];seq=sample.seq;ms=sample.ms;}
+        xSemaphoreGive(s_lock);next=cursor;
+        if(seq!=cursor){gap=true;continue;}if(now>ms&&now-ms>WINDOW_MS)continue;
+        cJSON *row=cJSON_CreateObject();cJSON_AddNumberToObject(row,"seq",seq);cJSON_AddNumberToObject(row,"uptime_ms",ms);
+        if(clock)cJSON_AddNumberToObject(row,"utc_ms",(int64_t)ms+offset);else cJSON_AddNullToObject(row,"utc_ms");
+        if(events){cJSON_AddStringToObject(row,"action",ev.action);cJSON_AddStringToObject(row,"detail",ev.detail);cJSON_AddNumberToObject(row,"result",ev.result);}
+        else {
+            cJSON_AddNumberToObject(row,"session",sample.session);cJSON_AddNumberToObject(row,"revision",sample.revision);cJSON_AddNumberToObject(row,"flags",sample.flags);
+            values(row,"rpy_deg",sample.rpy,3);values(row,"rate_dps",sample.rate,3);values(row,"correction_us",sample.correction,3);values(row,"current_a",sample.current,5);
+            values(row,"voltage_v",&sample.voltage,1);cJSON_AddNumberToObject(row,"frequency_hz",sample.frequency);cJSON_AddNumberToObject(row,"phase_rad",sample.phase);
+            cJSON *pwm=cJSON_AddArrayToObject(row,"pwm_us");for(unsigned i=0;i<5;i++)cJSON_AddItemToArray(pwm,sample.pwm[i]?cJSON_CreateNumber(sample.pwm[i]):cJSON_CreateNull());
+        }cJSON_AddItemToArray(rows,row);count++;
+    }
+    cJSON_AddNumberToObject(o,"capacity",cap);cJSON_AddBoolToObject(o,"capacity_wrapped",latest>cap);
+    cJSON_AddBoolToObject(o,"gap",gap);cJSON_AddNumberToObject(o,"next",next);cJSON_AddBoolToObject(o,"more",next<end);return send_json(req,o);
+}
+static esp_err_t clock_post(httpd_req_t *req) {
+    char body[256];if(req->content_len<1||req->content_len>=sizeof(body))return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Invalid clock body");
+    size_t at=0;while(at<req->content_len){int n=httpd_req_recv(req,body+at,req->content_len-at);if(n<=0)return ESP_FAIL;at+=n;}body[at]=0;
+    cJSON *o=cJSON_Parse(body),*epoch=cJSON_GetObjectItemCaseSensitive(o,"utc_ms"),*boot=cJSON_GetObjectItemCaseSensitive(o,"boot_id");
+    const char *device=cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(o,"device_id"));char id[13];navigation_device_id(id);
+    bool valid=s_lock&&device&&!strcmp(device,id)&&cJSON_IsNumber(boot)&&boot->valuedouble==navigation_board_boot_id()&&cJSON_IsNumber(epoch)&&isfinite(epoch->valuedouble)&&epoch->valuedouble>=1577836800000.0&&epoch->valuedouble<=4102444800000.0;
+    if(!valid){cJSON_Delete(o);return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Invalid identity or clock");}
+    xSemaphoreTake(s_lock,portMAX_DELAY);s_utc_offset=(int64_t)epoch->valuedouble-(int64_t)millis();s_clock_valid=true;xSemaphoreGive(s_lock);cJSON_Delete(o);
+    movement_log_event("clock_sync","UTC estimated from ground station; uptime is authoritative",0);
+    cJSON *reply=cJSON_CreateObject();cJSON_AddBoolToObject(reply,"accepted",true);return send_json(req,reply);
+}
+esp_err_t movement_log_register(httpd_handle_t server) {
+    const httpd_uri_t routes[]={{.uri="/api/movement-log",.method=HTTP_GET,.handler=log_get},{.uri="/api/movement-log/clock",.method=HTTP_POST,.handler=clock_post}};
+    for(unsigned i=0;i<2;i++){esp_err_t e=httpd_register_uri_handler(server,&routes[i]);if(e!=ESP_OK)return e;}return ESP_OK;
+}

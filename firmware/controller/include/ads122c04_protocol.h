@@ -3,8 +3,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* TI SBAS751B sections 8.3.13, 8.5, 8.6. MSB first, CRC covers counter too.
- * CRC is also appended to RREG replies once enabled, not only to RDATA. */
+/* TI SBAS751B sections 8.3.13, 8.5, 8.6. MSB first. The diagnostic build
+ * disables both RDATA and RREG CRC; the hardware data counter remains enabled
+ * so stale or skipped conversions are still detected. */
 #define ADS122_RESET 0x06
 #define ADS122_START 0x08
 #define ADS122_RDATA 0x10
@@ -14,8 +15,11 @@
 /* 2000 SPS ADC setting, turbo, SINGLE SHOT, AVDD reference, temperature off.
  * This is NOT the effective per-quadrant rate. AVDD is nominally 2.8 V. */
 #define ADS122_REG1 0xd4
-#define ADS122_REG2 0x60
+#define ADS122_CRC_ENABLED 0
+#define ADS122_REG2 (ADS122_CRC_ENABLED ? 0x60 : 0x40)
 #define ADS122_REG3 0x00
+#define ADS122_RDATA_BYTES (ADS122_CRC_ENABLED ? 6 : 4)
+#define ADS122_RREG_BYTES (ADS122_CRC_ENABLED ? 3 : 1)
 #define OPTICAL_NOMINAL_AVDD 2.8
 
 static inline uint16_t ads122_crc16(const uint8_t *bytes, size_t length)

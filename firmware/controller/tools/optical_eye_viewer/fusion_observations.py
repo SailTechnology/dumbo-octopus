@@ -489,7 +489,8 @@ class BearingAdapter:
             if not reason and entry.get('present') is not True:
                 reason = 'not_detected'
             if not reason:
-                reason = self._direction(observation, entry, model, eye, code)
+                frequency = self.config['optical']['decoder']['frequencies_hz'][int(code)-1]
+                reason = self.evaluate_local(observation, entry, model, eye, frequency)
             if not reason:
                 extrinsics = self.config['fusion']['eyes'][eye_id]['calibrated']
                 key = 'position_world_m' if self.config['fusion']['mode'] == 'moving_eyes' else 'position_body_m'
@@ -504,9 +505,13 @@ class BearingAdapter:
         batch['reason'] = 'ok' if batch['valid'] else window_failure or 'no_usable_bearings'
         return batch
 
-    def _direction(self, observation, entry, model, eye, code):
+    @staticmethod
+    def evaluate_local(observation, entry, model, eye, frequency):
+        """Apply the optical inverse only; caller must qualify the window, gain and model first.
+
+        Never registers the eye in a body/world frame or sets fusion validity.
+        """
         gates = eye['gates']
-        frequency = self.config['optical']['decoder']['frequencies_hz'][int(code)-1]
         if not _finite(entry.get('frequency_hz')) or abs(entry['frequency_hz']-frequency) > gates['frequency_tolerance_hz']:
             return 'id_frequency_mismatch'
         amplitude, snr = entry.get('sum_amplitude_v'), entry.get('amplitude_to_uncertainty')

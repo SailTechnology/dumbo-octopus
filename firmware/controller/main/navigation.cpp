@@ -4,7 +4,10 @@
 #include <cstdio>
 #include "board_config.h"
 #include "navigation.h"
+#include "cpu_load.h"
+#include "pool_sample.h"
 #include "strapdown.hpp"
+#include "motion_inertial.hpp"
 #include "navigation_attitude.hpp"
 #include "accel_calibration.hpp"
 #include "startup_alignment.hpp"
@@ -37,10 +40,13 @@ static navigation_record_t *s_records;
 static navigation_frame_t *s_stream;
 static uint64_t s_stream_seq;
 static uint32_t s_board_boot_id, s_stream_epoch = 1;
+static uint32_t s_motion_epoch;
+static bool s_motion_enabled;
 static portMUX_TYPE s_stream_lock = portMUX_INITIALIZER_UNLOCKED;
 static unsigned int s_command;
 static bool s_command_in_progress;
 static bool s_exporting;
+static bool s_pool_lease;
 static spi_device_handle_t s_spi;
 static inv_imu_device_t s_imu;
 static TaskHandle_t s_nav_task;
@@ -73,7 +79,7 @@ esp_err_t navigation_intrinsics_update(const navigation_intrinsics_t *model)
     if (model && navigation_intrinsics_validate(model) != ESP_OK) return ESP_ERR_INVALID_ARG;
     esp_err_t err = ESP_OK;
     portENTER_CRITICAL(&s_lock);
-    if (!s_snapshot.sensor_ready || s_exporting || s_command || s_command_in_progress || s_snapshot.calibrating ||
+    if (!s_snapshot.sensor_ready || s_exporting || s_pool_lease || s_command || s_command_in_progress || s_snapshot.calibrating ||
         s_snapshot.recording || s_snapshot.accel_calibrating) err = ESP_ERR_INVALID_STATE;
     else {
         if (model) s_pending_intrinsics = *model;
@@ -87,6 +93,23 @@ void navigation_get(navigation_snapshot_t *snapshot)
 {
     portENTER_CRITICAL(&s_lock);
     *snapshot = s_snapshot;
+    portEXIT_CRITICAL(&s_lock);
+}
+
+uint32_t navigation_motion_reset(void)
+{
+    portENTER_CRITICAL(&s_lock);
+    if(++s_motion_epoch==0)++s_motion_epoch;
+    s_motion_enabled=true;
+    const uint32_t epoch=s_motion_epoch;
+    portEXIT_CRITICAL(&s_lock);
+    return epoch;
+}
+
+void navigation_motion_stop(void)
+{
+    portENTER_CRITICAL(&s_lock);
+    s_motion_enabled=false;
     portEXIT_CRITICAL(&s_lock);
 }
 
@@ -164,6 +187,7 @@ static void stream_frame(const navigation_snapshot_t &data, const ImuTimebase &t
     row.clock_epoch = s_stream_epoch;
     s_stream[(row.seq-1)%NAVIGATION_STREAM_CAPACITY] = row;
     portEXIT_CRITICAL(&s_stream_lock);
+    if (pool_sample_live()) pool_sample_imu(&row);
 }
 
 void navigation_get_timebase_trace(navigation_timebase_trace_t *trace)
@@ -197,7 +221,7 @@ esp_err_t navigation_command(navigation_command_t command)
 {
     esp_err_t err = ESP_OK;
     portENTER_CRITICAL(&s_lock);
-    if (!s_snapshot.sensor_ready || s_exporting || s_command || s_command_in_progress || command < NAV_CALIBRATE || command > NAV_ACCEL_CALIBRATE) {
+    if (!s_snapshot.sensor_ready || s_exporting || s_pool_lease || s_command || s_command_in_progress || command < NAV_CALIBRATE || command > NAV_ACCEL_CALIBRATE) {
         err = ESP_ERR_INVALID_STATE;
     } else if (command == NAV_RECORD && (!s_snapshot.calibrated || s_snapshot.calibrating || s_snapshot.accel_calibrating || s_snapshot.recording || !s_records)) {
         err = ESP_ERR_INVALID_STATE;
@@ -216,7 +240,7 @@ esp_err_t navigation_export_begin(const navigation_record_t **records, size_t *c
 {
     esp_err_t err = ESP_OK;
     portENTER_CRITICAL(&s_lock);
-    if (s_snapshot.recording || s_snapshot.calibrating || s_snapshot.accel_calibrating || s_exporting || s_command || s_command_in_progress || !s_snapshot.record_count) {
+    if (s_snapshot.recording || s_snapshot.calibrating || s_snapshot.accel_calibrating || s_exporting || s_pool_lease || s_command || s_command_in_progress || !s_snapshot.record_count) {
         err = ESP_ERR_INVALID_STATE;
     } else {
         s_exporting = true;
@@ -231,6 +255,25 @@ void navigation_export_end(void)
 {
     portENTER_CRITICAL(&s_lock);
     s_exporting = false;
+    portEXIT_CRITICAL(&s_lock);
+}
+
+size_t navigation_pool_bytes(void) { return s_records && s_stream ? CAPACITY*sizeof(*s_records) : 0; }
+bool navigation_pool_borrow(void **arena,size_t *bytes)
+{
+    portENTER_CRITICAL(&s_lock);
+    bool ok=s_records && s_stream && s_snapshot.sensor_ready && !s_pool_lease && !s_exporting &&
+        !s_command && !s_command_in_progress && !s_snapshot.record_count && !s_snapshot.recording &&
+        !s_snapshot.calibrating && !s_snapshot.accel_calibrating;
+    if(ok){s_pool_lease=true; *arena=s_records; *bytes=CAPACITY*sizeof(*s_records);}
+    portEXIT_CRITICAL(&s_lock);
+    return ok;
+}
+
+void navigation_pool_release(void)
+{
+    portENTER_CRITICAL(&s_lock);
+    s_pool_lease=false;
     portEXIT_CRITICAL(&s_lock);
 }
 
@@ -274,7 +317,9 @@ static void IRAM_ATTR imu_interrupt(void *argument)
 
 static void imu_sleep(uint32_t us)
 {
-    if (us >= 1000) vTaskDelay(pdMS_TO_TICKS((us + 999) / 1000));
+    // A task blocked for one tick can resume at the very next tick edge.
+    // The IMU instead requires the full delay after a register write/reset.
+    if (us >= 1000) vTaskDelay(pdMS_TO_TICKS((us + 999) / 1000) + 1);
     else esp_rom_delay_us(us);
 }
 
@@ -298,10 +343,17 @@ static int initialize_imu()
     s_imu.transport.write_reg = imu_write;
     s_imu.transport.serif_type = UI_SPI4;
     s_imu.transport.sleep_us = imu_sleep;
-    uint8_t who = 0;
-    int err = inv_imu_get_who_am_i(&s_imu, &who);
-    if (err || who != INV_IMU_WHOAMI) return INV_IMU_ERROR;
-    if ((err = inv_imu_soft_reset(&s_imu))) return err;
+    int err = INV_IMU_ERROR;
+    for (unsigned int attempt = 1; attempt <= 3; ++attempt) {
+        uint8_t who = 0;
+        err = inv_imu_get_who_am_i(&s_imu, &who);
+        if (!err && who != INV_IMU_WHOAMI) err = INV_IMU_ERROR;
+        if (!err) err = inv_imu_soft_reset(&s_imu);
+        if (!err) break;
+        ESP_LOGW(TAG, "IMU identification/reset attempt %u: WHO_AM_I=0x%02x error=%d", attempt, who, err);
+        if (attempt < 3) imu_sleep(20000);
+    }
+    if (err) return err;
     if ((err = inv_imu_set_accel_fsr(&s_imu, ACCEL_CONFIG0_ACCEL_UI_FS_SEL_2_G))) return err;
     if ((err = inv_imu_set_gyro_fsr(&s_imu, GYRO_CONFIG0_GYRO_UI_FS_SEL_250_DPS))) return err;
     if ((err = inv_imu_set_accel_frequency(&s_imu, ACCEL_CONFIG0_ACCEL_ODR_800_HZ))) return err;
@@ -594,6 +646,7 @@ static void navigation_task(void *argument)
     std::memcpy(data.config_registers, s_config_registers, sizeof(s_config_registers));
     if (data.driver_error || !data.numerical_selftest_passed) {
         data.state = "fault";
+        data.spi_transactions = s_spi_transactions;
         portENTER_CRITICAL(&s_lock);
         s_snapshot = data;
         portEXIT_CRITICAL(&s_lock);
@@ -602,6 +655,7 @@ static void navigation_task(void *argument)
         vTaskDelete(NULL);
         return;
     }
+    cpu_load_track_task(CPU_LOAD_NAVIGATION);
     data.sensor_ready = true;
     data.gyro_aaf_enabled = data.accel_aaf_enabled = data.hardware_lpf_enabled = true;
     std::memcpy(data.filter_registers, s_filter_registers, sizeof(s_filter_registers));
@@ -612,6 +666,7 @@ static void navigation_task(void *argument)
     Strapdown ins;
     Strapdown aided;
     Strapdown tilt_aided;
+    static MotionInertial motion_ins; // Ring storage stays off the task stack.
     // Static storage avoids adding ~3.5 KiB to the 8 KiB navigation task stack.
     static StartupWindow<RATE, 30> startup_window;
     static ImuTimebase timebase;
@@ -633,6 +688,7 @@ static void navigation_task(void *argument)
     uint32_t stream_calibration_revision = 0;
     bool stream_gap = false;
     const auto invalidate_timebase = [&]() {
+        motion_ins.invalidate();data.motion_ins_valid=data.motion_window_ready=false;
         if (!stream_gap) stream_discontinuity();
         stream_gap = true;
         timebase.clear();
@@ -904,6 +960,27 @@ static void navigation_task(void *argument)
                     }
                 }
             }
+            uint32_t motion_epoch; bool motion_enabled;
+            portENTER_CRITICAL(&s_lock);
+            motion_epoch=s_motion_epoch; motion_enabled=s_motion_enabled;
+            portEXIT_CRITICAL(&s_lock);
+            if(motion_enabled && motion_epoch!=data.motion_epoch) {
+                motion_ins.reset(data.attitude_quaternion,data.gyro_bias_rps,data.gravity_mps2,
+                                 data.accel_mps2,data.gyro_rps);
+                data.motion_epoch=motion_epoch;
+            } else if(motion_enabled) {
+                vqf_real_t estimated[3]; attitude.getBiasEstimate(estimated);
+                double live_bias[3]={estimated[0],estimated[1],estimated[2]};
+                motion_ins.update(data.accel_mps2,data.gyro_rps,live_bias,
+                                  dt_us*1e-6*data.timebase_applied_scale);
+            }
+            if(!motion_enabled || stream_gap || saturated || data.calibrating || data.accel_calibrating)
+                motion_ins.invalidate();
+            data.motion_ins_valid=motion_enabled && motion_ins.valid;
+            data.motion_window_ready=data.motion_ins_valid && motion_ins.window_ready;
+            data.motion_mean_az=motion_ins.mean_az;
+            data.motion_vz=motion_ins.ins.velocity[2];data.motion_z=motion_ins.ins.position[2];
+            data.motion_elapsed_s=motion_ins.elapsed;
             if (data.recording) {
                 const double integration_dt = dt_us * 1e-6 * data.record_timebase_scale;
                 ins.update(data.accel_mps2, data.gyro_rps, integration_dt);
@@ -1007,6 +1084,7 @@ esp_err_t navigation_start(void)
     // reports unavailable if PSRAM is exhausted; never shrink saved recordings.
     if (!s_stream) ESP_LOGW(TAG, "Read-only IMU stream unavailable: PSRAM allocation failed");
     // ELF stack frames alone reached ~8 KiB along the startup-test path.
-    if (xTaskCreatePinnedToCore(navigation_task, "navigation", 12288, NULL, 6, NULL, 1) != pdPASS) return ESP_ERR_NO_MEM;
+    // Keep SPI FIFO service and attitude processing independent of optical I2C.
+    if (xTaskCreatePinnedToCore(navigation_task, "navigation", 12288, NULL, 6, NULL, 0) != pdPASS) return ESP_ERR_NO_MEM;
     return ESP_OK;
 }

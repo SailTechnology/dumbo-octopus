@@ -6,14 +6,28 @@
 #include <string.h>
 #include "../main/ptk_readonly.c"
 
+void movement_log_audit(const char *a,const cJSON *b,esp_err_t c){(void)a;(void)b;(void)c;}
+void movement_log_event(const char *a,const char *b,esp_err_t c){(void)a;(void)b;(void)c;}
+esp_err_t servo_profile_save_frame(unsigned i,const char *frame){(void)i;return frame&&strlen(frame)==76?ESP_OK:ESP_FAIL;}
+static ptk_job_request_t queued_job;
+static bool job_queued;
+static unsigned snapshot_during_uart;
+QueueHandle_t xQueueCreate(unsigned count,unsigned size){(void)count;assert(size==sizeof(queued_job));return (void *)2;}
+int xQueueSend(QueueHandle_t q,const void *item,unsigned ticks){(void)q;(void)ticks;queued_job=*(const ptk_job_request_t *)item;job_queued=true;return 1;}
+int xTaskCreate(void (*fn)(void *),const char *name,unsigned stack,void *arg,unsigned priority,void *handle)
+{(void)fn;(void)name;(void)stack;(void)arg;(void)priority;(void)handle;return 1;}
+void vTaskDelete(void *task){(void)task;}
+int httpd_req_get_url_query_str(httpd_req_t *r,char *out,size_t size){if(!r->query)return ESP_FAIL;snprintf(out,size,"%s",r->query);return ESP_OK;}
+int httpd_query_key_value(const char *q,const char *k,char *out,size_t size){(void)k;if(strncmp(q,"id=",3))return ESP_FAIL;snprintf(out,size,"%s",q+3);return ESP_OK;}
+
 uart_dev_t fake_uart;
 gpio_dev_t GPIO;
 enum scenario { GOOD, PARTIAL_BLOCK, NO_BLOCK, AF_ECHO, SCAN_TIMEOUT, BAD_CRC,
                 WRONG_FAMILY, DUPLICATE_AF, FRAME_ERROR, OVERFLOW, RX_PENDING,
                 SOFTWARE_OVERFLOW, LATE_TAIL, TX_STUCK, SETUP_FAIL,
-                WRITE_NO_ACK, WRITE_CORRUPT, RESTORE_FAIL, WRITE_RETAIN_MARKER };
+                WRITE_NO_ACK, WRITE_CORRUPT, RESTORE_FAIL, WRITE_RETAIN_MARKER, WRITE_SAVE_BUSY, PWM_MODE_BUSY };
 static enum scenario scenario;
-static int64_t clock_us, tx_done, fault_at, ota_at;
+static int64_t clock_us, tx_done, fault_at, ota_at, save_ready_at;
 static unsigned installations, deletions, flushes, claims, releases, writes;
 static unsigned configured_stop_bits;
 static unsigned block_writes;
@@ -43,7 +57,7 @@ static void schedule(int64_t at, const uint8_t *bytes, size_t size)
 
 static void reset(enum scenario selected)
 {
-    scenario=selected; clock_us=1000000; tx_done=fault_at=ota_at=0;
+    scenario=selected; clock_us=1000000; tx_done=fault_at=ota_at=save_ready_at=0;
     s_active_servo=4;
     installations=deletions=flushes=claims=releases=writes=0;
     configured_stop_bits=0; frame_error_monitor=false;
@@ -60,7 +74,11 @@ static void reset(enum scenario selected)
 
 int64_t esp_timer_get_time(void) { return clock_us; }
 void esp_rom_delay_us(unsigned int us) { clock_us+=us; }
-void vTaskDelay(unsigned int ticks) { clock_us+=(int64_t)ticks*1000; }
+void vTaskDelay(unsigned int ticks) {
+    clock_us+=(int64_t)ticks*1000;
+    if(job_queued){job_queued=false;ptk_job_execute(&queued_job);}
+    else if(claimed && s_job.busy){ptk_job_snapshot_t snapshot;ptk_job_get_snapshot(&snapshot);assert(snapshot.busy);++snapshot_during_uart;}
+}
 bool ota_update_is_busy(void) { return ota_at && clock_us>=ota_at; }
 void power_monitor_get(power_snapshot_t *p)
 {
@@ -70,15 +88,16 @@ void power_monitor_get(power_snapshot_t *p)
 }
 void navigation_get(navigation_snapshot_t *n) { memset(n,0,sizeof(*n)); }
 void navigation_device_id(char id[13]) { memcpy(id,"ac276ed30abc",13); }
+uint32_t navigation_board_boot_id(void) {return 12345;}
 esp_err_t servo_test_claim_channel(unsigned index) { assert(index==s_active_servo); return servo_test_claim_gpio8(); }
 esp_err_t servo_test_release_channel(unsigned index) { assert(index==s_active_servo); return servo_test_release_gpio8(); }
 esp_err_t servo_test_claim_gpio8(void) { assert(!claimed); claimed=true; ++claims; return ESP_OK; }
 esp_err_t servo_test_release_gpio8(void)
 { assert(claimed && !output_enabled && !driver_installed); claimed=false; ++releases; return fail_restore ? ESP_FAIL : ESP_OK; }
 const char *esp_err_to_name(esp_err_t err) { return err==ESP_OK ? "ESP_OK" : "ESP_FAIL"; }
-SemaphoreHandle_t xSemaphoreCreateMutex(void) { return (void *)1; }
-int xSemaphoreTake(SemaphoreHandle_t s,unsigned int ticks) { (void)s;(void)ticks;if(!mutex_free)return 0;mutex_free=false;return 1; }
-void xSemaphoreGive(SemaphoreHandle_t s) { (void)s;mutex_free=true; }
+SemaphoreHandle_t xSemaphoreCreateMutex(void) { static unsigned n;return (void *)(uintptr_t)(++n); }
+int xSemaphoreTake(SemaphoreHandle_t s,unsigned int ticks) { (void)ticks;if(s==s_job_lock)return 1;if(!mutex_free)return 0;mutex_free=false;return 1; }
+void xSemaphoreGive(SemaphoreHandle_t s) { if(s!=s_job_lock)mutex_free=true; }
 int xQueueReset(QueueHandle_t q) { (void)q; data_events=error_event=0; return 1; }
 int xQueueReceive(QueueHandle_t q,void *out,unsigned int ticks)
 {
@@ -104,6 +123,7 @@ void uart_ll_write_txfifo(uart_dev_t *dev,const uint8_t *bytes,unsigned int size
     schedule(tx_done,bytes,size);
     if (size==38) {
         ++block_writes;
+        if (scenario==WRITE_SAVE_BUSY) save_ready_at=tx_done+150000;
         assert(bytes[0]==0x26 && bytes[1]==0x40 && (bytes[29]&0x80));
         uint8_t check[38];memcpy(check,bytes,38);ptk_block_checksum(check);assert(!memcmp(check,bytes,38));
         if (scenario==RESTORE_FAIL && block_writes==2) return;
@@ -118,6 +138,8 @@ void uart_ll_write_txfifo(uart_dev_t *dev,const uint8_t *bytes,unsigned int size
     }
     if(size==4) {
         assert(!memcmp(bytes,"\x81\0\0\x81",4));
+        if (scenario==PWM_MODE_BUSY && clock_us<1150000) return;
+        if (scenario==WRITE_SAVE_BUSY && clock_us<save_ready_at) return;
         if(scenario==NO_BLOCK) return;
         if(scenario==PARTIAL_BLOCK) { schedule(tx_done+1000,captured,sizeof(captured));return; }
         schedule(tx_done+1000,block_reply,38);return;
@@ -170,7 +192,7 @@ esp_err_t httpd_req_get_hdr_value_str(httpd_req_t *req,const char *name,char *ou
 { assert(!strcmp(name,"Content-Type"));snprintf(out,capacity,"%s",req->content_type);return ESP_OK; }
 int httpd_req_recv(httpd_req_t *req,char *out,size_t size)
 { if(size>req->content_len-req->offset)size=req->content_len-req->offset;memcpy(out,req->body+req->offset,size);req->offset+=size;return (int)size; }
-esp_err_t httpd_register_uri_handler(httpd_handle_t server,const httpd_uri_t *uri) { (void)server;assert(!strcmp(uri->uri,"/api/ptk") || !strcmp(uri->uri,"/api/ptk-write"));return ESP_OK; }
+esp_err_t httpd_register_uri_handler(httpd_handle_t server,const httpd_uri_t *uri) { (void)server;assert(!strcmp(uri->uri,"/api/ptk") || !strcmp(uri->uri,"/api/ptk-write") || !strcmp(uri->uri,"/api/ptk/job"));return ESP_OK; }
 
 static cJSON *request(const char *body,int expected_status,const char *fixture)
 {
@@ -211,7 +233,7 @@ static cJSON *session(enum scenario selected,const char *action,const char *fixt
 
 static void runtime_tests(void)
 {
-    reset(GOOD);
+    reset(GOOD);snapshot_during_uart=0;
     cJSON *one=request("{\"servo\":4,\"action\":\"session\",\"reg\":61,\"window_ms\":500,\"stop_bits\":1}",200,"session_8n1_success");
     assert(configured_stop_bits==1 && flag(one,"response_valid") && flag(one,"frame_error_monitor_enabled"));
     restored();cJSON_Delete(one);
@@ -242,7 +264,7 @@ static void runtime_tests(void)
     j=session(RX_PENDING,"session",NULL);
     assert(!flag(j,"response_valid") && writes==1);cJSON_Delete(j);
     j=session(TX_STUCK,"session",NULL);
-    assert(!flag(j,"accepted") && writes==1 && clock_us<1010000);cJSON_Delete(j);
+    assert(!flag(j,"accepted") && writes==1 && clock_us-sent_at[0]<10000);cJSON_Delete(j);
     j=session(SETUP_FAIL,"session",NULL);
     assert(!flag(j,"accepted") && writes==0);cJSON_Delete(j);
     j=session(PARTIAL_BLOCK,"block","block_partial");
@@ -258,6 +280,9 @@ static void runtime_tests(void)
     j=request("{\"servo\":4,\"action\":\"session\",\"reg\":61}",200,NULL);
     assert(flag(j,"accepted") && writes==2);restored();cJSON_Delete(j);
     reset(GOOD);ota_at=clock_us+50000;
+    j=request("{\"servo\":4,\"action\":\"session\",\"reg\":61}",200,NULL);
+    assert(!flag(j,"accepted") && writes==0);restored();cJSON_Delete(j);
+    reset(GOOD);ota_at=clock_us+PTK_MODE_SETTLE_US+50000;
     j=request("{\"servo\":4,\"action\":\"session\",\"reg\":61}",200,NULL);
     assert(!flag(j,"accepted") && writes==1);restored();cJSON_Delete(j);
     reset(GOOD);fail_restore=true;
@@ -343,6 +368,21 @@ static void write_tests(void)
         assert(!flag(j,"recovery_pending") && !memcmp(block_reply,original,38));
         assert(block_writes==(i ? 2U : 1U));assert(installations==1 && flushes==1);restored();cJSON_Delete(j);
     }
+    /* Real S1 returned the write ACK immediately, ignored the first read,
+     * then answered the second. Model a bounded save interval after ACK. */
+    for(size_t i=0;i<3;++i) {
+        reset(WRITE_SAVE_BUSY);memcpy(block_reply,original,38);
+        cJSON *busy=write_request(modes[i],deltas[i],original,200,NULL);
+        assert(flag(busy,"accepted") && flag(busy,"restored") && !flag(busy,"recovery_pending"));
+        for(unsigned k=0;k+1<writes;++k) if(sent[k][0]==0x26)
+            assert(sent_at[k+1]-sent_at[k]>=200000);
+        assert(block_writes==(i ? 2U : 1U));restored();cJSON_Delete(busy);++checks;
+    }
+    reset(PWM_MODE_BUSY);memcpy(block_reply,original,38);
+    cJSON *transition=write_request("gain_cycle",1,original,200,NULL);
+    assert(flag(transition,"accepted") && flag(transition,"restored") && !flag(transition,"recovery_pending"));
+    assert(block_writes==2 && sent_at[0]>=1200000);
+    restored();cJSON_Delete(transition);++checks;
     reset(WRITE_NO_ACK);memcpy(block_reply,original,38);
     cJSON *j=write_request("neutral_cycle",8,original,200,"write_no_ack_restored");
     assert(!flag(j,"accepted") && !flag(j,"target_ack") && flag(j,"target_verified") && flag(j,"restored"));
@@ -442,12 +482,53 @@ static void all_channel_tests(void)
     reset(GOOD);
 }
 
+static void job_tests(void)
+{
+    reset(GOOD);snapshot_during_uart=0;
+    const char *bad_bodies[]={
+        "{\"mode\":\"read\",\"servo\":2,\"device_id\":\"other\"}",
+        "{\"mode\":\"read\",\"servo\":2,\"boot_id\":12346}",
+        "{\"mode\":\"read\",\"servo\":2,\"boot_id\":true}"};
+    for(unsigned i=0;i<3;i++){
+        httpd_req_t bad={.body=bad_bodies[i],.content_type="application/json",.content_len=strlen(bad_bodies[i]),.status=200};
+        assert(job_post(&bad)==ESP_OK && bad.status==409 && !job_queued && !writes);
+        free(bad.response);++checks;
+    }
+    const char *body="{\"mode\":\"read\",\"servo\":2,\"save_profile\":true,\"device_id\":\"ac276ed30abc\",\"boot_id\":12345}";
+    httpd_req_t req={.body=body,.content_type="application/json",.content_len=strlen(body),.status=200};
+    assert(job_post(&req)==ESP_OK && req.status==202 && job_queued && !writes);
+    cJSON *ack=cJSON_Parse(req.response);assert(ack && number(ack,"boot_id")==12345 &&
+        !strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(ack,"device_id")),"ac276ed30abc"));cJSON_Delete(ack);
+    unsigned id=s_job.id;free(req.response);
+    req=(httpd_req_t){.body=body,.content_type="application/json",.content_len=strlen(body),.status=200};
+    assert(job_post(&req)==ESP_OK && req.status==409 && !writes);free(req.response);
+    char query[32];snprintf(query,sizeof(query),"id=%u",id);
+    req=(httpd_req_t){.query=query,.status=200};assert(job_get(&req)==ESP_OK);
+    assert(strstr(req.response,"running"));free(req.response);
+    vTaskDelay(1);assert(!job_queued && writes==1 && snapshot_during_uart>0);
+    req=(httpd_req_t){.query=query,.status=200};assert(job_get(&req)==ESP_OK);
+    cJSON *result=cJSON_Parse(req.response);assert(result);
+    assert(number(result,"boot_id")==12345 && !strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(result,"device_id")),"ac276ed30abc"));
+    assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(result,"status")),"done"));
+    assert(flag(cJSON_GetObjectItemCaseSensitive(result,"result"),"profile_saved"));
+    cJSON_Delete(result);free(req.response);restored();++checks;
+    const uint8_t original[]={0x26,0x40,0x0b,0x0c,0x09,0xc4,0x05,0xdc,0x01,0xf4,0x0d,0x58,0x08,0x00,0x02,0xa8,
+        0x32,0x30,0x00,0x01,0xf4,0x64,0x00,0x00,0x91,0x0f,0x00,0x41,0x54,0x31,0x0c,0x00,0x00,0x00,0x01,0x3c,0x01,0xa1};
+    reset(WRITE_RETAIN_MARKER);memcpy(block_reply,original,38);
+    char compact[77],write_body[256];for(size_t i=0;i<38;i++)sprintf(compact+i*2,"%02X",original[i]);
+    snprintf(write_body,sizeof(write_body),"{\"mode\":\"write\",\"servo\":4,\"expected_hex\":\"%s\",\"parameters\":{\"neutral\":2056},\"save_profile\":true}",compact);
+    req=(httpd_req_t){.body=write_body,.content_type="application/json",.content_len=strlen(write_body),.status=200};
+    assert(job_post(&req)==ESP_OK && req.status==202 && !writes);free(req.response);
+    vTaskDelay(1);assert(!s_job.busy && s_job.status==200 && block_writes==1);
+    result=cJSON_Parse(s_job.result);assert(result && flag(result,"profile_saved") && flag(result,"committed"));
+    cJSON_Delete(result);restored();++checks;
+}
 int main(int argc,char **argv)
 {
     assert(argc==2);fixture_dir=argv[1];reset(GOOD);
     assert(ptk_readonly_register(NULL)==ESP_OK);
     assert(!writes && !installations);++checks;
-    codec_tests();rejection_tests();runtime_tests();write_tests();formal_write_tests();all_channel_tests();
+    codec_tests();rejection_tests();runtime_tests();write_tests();formal_write_tests();all_channel_tests();job_tests();
     printf("{\"checks\":%u,\"hardware_io\":false,\"production_runtime_exercised\":true}\n",checks);
     return 0;
 }

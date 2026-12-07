@@ -1,5 +1,7 @@
 # 小飞象章鱼主控开发
 
+2026-11-17：`0.8.4-n8r8` 将限位间往复摆动迁入主板周期任务，地面站只发启动、调速和停止，断网不改变节拍。协议、保护和验证范围见 [板载往复任务](SERVO_PROGRAM.md)。部署状态以本次实机回执为准，编译通过不代表已刷写。
+
 2026-10-29 后续：按用户要求补充参数写入、中点小幅变更和自动恢复流程，候选版本 `0.6.12-n8r8` 已完成离线验证与编译准备。因电脑切到校园网且 `SaiPhone` 热点不可见，尚未上传或实际写入。待完成的实板步骤及本轮授权的 8.6 V 空载容差见 [PTK 写入测试说明](PTK_WRITE_BENCH.md)。
 
 2026-10-29：`0.6.11-n8r8` 已通过 Wi-Fi OTA 上板，第五路 PTK 参数读取实测成功。单片机直连使用 **115200、8N1**，连续三次收到相同 38 字节参数块并通过校验；最终默认配置亦已上板确认。8N2 对照出现 25 次帧错误；已补开默认未启用的帧错误中断。AF 读取未通过，本轮未写参数或进行运动测试。见 [PTK 只读测试说明](PTK_READONLY.md)及[完整实测记录](../../outputs/ptk_servo5_bench_20261029/测试结果.md)。
@@ -57,7 +59,7 @@ VS Code 打开 `controller.code-workspace`，按 **Ctrl+Shift+B** 编译；其�
 - `components/tdk_icm45686`、`components/vqf`：固定提交的开源驱动/算法，带许可与来源记录；VQF 的本地补偿求和修改在 `upstream.json` 中登记，原 MIT 许可保留。
 - `include/board_config.h`：按实际网表整理的 GPIO、I²C 地址和分压参数。
 - `hardware/README.md`：模块焊盘、两端接线，以及实际 PCB 与旧方案的差异。
-- `sdkconfig.n8r8.defaults`：240 MHz、8 MB Quad Flash、8 MB Octal PSRAM 80 MHz、UART0 日志和原生 USB Serial/JTAG 副日志。PSRAM 缺失时不忽略错误。
+- `sdkconfig.n8r8.defaults`：240 MHz、8 MB Quad Flash、8 MB Octal PSRAM 80 MHz、USB Serial/JTAG 主控制台，UART 控制台关闭；`GPIO43/44` 留给深度传感器 I²C。PSRAM 缺失时不忽略错误。
 - `sdkconfig.defaults`：仅供历史普通版的 4 MB Flash / 2 MB Quad PSRAM 配置。
 
 采样与实验解算独立于网页运行；S4 仅在显式测试指令后使能，不启动闭环控制。VQF 使用硬件 float 运算，IIR 与导航累加保留 double；N8R8 开启 `-O2`，保留断言与 PSRAM 自检。N8R8 使用 `partitions_8mb_ota.csv`，预留 otadata 和两个 3 MiB 应用槽；0.5.0 起加入鉴权 OTA 上传、镜像校验和启动自检回滚；独立维护固件与冷启动救援仍未实现。日常升级和五号舵机测试见 [操作说明](SERVO_TEST.md)。当前布局没有独立 factory 救援分区，灌封前需要调整并完成验证。

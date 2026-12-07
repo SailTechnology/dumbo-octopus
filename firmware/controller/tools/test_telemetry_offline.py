@@ -1,0 +1,32 @@
+"""Production C telemetry -> station compact1 decoder interoperability."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+p=argparse.ArgumentParser(description=__doc__)
+p.add_argument('--cc',type=Path,required=True)
+p.add_argument('--output',type=Path,required=True)
+a=p.parse_args();root=Path(__file__).resolve().parents[1];out=a.output.resolve();sdk=out/'sdk'
+for name in ('esp_err.h','esp_http_server.h','driver/gpio.h','driver/ledc.h','esp_log.h','esp_timer.h',
+             'esp_sleep.h','esp_app_desc.h','freertos/FreeRTOS.h','freertos/semphr.h','freertos/task.h'):
+    f=sdk/name;f.parent.mkdir(parents=True,exist_ok=True);f.write_text('/* Host harness declarations. */\n')
+env=dict(os.environ,PATH=str(a.cc.parent)+os.pathsep+os.environ.get('PATH',''))
+exe=out/'telemetry.exe'
+subprocess.run([str(a.cc),'-std=c11','-O2','-Wall','-Wextra','-Werror','-Wno-unused-variable',
+    '-I',str(sdk),'-I',str(root/'include'),str(root/'tests/test_telemetry_runtime.c'),'-o',str(exe)],check=True,env=env)
+run=subprocess.run([str(exe)],check=True,env=env,capture_output=True,text=True)
+wire=run.stdout.strip();data=json.loads(wire)
+sys.path.insert(0,str(root.parents[1]/'地面站'))
+from board_session import normalize_compact1
+decoded=normalize_compact1(data)
+assert decoded['pool_sample']['session_id']==99
+assert decoded['pool_sample']['counts']==[48000,6200,6200]
+assert decoded['imu']['pose_valid'] is True
+assert decoded['eyes']['online']==[True,False]
+assert decoded['actuators']['pwm_enabled'] is False
+result={'body_bytes':len(wire.encode()),'body_bytes_per_second_5hz':len(wire.encode())*5,
+        'wire':data,'decoded':decoded,'scope':'host_C_serialization_not_radio_throughput'}
+(out/'result.json').write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
+print('PASS C -> Python compact1; body bytes:',len(wire.encode()),'; 5Hz bytes/s:',len(wire.encode())*5)

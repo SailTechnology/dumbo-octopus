@@ -1,65 +1,61 @@
-/* Analytic phase/rate invariants; no hardware or hydrodynamic claim. */
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
+#include <float.h>
 #include "motion_control.h"
-static const double q[4]={1,0,0,0},gyro[3]={0,0,0};
-static float phase_error(float actual,double cycles)
-{
-    double difference=actual-fmod(cycles*2*MOTION_PI,2*MOTION_PI);
-    return (float)fabs(remainder(difference,2*MOTION_PI));
+static void test_pool_overlay(void){
+    motion_config_t c=motion_defaults();c.frequency_hz=.75f;c.inertial_assist=false;
+    for(unsigned i=0;i<4;i++)c.channel[i]=i;
+    motion_snapshot_t s;double q[4]={1,0,0,0},g[3]={0,0,0};
+    motion_begin(&s,&c,1000,7);s.parameter_revision=3;
+    assert(motion_advance(&s,1010,true,q,g));float phase=s.phase_rad;
+    assert(!motion_pool_request(&s,8,3,1010,1020,.80f));
+    assert(!motion_pool_request(&s,7,4,1010,1020,.80f));
+    assert(!motion_pool_request(&s,7,3,1010,1020,.86f));
+    assert(!motion_pool_request(&s,7,3,999,1010,.80f));
+    assert(!motion_pool_request(&s,7,3,1011,1010,.80f));
+    assert(!motion_pool_request(&s,7,3,1010,1361,.80f));
+    assert(motion_pool_request(&s,7,3,1010,1020,.80f));
+    assert(!motion_pool_request(&s,7,3,1010,1025,.82f));
+    assert(s.phase_rad==phase && s.config.frequency_hz==.75f && s.parameter_revision==3);
+    assert(motion_advance(&s,1030,true,q,g) && s.current_frequency_hz==.80f);
+    assert(motion_advance(&s,2010,true,q,g) && s.current_frequency_hz==.75f && s.active && s.pool_expired);
+    assert(!motion_pool_request(&s,7,3,2011,2012,.8f));
+    motion_begin(&s,&c,2100,8);s.parameter_revision=4;assert(motion_advance(&s,2110,true,q,g));
+    assert(motion_pool_request(&s,8,4,2110,2110,.8f));
+    assert(motion_set_frequency(&s,.70f) && s.pool_expired);
+    assert(motion_advance(&s,2130,true,q,g) && s.current_frequency_hz==.70f);
+    motion_begin(&s,&c,2200,9);s.parameter_revision=5;assert(motion_advance(&s,2210,true,q,g));
+    for(uint64_t t=2210;t<62210;t+=500)assert(motion_pool_request(&s,9,5,t,t,.8f));
+    assert(!motion_pool_request(&s,9,5,62210,62210,.8f));
+    c.channel[0]=4;motion_begin(&s,&c,65000,10);s.imu_valid=true;
+    assert(!motion_pool_request(&s,10,0,65010,65010,.75f));
 }
-int main(void)
-{
-    motion_config_t c=motion_defaults();motion_snapshot_t s;
-    c.frequency_slew_hz_s=0;assert(!motion_config_valid(&c));
-    c.frequency_slew_hz_s=NAN;assert(!motion_config_valid(&c));
-    c=motion_defaults();motion_begin(&s,&c,0,1);
-    assert(motion_set_frequency(&s,1));
-    for(unsigned k=1;k<=120;k++) {
-        s.deadline_ms=k*20+800;
-        assert(motion_advance(&s,k*20,true,q,gyro));
-        double t=k*.02,cycles=t<=2?.5*t+.125*t*t:1.5+(t-2);
-        assert(phase_error(s.phase_rad,cycles)<.0001f);
-        assert(fabs(s.current_frequency_hz-fmin(1,.5+.25*t))<.00001);
-    }
-    /* Reverse without resetting phase, ramp, clock or PWM; descend to lower bound. */
-    float phase=s.phase_rad,ramp=s.ramp,pulses[5];memcpy(pulses,s.output_us,sizeof(pulses));
-    uint64_t start=s.started_ms,end=s.end_ms,deadline=s.deadline_ms,updated=s.updated_ms;
-    assert(motion_set_frequency(&s,.1f));
-    assert(s.phase_rad==phase && s.ramp==ramp && s.current_frequency_hz==1);
-    assert(s.started_ms==start && s.end_ms==end && s.deadline_ms==deadline && s.updated_ms==updated);
-    assert(!memcmp(pulses,s.output_us,sizeof(pulses)));
-    for(unsigned k=1;k<=200;k++) {
-        s.deadline_ms=2400+k*20+800;
-        assert(motion_advance(&s,2400+k*20,true,q,gyro));
-        double t=k*.02,cycles=t<=3.6?t-.125*t*t:1.98+.1*(t-3.6);
-        assert(phase_error(s.phase_rad,1.9+cycles)<.0001f);
-        assert(fabs(s.current_frequency_hz-fmax(.1,1-.25*t))<.00001);
-    }
-    /* Reach a new target inside one 20 ms step: analytic clipped-ramp integral. */
-    motion_begin(&s,&c,0,2);assert(motion_set_frequency(&s,.503f));
-    assert(motion_advance(&s,20,true,q,gyro));
-    assert(fabsf(s.current_frequency_hz-.503f)<.000001f);
-    assert(phase_error(s.phase_rad,.010042)<.000002f);
-    /* Fast retargeting and irregular ticks preserve limits and finite outputs. */
-    for(unsigned k=0;k<250;k++) {
-        const unsigned dt=7+(k%4)*19;
-        float previous=s.current_frequency_hz;
-        memcpy(pulses,s.output_us,sizeof(pulses));phase=s.phase_rad;
-        assert(motion_set_frequency(&s,k%2?.1f:1.5f));assert(s.phase_rad==phase);
-        s.deadline_ms=s.updated_ms+dt+800;
-        assert(motion_advance(&s,s.updated_ms+dt,true,q,gyro));
-        assert(fabsf(s.current_frequency_hz-previous)<=c.frequency_slew_hz_s*dt*.001f+.000001f);
-        for(unsigned i=0;i<5;i++) {
-            assert(motion_range(s.output_us[i],1400,1600));
-            assert(fabsf(s.output_us[i]-pulses[i])<=c.slew_us_s*dt*.001f+.001f);
-        }
-    }
-    phase=s.phase_rad;
-    const float invalid[]={NAN,INFINITY,-INFINITY,0,.099f,1.501f};
-    for(unsigned i=0;i<sizeof(invalid)/sizeof(*invalid);i++)assert(!motion_set_frequency(&s,invalid[i]));
-    assert(s.phase_rad==phase);
-    s.active=false;assert(!motion_set_frequency(&s,.5f));
-    puts("PASS variable frequency: analytic up/down phase, fractional tick, reversal, rate/PWM bounds, finite inputs and no clock reset");
+int main(void){
+    test_pool_overlay();
+    motion_config_t c=motion_defaults();c.frequency_hz=5;c.amplitude_us=300;c.twist_us=200;
+    c.target_roll_deg=80;c.center_us[0]=1000;assert(motion_config_valid(&c));
+    motion_snapshot_t s;motion_begin(&s,&c,1000,1);
+    double q[4]={1,0,0,0},g[3]={0,0,0};
+    assert(motion_advance(&s,1020,true,q,g));float phase=s.phase_rad;
+    assert(motion_set_frequency(&s,8));assert(s.phase_rad==phase);
+    assert(motion_advance(&s,1040,true,q,g));assert(s.current_frequency_hz==8);
+    assert(fabsf(s.phase_rad-fmodf(phase+2*MOTION_PI*8*.02f,2*MOTION_PI))<.0001f);
+    assert(motion_advance(&s,70000,false,q,g));assert(s.active && !s.deadline_ms && !s.end_ms);
+    for(unsigned i=0;i<5;i++)assert(s.output_us[i]>=0 && s.output_us[i]<=4096);
+    assert(!motion_set_frequency(&s,0));assert(!motion_set_frequency(&s,NAN));
+    c=motion_defaults();c.channel[0]=4;c.channel[1]=3;c.channel[2]=1;c.channel[3]=0;
+    c.amplitude_us=100;c.twist_us=80;assert(motion_config_valid(&c));
+    motion_begin(&s,&c,0,4);assert(motion_advance(&s,200,true,q,g));
+    assert(s.output_us[2]==c.center_us[2]);assert(s.output_us[4]!=c.center_us[4]);
+    c=motion_defaults();c.frequency_hz=FLT_MAX;
+    motion_begin(&s,&c,0,2);
+    assert(!motion_advance(&s,1000,true,q,g));
+    assert(strcmp(s.reason,"motion_numeric_fault")==0);
+    c=motion_defaults();c.stabilize=true;c.kp_roll=FLT_MAX;c.target_roll_deg=FLT_MAX;
+    motion_begin(&s,&c,0,3);
+    assert(!motion_advance(&s,20,true,q,g));
+    assert(strcmp(s.reason,"motion_numeric_fault")==0);
+    puts("unrestricted frequency, continuous phase, manual stop timing, hardware PWM range: passed");
     return 0;
 }

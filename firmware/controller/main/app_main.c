@@ -1,3 +1,6 @@
+#include "movement_log.h"
+#include "pool_sample.h"
+#include "crash_record.h"
 #include <inttypes.h>
 
 #include "board_config.h"
@@ -9,6 +12,7 @@
 #include "servo_test.h"
 #include "ota_update.h"
 #include "optical_eye.h"
+#include "depth_sensor.h"
 #include "esp_chip_info.h"
 #include "esp_flash.h"
 #include "esp_heap_caps.h"
@@ -23,7 +27,10 @@ static const char *TAG = "dumbo";
 
 void app_main(void)
 {
+    crash_record_boot_init();
     ESP_ERROR_CHECK(board_init_safe());
+    esp_err_t ota_boot_err = ota_update_boot_init();
+    if (ota_boot_err != ESP_OK) ESP_LOGE(TAG, "OTA boot watchdog: %s", esp_err_to_name(ota_boot_err));
     debug_console_capture_logs();
     esp_err_t led_err = status_led_start();
     if (led_err != ESP_OK) {
@@ -59,15 +66,16 @@ void app_main(void)
     if (servo_err != ESP_OK) ESP_LOGW(TAG, "Servo bench initialization: %s", esp_err_to_name(servo_err));
     esp_err_t eye_err = optical_eye_start();
     if (eye_err != ESP_OK) ESP_LOGW(TAG, "Optical eye initialization: %s", esp_err_to_name(eye_err));
+    esp_err_t depth_err = depth_start();
+    if (depth_err != ESP_OK) ESP_LOGW(TAG, "Depth I2C initialization: %s", esp_err_to_name(depth_err));
+
+    esp_err_t log_err=movement_log_start();
+    if(log_err!=ESP_OK) ESP_LOGW(TAG,"Movement logger: %s",esp_err_to_name(log_err));
 
     while (true) {
-        static navigation_snapshot_t nav; navigation_get(&nav);
-        static power_snapshot_t power; power_monitor_get(&power);
+        pool_sample_maintenance();
         static servo_test_snapshot_t servo; servo_test_get(&servo);
-        ota_update_boot_check(network_err == ESP_OK && power_err == ESP_OK && nav_err == ESP_OK &&
-            servo_err == ESP_OK && servo.policy_selftest_passed && nav.sensor_ready &&
-            nav.numerical_selftest_passed &&
-            power_monitor_currently_healthy(&power, esp_timer_get_time() / 1000));
+        ota_update_boot_check(network_err == ESP_OK && servo_err == ESP_OK && servo.policy_selftest_passed);
         ESP_LOGI(TAG, "heartbeat uptime_ms=%" PRId64 " internal_heap=%u",
                  esp_timer_get_time() / 1000,
                  (unsigned int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));

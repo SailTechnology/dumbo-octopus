@@ -10,45 +10,49 @@
 #define MOTION_PI 3.14159265358979323846f
 #define MOTION_LEASE_MS 800u
 #define MOTION_IMU_MAX_MS 150u
-#define MOTION_PULSE_MIN 1400
-#define MOTION_PULSE_MAX 1600
+#define MOTION_PULSE_MIN 0
+#define MOTION_PULSE_MAX 4096
 
-typedef struct {
-    bool stabilize, autonomous;
-    float frequency_hz, frequency_slew_hz_s, amplitude_us, twist_us, bias_us, yaw_rate_dps;
-    float kp_roll, kd_roll, kp_pitch, kd_pitch, kd_yaw;
-    float target_roll_deg, target_pitch_deg;
-    float slew_us_s, ramp_s, duration_s;
-    /* Logical A1, B1, A2, B2 (saved CAD -Y side, then +Y side) -> physical S0..S3.
-     * S4 remains at its configured center; no grasp motion is generated. */
-    uint8_t channel[4];
-    int8_t direction[4];
-    uint16_t center_us[5];
-    /* R_sensor_body = Rz(yaw) Ry(pitch) Rx(roll), rotates body into sensor. */
-    float mount_deg[3];
-} motion_config_t;
+#include "parameter_types.h"
+#include "control_algorithms.h"
+#include "motion_generator.h"
+/* Portable WP4 entry points are compiled with firmware, but are not selected
+ * by the live servo owner or the legacy HTTP/parameter APIs in this offline task. */
+#include "wp4_control.h"
 
 typedef struct {
     bool active, saturated, imu_valid;
     uint32_t session_id, ticks;
+    uint32_t interval_count, interval_min_ms, interval_max_ms, late_intervals, missed_deadlines;
+    uint64_t interval_total_ms;
     uint64_t started_ms, updated_ms, deadline_ms, end_ms;
     const char *reason;
     motion_config_t config;
+    uint32_t parameter_revision;
+    bool parameters_saved;
+    uint64_t pool_sample_ms, pool_first_ms;
+    float pool_hz;
+    bool pool_expired;
+    int parameter_load_error;
+    controller_state_t controller;
     float phase_rad, current_frequency_hz, ramp, body_rpy_deg[3], body_rate_dps[3], correction_us[3];
     float logical_us[4], output_us[5];
+    bool heading_valid;
+    float target_yaw_deg, yaw_error_deg;
+    uint32_t navigation_epoch;
+    bool inertial_valid, inertial_window_ready;
+    float mean_az, inertial_vz, inertial_z, vertical_correction_us;
 } motion_snapshot_t;
 
 static inline float motion_clip(float x, float lo, float hi)
 { return fminf(hi, fmaxf(lo, x)); }
 
+static inline float motion_wrap_deg(float angle)
+{ return remainderf(angle, 360.0f); }
+
 static inline motion_config_t motion_defaults(void)
 {
-    motion_config_t c = {.frequency_hz=.5f, .frequency_slew_hz_s=.25f, .amplitude_us=20, .twist_us=10,
-        .kp_roll=.8f, .kd_roll=.25f, .kp_pitch=.8f, .kd_pitch=.25f, .kd_yaw=.25f,
-        .slew_us_s=150, .ramp_s=2, .duration_s=15,
-        .channel={0,1,2,3}, .direction={1,1,1,1},
-        .center_us={1500,1500,1500,1500,1500}};
-    return c;
+    return parameter_defaults();
 }
 
 static inline bool motion_range(float x, float lo, float hi)
@@ -56,25 +60,22 @@ static inline bool motion_range(float x, float lo, float hi)
 
 static inline bool motion_config_valid(const motion_config_t *c)
 {
-    if (!c || !motion_range(c->frequency_hz,.1f,1.5f) ||
-        (c->autonomous && !c->stabilize) ||
-        !motion_range(c->target_roll_deg,-20,20) || !motion_range(c->target_pitch_deg,-20,20) ||
-        !motion_range(c->frequency_slew_hz_s,.05f,1.0f) ||
-        !motion_range(c->amplitude_us,0,80) || !motion_range(c->twist_us,0,60) ||
-        !motion_range(c->bias_us,-40,40) || !motion_range(c->yaw_rate_dps,-30,30) ||
-        !motion_range(c->slew_us_s,10,300) || !motion_range(c->ramp_s,1,10) ||
-        !motion_range(c->duration_s,1,60) ||
-        !motion_range(c->kp_roll,-3,3) || !motion_range(c->kp_pitch,-3,3) ||
-        !motion_range(c->kd_roll,-2,2) || !motion_range(c->kd_pitch,-2,2) ||
-        !motion_range(c->kd_yaw,-2,2)) return false;
+    if (!c || (c->inertial_assist && !c->stabilize) || !parameter_ranges_valid(c) || !isfinite(c->frequency_hz) || c->frequency_hz<=0) return false;
+    const float values[]={c->target_roll_deg,c->target_pitch_deg,c->frequency_slew_hz_s,
+        c->amplitude_us,c->twist_us,c->bias_us,c->yaw_rate_dps,c->slew_us_s,c->ramp_s,
+        c->duration_s,c->kp_roll,c->kp_pitch,c->kp_yaw,c->kd_roll,c->kd_pitch,c->kd_yaw,
+        c->kz_position,c->kz_velocity,c->kz_accel};
+    for(unsigned i=0;i<sizeof(values)/sizeof(*values);++i) if(!isfinite(values[i]))return false;
+    for(unsigned i=0;i<5;i++) if(c->min_us[i]>c->max_us[i] ||
+        c->center_us[i]+c->trim_us[i]<c->min_us[i] || c->center_us[i]+c->trim_us[i]>c->max_us[i]) return false;
     unsigned mask=0;
     for (unsigned i=0;i<4;i++) {
-        if (c->channel[i]>3 || (mask & (1u<<c->channel[i])) ||
+        if (c->channel[i]>4 || (mask & (1u<<c->channel[i])) ||
             (c->direction[i]!=1 && c->direction[i]!=-1)) return false;
         mask |= 1u<<c->channel[i];
     }
-    for (unsigned i=0;i<5;i++) if (c->center_us[i]<1450 || c->center_us[i]>1550) return false;
-    for (unsigned i=0;i<3;i++) if (!motion_range(c->mount_deg[i],-180,180)) return false;
+    for (unsigned i=0;i<5;i++) if (c->center_us[i]>4096) return false;
+    for (unsigned i=0;i<3;i++) if (!isfinite(c->mount_deg[i])) return false;
     return true;
 }
 
@@ -104,6 +105,7 @@ static inline bool motion_body(const motion_config_t *c, const double q[4],
         rate[i]=0;
         for(unsigned k=0;k<3;k++)rate[i]+=(float)(M[k][i]*gyro[k]*180/MOTION_PI);
     }
+    for(unsigned i=0;i<3;i++)if(!isfinite(rpy[i])||!isfinite(rate[i]))return false;
     return true;
 }
 
@@ -111,17 +113,44 @@ static inline void motion_begin(motion_snapshot_t *s, const motion_config_t *c,
                                  uint64_t now, uint32_t session)
 {
     memset(s,0,sizeof(*s)); s->config=*c; s->active=true; s->session_id=session;
-    s->started_ms=s->updated_ms=now; s->deadline_ms=now+MOTION_LEASE_MS;
-    s->end_ms=now+(uint64_t)(c->duration_s*1000); s->reason="running";
-    if(c->autonomous)s->deadline_ms=s->end_ms; /* Explicit bounded water trial, never an infinite lease. */
+    s->started_ms=s->updated_ms=now; s->deadline_ms=s->end_ms=0; s->reason="running";
+    s->config.duration_s=s->config.ramp_s=s->config.slew_us_s=s->config.frequency_slew_hz_s=0;
     s->current_frequency_hz=c->frequency_hz;
-    for(unsigned i=0;i<5;i++)s->output_us[i]=c->center_us[i];
+    for(unsigned i=0;i<5;i++)s->output_us[i]=c->center_us[i]+c->trim_us[i];
 }
 
 /* Applied at the next generator tick. Do not reset phase, ramp, outputs or clocks. */
+static inline void motion_pool_cancel(motion_snapshot_t *s)
+{
+    if(s->pool_sample_ms)s->pool_expired=true;
+}
+
+/* One supervised overlay per manual motion session. The base frequency in
+ * config is never overwritten or persisted. Both clocks are board esp_timer. */
+static inline bool motion_pool_live(const motion_snapshot_t *s,uint64_t now)
+{
+    return s->active && s->pool_sample_ms && !s->pool_expired && now>=s->pool_sample_ms &&
+        now-s->pool_sample_ms<1000 && now-s->pool_first_ms<60000;
+}
+
+static inline bool motion_pool_request(motion_snapshot_t *s,uint32_t session,uint32_t revision,
+                                       uint64_t sample_ms,uint64_t now,float hz)
+{
+    if(s->pool_sample_ms && !motion_pool_live(s,now))motion_pool_cancel(s);
+    if(!s->active || !session || session!=s->session_id || revision!=s->parameter_revision ||
+       s->pool_expired || !sample_ms || sample_ms<=s->pool_sample_ms || sample_ms<s->started_ms ||
+       now<sample_ms || now-sample_ms>350 || !s->imu_valid || s->saturated || s->config.inertial_assist ||
+       !motion_range(s->config.frequency_hz,.65f,.85f) || !motion_range(hz,.65f,.85f) ||
+       fabsf(hz-s->config.frequency_hz)>.100001f)return false;
+    for(unsigned i=0;i<4;i++)if(s->config.channel[i]==4)return false; /* S4 is the wrist. */
+    if(!s->pool_sample_ms)s->pool_first_ms=sample_ms;
+    s->pool_hz=hz;s->pool_sample_ms=sample_ms;return true;
+}
+
 static inline bool motion_set_frequency(motion_snapshot_t *s, float target_hz)
 {
-    if(!s->active || !motion_range(target_hz,.1f,1.5f))return false;
+    if(!s->active || !isfinite(target_hz) || target_hz<=0)return false;
+    motion_pool_cancel(s);
     s->config.frequency_hz=target_hz;return true;
 }
 
@@ -129,56 +158,61 @@ static inline bool motion_advance(motion_snapshot_t *s, uint64_t now,
                                    bool imu_fresh, const double q[4], const double gyro[3])
 {
     if(!s->active)return false;
-    const char *fault=NULL;
-    if(now>=s->end_ms)fault="motion_complete";
-    else if(now>=s->deadline_ms)fault="motion_lease_expired";
-    else if(now<s->updated_ms || now-s->updated_ms>100)fault="motion_timing_fault";
+    if(now<s->updated_ms)return true;
     s->imu_valid=imu_fresh && motion_body(&s->config,q,gyro,s->body_rpy_deg,s->body_rate_dps);
-    if(!fault && s->config.stabilize && !s->imu_valid)fault="motion_imu_stale";
-    if(!fault && s->config.stabilize &&
-       (fabsf(s->body_rpy_deg[0])>35 || fabsf(s->body_rpy_deg[1])>35))fault="motion_tilt_limit";
-    if(fault){s->active=false;s->reason=fault;return false;}
+    /* Capture the initial heading from a real sample, including at start time.
+     * After an IMU gap reacquire instead of pursuing an unobserved old heading.
+     * Existing gap behavior (hold last correction) is retained. */
+    bool captured=false;
+    if (!s->imu_valid || !s->config.stabilize) s->heading_valid=false;
+    else if (!s->heading_valid) {
+        s->target_yaw_deg=s->body_rpy_deg[2];
+        s->yaw_error_deg=0; s->heading_valid=true; captured=true;
+    }
     if(now==s->updated_ms)return true;
     const motion_config_t *c=&s->config;
     const float dt=(now-s->updated_ms)*.001f;
-    const float previous=s->current_frequency_hz;
-    const float difference=c->frequency_hz-previous;
-    const float transition=fminf(dt,fabsf(difference)/c->frequency_slew_hz_s);
-    s->current_frequency_hz=previous+motion_clip(difference,-c->frequency_slew_hz_s*dt,c->frequency_slew_hz_s*dt);
-    /* Integrate the linear frequency ramp, including a target reached within a tick. */
-    const float cycles=(previous+s->current_frequency_hz)*.5f*transition+
-        s->current_frequency_hz*(dt-transition);
+    if(s->pool_sample_ms && (!s->imu_valid || s->saturated || !motion_pool_live(s,now)))motion_pool_cancel(s);
+    s->current_frequency_hz=motion_pool_live(s,now)?s->pool_hz:c->frequency_hz;
+    const float cycles=s->current_frequency_hz*dt;
     s->phase_rad=fmodf(s->phase_rad+2*MOTION_PI*cycles,2*MOTION_PI);
-    float t=motion_clip((now-s->started_ms)*.001f/c->ramp_s,0,1);
-    s->ramp=t*t*(3-2*t); /* zero slope at both ends */
+    if (!isfinite(s->phase_rad)) { s->reason="motion_numeric_fault"; return false; }
+    s->ramp=1;
+    bool was_saturated=s->saturated;
     s->saturated=false;
     float roll=0,pitch=0,yaw=0;
-    if(c->stabilize) {
-        roll=c->kp_roll*(c->target_roll_deg-s->body_rpy_deg[0])-c->kd_roll*s->body_rate_dps[0];
-        pitch=c->kp_pitch*(c->target_pitch_deg-s->body_rpy_deg[1])-c->kd_pitch*s->body_rate_dps[1];
-        yaw=c->kd_yaw*(c->yaw_rate_dps-s->body_rate_dps[2]);
-    }
+    if(c->stabilize && s->imu_valid) {
+        if (!captured) s->target_yaw_deg=motion_wrap_deg(s->target_yaw_deg+
+            motion_wrap_deg(c->yaw_rate_dps*dt));
+        s->yaw_error_deg=motion_wrap_deg(s->target_yaw_deg-s->body_rpy_deg[2]);
+        float control[3];
+        controller_step(c,&s->controller,dt,s->body_rpy_deg,s->body_rate_dps,s->yaw_error_deg,was_saturated,control);
+        roll=control[0];pitch=control[1];yaw=control[2];
+    } else if(c->stabilize && c->controller_id==0) {
+        roll=s->correction_us[0];pitch=s->correction_us[1];yaw=s->correction_us[2];
+    } else controller_reset(&s->controller);
+
     float correction[3]={roll,pitch,yaw};
     for(unsigned i=0;i<3;i++) {
-        s->correction_us[i]=motion_clip(correction[i],-20,20);
-        s->saturated |= fabsf(correction[i])>20;
+        if (!isfinite(correction[i])) { s->reason="motion_numeric_fault"; return false; }
+        s->correction_us[i]=correction[i];
     }
-    /* No integral: avoid wind-up until thrust, direction and trim are measured. */
-    roll=s->correction_us[0];pitch=s->correction_us[1];yaw=s->correction_us[2];
-    float common=c->bias_us+pitch;
-    float left=motion_clip(c->amplitude_us-roll,0,80),right=motion_clip(c->amplitude_us+roll,0,80);
-    s->saturated |= left!=c->amplitude_us-roll || right!=c->amplitude_us+roll;
-    s->logical_us[0]=(-common+yaw+c->twist_us*cosf(s->phase_rad))*s->ramp;
-    s->logical_us[1]=left*sinf(s->phase_rad)*s->ramp;
-    s->logical_us[2]=(common+yaw-c->twist_us*cosf(s->phase_rad))*s->ramp;
-    s->logical_us[3]=-right*sinf(s->phase_rad)*s->ramp;
+    s->vertical_correction_us=0;
+    if(c->stabilize && c->inertial_assist && s->imu_valid && s->inertial_valid && s->inertial_window_ready)
+        s->vertical_correction_us=-c->kz_position*s->inertial_z-c->kz_velocity*s->inertial_vz-c->kz_accel*s->mean_az;
+    float amplitude=c->amplitude_us+s->vertical_correction_us;
+    if(!isfinite(amplitude)) { s->reason="motion_numeric_fault";return false; }
+    if(c->stabilize && c->inertial_assist && amplitude<0) { amplitude=0;s->saturated=true; }
+    generator_mix(c,s->phase_rad,amplitude,s->correction_us,s->logical_us);
     for(unsigned i=0;i<4;i++) {
+        if (!isfinite(s->logical_us[i])) { s->reason="motion_numeric_fault"; return false; }
         unsigned ch=c->channel[i];
-        float requested=c->center_us[ch]+c->direction[i]*s->logical_us[i];
-        float bounded=motion_clip(requested,MOTION_PULSE_MIN,MOTION_PULSE_MAX);
-        float step=motion_clip(bounded-s->output_us[ch],-c->slew_us_s*dt,c->slew_us_s*dt);
-        s->saturated |= bounded!=requested || fabsf(bounded-s->output_us[ch])>c->slew_us_s*dt+.001f;
-        s->output_us[ch]+=step;
+        float requested=c->center_us[ch]+c->trim_us[ch]+c->direction[i]*s->logical_us[i];
+        float center=c->center_us[ch]+c->trim_us[ch];
+        float span=fminf(c->pwm_half_span_us[i],fminf(center-c->min_us[ch],c->max_us[ch]-center));
+        float bounded=motion_clip(requested,center-span,center+span);
+        s->saturated |= bounded!=requested;
+        s->output_us[ch]=bounded;
     }
     s->updated_ms=now; ++s->ticks; return true;
 }

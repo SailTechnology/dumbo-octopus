@@ -1,0 +1,16 @@
+{
+  "checked": "2026-11-10",
+  "download_dir": "H:/Downloads/章鱼Mac地面站",
+  "python": {
+    "name": "cpython-3.12.16+20261026-aarch64-apple-darwin-install_only.tar.gz",
+    "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.12.16%2B20261026-aarch64-apple-darwin-install_only.tar.gz",
+    "sha256": "fbf4afef53c2a6b72bb741bc06d5671a9dfaf87bd84e5aa73ac9b3d0d589f14e",
+    "size": 25172086
+  },
+  "numpy": {
+    "name": "numpy-2.3.5-cp312-cp312-macosx_11_0_arm64.whl",
+    "url": "https://files.pythonhosted.org/packages/c5/65/df0db6c097892c9380851ab9e44b52d4f7ba576b833996e0080181c0c439/numpy-2.3.5-cp312-cp312-macosx_11_0_arm64.whl",
+    "sha256": "ee3888d9ff7c14604052b2ca5535a30216aa0a58e948cdd3eeb8d3415f638769",
+    "size": 12259838
+  }
+}

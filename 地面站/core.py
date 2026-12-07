@@ -14,19 +14,19 @@ import uuid
 from datetime import datetime, timezone
 
 APP_ID = 'dumbo-ground-station-v1'
-VERSION = '0.7.3'
+VERSION = '1.1.4'
 FIELDS = {
-    'neutral': ('中位', '原厂值', 0, 65535),
-    'min_angle': ('最小位置', '原厂值', 0, 65535),
-    'max_angle': ('最大位置', '原厂值', 0, 65535),
-    'min_pulse_us': ('最小脉宽', 'μs', 0, 16383),
-    'max_pulse_us': ('最大脉宽', 'μs', 0, 16383),
+    'neutral': ('中位', '位置计数', 0, 4096),
+    'min_angle': ('最小位置', '位置计数', 0, 4096),
+    'max_angle': ('最大位置', '位置计数', 0, 4096),
+    'min_pulse_us': ('最小脉宽', 'μs', 0, 4096),
+    'max_pulse_us': ('最大脉宽', 'μs', 0, 4096),
     'gain': ('增益', '', 0, 255),
     'damping': ('阻尼', '', 0, 255),
     'deadband': ('死区', '原厂值', 0, 13),
     'soft_start': ('软启动', '原厂值', 0, 255),
-    'max_power': ('最大功率', '原厂值', 0, 255),
-    'stall_time_ms': ('堵转时间', 'ms', 0, 25500),
+    'max_power': ('最大功率', '参数值', 0, 150),
+    'stall_time_ms': ('堵转时间', 'ms', 0, 20000),
     'stall_power': ('堵转功率', '原厂值', 0, 15),
     'inversion': ('反向', '0 / 1', 0, 1),
 }
@@ -153,8 +153,10 @@ class Store:
     def load(self, name, fallback):
         try:
             return json.loads((self.root / f'{name}.json').read_text(encoding='utf-8'))
-        except (ValueError, OSError):
+        except FileNotFoundError:
             return copy.deepcopy(fallback)
+        except (ValueError, OSError) as error:
+            raise RuntimeError(f'配置读取失败，原文件已保留：{self.root / (name + ".json")}') from error
 
     def save(self, name, data):
         with self.lock:

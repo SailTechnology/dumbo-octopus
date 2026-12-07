@@ -15,9 +15,9 @@ def main():
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     stubs = output / "sdk_stubs"
-    for name in ("esp_err.h", "driver/gpio.h", "driver/i2c_master.h", "esp_adc/adc_oneshot.h",
+    for name in ("esp_err.h", "esp_http_server.h", "driver/gpio.h", "driver/i2c_master.h", "esp_adc/adc_oneshot.h",
                  "esp_adc/adc_cali.h", "esp_adc/adc_cali_scheme.h", "esp_log.h", "esp_timer.h",
-                 "freertos/FreeRTOS.h", "freertos/task.h"):
+                 "freertos/FreeRTOS.h", "freertos/task.h", "freertos/semphr.h"):
         target = stubs / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text("/* Host declarations live in the test source. */\n", encoding="utf-8")
