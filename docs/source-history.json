@@ -8165,6 +8165,31 @@
           }
         ]
       }
+    },
+    {
+      "component": "controller",
+      "version": "0.7.3",
+      "source": "local-evidence/小飞象章鱼仿生/bench_20261103/before_fix/firmware/controller",
+      "destination": "history/partial/controller/v0.7.3-03f6cd1d",
+      "scope": "partial_backup_not_buildable",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 300,
+          "sha256": "a0b81e3b19fbe2aa1d61457a72879930fdb4af456ba7b102ea2b7942455c33e4"
+        },
+        {
+          "path": "main/ptk_readonly.c",
+          "bytes": 35277,
+          "sha256": "859df49fea036f94d46f3f06975753256166b971245a409d359b7b27c21cb536"
+        },
+        {
+          "path": "tests/test_ptk_readonly_runtime.c",
+          "bytes": 29119,
+          "sha256": "785962bba1b74231139d34ce0c8bceef1196f2b75715d5a515da1e5b2ce1d85a"
+        }
+      ]
     }
   ]
 }
