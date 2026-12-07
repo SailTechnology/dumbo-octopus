@@ -1,6 +1,20 @@
 # R8水下光学信标固件
 
-独立ESP-IDF工程，控制R8主板十路AL8860灯头。默认板型为Waveshare ESP32-S3-Zero **FH4R2 / 4 MB**，另有N8R8 / 8 MB配置。固件项目名`dumbo_beacon`，与机器人主控`dumbo_controller`分开。当前完成代码和离线验证，未烧录或实测灯头。
+独立ESP-IDF工程，控制R8主板十路AL8860灯头。默认板型为Waveshare ESP32-S3-Zero **FH4R2 / 4 MB**，另有N8R8 / 8 MB配置。固件项目名`dumbo_beacon`，与机器人主控`dumbo_controller`分开。2026-10-29已完成一块N8R8实物的USB首次安装、真实Wi-Fi OTA和USB供电空载控制检查；灯头电流、光学波形、温升、水下与压力验证另计。
+
+## 当前已安装设备
+
+- 稳定设备ID：`ac276ed30be0`，ESP32-S3-PICO-1，Flash/PSRAM均为8 MB；必须选择`esp32s3_zero_n8r8`，不能沿用脚本默认的4 MB板型。
+- 本次USB端口`COM14`，本次局域网地址`http://172.20.10.13/`；重插或DHCP重新分配后应重新确认，不能仅凭端口/IP认定设备身份。
+- 已安装`1.0.0-n8r8`。实物OTA从`ota_0`切换至`ota_1`，核对了同一设备、目标槽、ELF哈希、`image_state=2`和`boot_confirmed=true`。这是成功升级验收，未人为制造失败启动验证回滚。
+- 十路独占辨认、GPIO锁存器两态、租约到期关闭、单路20 Hz/双路8与13 Hz配置、辨认后原相位恢复、运行中拒绝改表及非法命令拦截已在该设备通过。频率和占空比仍是配置值，未用示波器或光电接收器测量。
+- 记录：项目`outputs/beacon_bringup_20261029/`；空载检查结束时所有通道均关闭且配置禁用。后续实灯结果以该目录的调试记录为准。
+
+在本目录执行本设备日常无线升级：
+
+```powershell
+.\tools\dev.ps1 -Action ota -BoardEnv esp32s3_zero_n8r8 -Url http://172.20.10.13 -DeviceId ac276ed30be0
+```
 
 ## 功能和操作
 
@@ -61,7 +75,7 @@ Wi-Fi/OTA头文件仅保存在`C:/Users/Sail/.cache/dumbo-beacon/private/`及英
 
 N8R8需加`-BoardEnv esp32s3_zero_n8r8`。USB首次安装写入bootloader、分区表、初始otadata和应用，先按需要备份原内容；日常OTA只写非当前应用槽，不改NVS、bootloader或分区表。
 
-两板型均保留`/api/ota`、Bearer凭据、设备ID、芯片/项目/板型、长度、SHA256和ESP镜像校验，升级期间锁定关灯。新镜像需定时器健康、HTTP已启动并联网后确认有效，60秒内不通过则尝试回滚。上传工具只有核对**同一设备、目标应用槽、版本、ELF哈希、有效镜像状态和启动确认**后才报告成功。目前尚无实机OTA或回滚验收记录。
+两板型均保留`/api/ota`、Bearer凭据、设备ID、芯片/项目/板型、长度、SHA256和ESP镜像校验，升级期间锁定关灯。新镜像需定时器健康、HTTP已启动并联网后确认有效，60秒内不通过则尝试回滚。上传工具只有核对**同一设备、目标应用槽、版本、ELF哈希、有效镜像状态和启动确认**后才报告成功。N8R8实机成功OTA已验收；FH4R2实机OTA及故意失败启动的回滚试验尚未进行。
 
 ## HTTP接口
 
@@ -102,6 +116,6 @@ C测试使用已有WSL `ArduPilot-4.6.2`的GCC，编译运行真实控制核心�
 
 另有网页四组控制流程测试、OTA上传器四项校验测试，以及现有地面站16项协议/HTTP回归。日志、波形、解调结果和映射在项目`outputs/beacon_control_20261024/`。链接检查确认定时ISR和控制函数在IRAM、共享状态在内部DRAM，并启用GPTimer缓存关闭期间运行配置。
 
-十路是物理控制容量，尚不能据此认定十频同时可识别；方波谐波、接收带宽、混叠和动态窗口需要逐路实测。先单灯20 Hz，再试8/13 Hz，按实测扩展。未进行实物波形、断网、功率、温升、水下、灌封或压力测试。
+十路是物理控制容量，尚不能据此认定十频同时可识别；方波谐波、接收带宽、混叠和动态窗口需要逐路实测。先单灯20 Hz，再试8/13 Hz，按实测扩展。2026-10-29的GPIO空载检查与成功OTA不替代实物波形、断网、功率、温升、水下、灌封或压力测试。
 
 实现参照[ESP-IDF GPTimer](https://docs.espressif.com/projects/esp-idf/en/v5.5.3/esp32s3/api-reference/peripherals/gptimer.html)、[ESP-IDF OTA](https://docs.espressif.com/projects/esp-idf/en/v5.5.3/esp32s3/api-reference/system/ota.html)和[AL8860原厂数据手册](https://www.diodes.com/datasheet/download/AL8860.pdf)。此项是既有硬件控制实现，不据此提出新的光学定位方法或创新性结论。
