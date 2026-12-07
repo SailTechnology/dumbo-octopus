@@ -10055,6 +10055,71 @@
           "sha256": "9df31898ec4a1a48e1ff7b9cd9d05e9186659574e4f9e64312b9570f82c89673"
         }
       ]
+    },
+    {
+      "component": "controller",
+      "version": "1.1.0",
+      "source": "local-evidence/小飞象章鱼仿生/steady_led_20261201/before/firmware/controller",
+      "destination": "history/partial/controller/v1.1.0-27468f26",
+      "scope": "partial_backup_not_buildable",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 634,
+          "sha256": "9becac36a840697bdf759d7f11522e41529f89f22101891a04b534ca0d45fcfa"
+        },
+        {
+          "path": "include/board_config.h",
+          "bytes": 1741,
+          "sha256": "5437d396bdb38564ee3644b15c3370b2035d7ce5887879d0e4a6aee0bdc8e6c0"
+        },
+        {
+          "path": "include/pool_sample.h",
+          "bytes": 810,
+          "sha256": "b83e07acc78400aaf8baa0dc79cf04708495417eb7a84f4ccbc923e934ead273"
+        },
+        {
+          "path": "include/pool_sample_state.h",
+          "bytes": 3665,
+          "sha256": "d05a02749072f9f83255aa87c65c25e414c8bc4f85d4a59040487aafa709dadf"
+        },
+        {
+          "path": "include/status_led_policy.h",
+          "bytes": 4081,
+          "sha256": "76392fd7ba12a405c6d41c9c90f20ca35c07b351e02721df970007df443c3d58"
+        },
+        {
+          "path": "main/pool_sample.c",
+          "bytes": 34019,
+          "sha256": "a8e96d500ac6b92c92db918d35ef15a38b66dbc5d656fe3487af6ed3c9193e75"
+        },
+        {
+          "path": "main/status_led.c",
+          "bytes": 16174,
+          "sha256": "0ad28f5b14f68ce0e7dc9d7ee6bbb2f7a4b1ff5010c495ecdd4fb7216fc78cea"
+        },
+        {
+          "path": "tests/test_pool_sample_runtime.c",
+          "bytes": 11975,
+          "sha256": "1c1e62b6b6e853a7da75f7a3154b52138ccbb4cb463e55c02790ad05b5c836a5"
+        },
+        {
+          "path": "tests/test_pool_sample_state.c",
+          "bytes": 4196,
+          "sha256": "83e2bfd73251f18db787fba053debfe3072829c23fb9a25c8ce294014aebbf94"
+        },
+        {
+          "path": "tests/test_status_led_policy.c",
+          "bytes": 10814,
+          "sha256": "6b0f9872d69506367388e5291d9321f237a13d233c9bd4161d8b72c8041bab4c"
+        },
+        {
+          "path": "tests/test_status_led_runtime.c",
+          "bytes": 14917,
+          "sha256": "74515b3f5783aa6edda78d7233808a69cdcba908166e4d411fe7c1d1fb2c8a4d"
+        }
+      ]
     }
   ]
 }
