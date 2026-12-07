@@ -18,6 +18,7 @@
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_rom_sys.h"
+#include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -33,6 +34,10 @@ static navigation_snapshot_t s_snapshot = [] { navigation_snapshot_t value{}; va
 static navigation_timebase_trace_t s_timebase_trace = {};
 static_assert(ImuTimebase::capacity == NAVIGATION_TIMEBASE_TRACE_CAPACITY, "Trace capacity must match the clock fit");
 static navigation_record_t *s_records;
+static navigation_frame_t *s_stream;
+static uint64_t s_stream_seq;
+static uint32_t s_board_boot_id, s_stream_epoch = 1;
+static portMUX_TYPE s_stream_lock = portMUX_INITIALIZER_UNLOCKED;
 static unsigned int s_command;
 static bool s_command_in_progress;
 static bool s_exporting;
@@ -83,6 +88,82 @@ void navigation_get(navigation_snapshot_t *snapshot)
     portENTER_CRITICAL(&s_lock);
     *snapshot = s_snapshot;
     portEXIT_CRITICAL(&s_lock);
+}
+
+uint32_t navigation_board_boot_id(void) { return s_board_boot_id; }
+
+size_t navigation_frames(uint64_t after, bool tail, navigation_frame_t *out, size_t limit,
+                         navigation_stream_info_t *info)
+{
+    if (!info || !out || !limit) return 0;
+    limit = std::min<size_t>(limit, NAVIGATION_STREAM_BATCH);
+    *info = {};
+    // Copy only metadata while holding the spinlock; each frame is copied under
+    // its own short lock so HTTP pagination cannot stall the 800 Hz producer.
+    portENTER_CRITICAL(&s_stream_lock);
+    info->available = s_stream != nullptr;
+    info->board_boot_id = s_board_boot_id;
+    info->clock_epoch = s_stream_epoch;
+    info->latest_seq = s_stream_seq;
+    info->oldest_seq = s_stream_seq ? (s_stream_seq > NAVIGATION_STREAM_CAPACITY ?
+        s_stream_seq-NAVIGATION_STREAM_CAPACITY+1 : 1) : 0;
+    portEXIT_CRITICAL(&s_stream_lock);
+    info->board_now_us = esp_timer_get_time();
+    portENTER_CRITICAL(&s_lock);
+    info->sensor_ready = s_snapshot.sensor_ready;
+    portEXIT_CRITICAL(&s_lock);
+    if (!info->available || !info->latest_seq) return 0;
+    if (tail) after = info->latest_seq > limit ? info->latest_seq-limit : 0;
+    info->lost = after+1 < info->oldest_seq ? info->oldest_seq-after-1 : 0;
+    uint64_t first = std::max(after+1, info->oldest_seq);
+    size_t count = 0;
+    for (uint64_t seq = first; seq <= info->latest_seq && count < limit; ++seq) {
+        portENTER_CRITICAL(&s_stream_lock);
+        const navigation_frame_t row = s_stream[(seq-1)%NAVIGATION_STREAM_CAPACITY];
+        portEXIT_CRITICAL(&s_stream_lock);
+        if (row.seq != seq) { ++info->lost; continue; }
+        out[count++] = row;
+    }
+    return count;
+}
+
+static void stream_discontinuity(void)
+{
+    portENTER_CRITICAL(&s_stream_lock);
+    ++s_stream_epoch;
+    portEXIT_CRITICAL(&s_stream_lock);
+}
+
+static void stream_frame(const navigation_snapshot_t &data, const ImuTimebase &timebase,
+                         uint64_t fifo_read_us, bool saturated, uint32_t calibration_revision)
+{
+    if (!s_stream) return;
+    navigation_frame_t row{};
+    row.sensor_time_us = data.sensor_time_us;
+    row.fifo_read_us = fifo_read_us;
+    row.dt_us = static_cast<uint32_t>(data.dt_us);
+    row.calibration_revision = calibration_revision;
+    const double mapped = timebase.mapToHostUs(row.sensor_time_us);
+    row.timebase_scale = timebase.estimatedScale();
+    row.timebase_rms_us = timebase.residualRmsUs();
+    if (timebase.ready() && std::isfinite(mapped) && mapped > 0) {
+        row.board_time_us = static_cast<uint64_t>(std::llround(mapped));
+        row.flags |= NAV_FRAME_TIMEBASE_READY;
+    }
+    if (saturated) row.flags |= NAV_FRAME_SATURATED;
+    if (data.accel_calibrated_saved) row.flags |= NAV_FRAME_ACCEL_CALIBRATED;
+    if (data.intrinsics_active) row.flags |= NAV_FRAME_INTRINSICS_ACTIVE;
+    if (data.imu_quiet) row.flags |= NAV_FRAME_IMU_QUIET;
+    for (unsigned i=0; i<3; ++i) {
+        row.accel_mps2[i] = data.accel_mps2[i]; row.gyro_rps[i] = data.gyro_rps[i];
+        row.raw_accel_mps2[i] = data.raw_accel_mps2[i]; row.raw_gyro_rps[i] = data.raw_gyro_rps[i];
+    }
+    for (unsigned i=0; i<4; ++i) row.attitude_quaternion[i] = data.attitude_quaternion[i];
+    portENTER_CRITICAL(&s_stream_lock);
+    row.seq = ++s_stream_seq;
+    row.clock_epoch = s_stream_epoch;
+    s_stream[(row.seq-1)%NAVIGATION_STREAM_CAPACITY] = row;
+    portEXIT_CRITICAL(&s_stream_lock);
 }
 
 void navigation_get_timebase_trace(navigation_timebase_trace_t *trace)
@@ -549,7 +630,11 @@ static void navigation_task(void *argument)
     uint64_t last_sensor_read_host_us = last_good_host_us;
     uint64_t cache_read_host_us = last_good_host_us;
     uint32_t last_stack_check = UINT32_MAX;
+    uint32_t stream_calibration_revision = 0;
+    bool stream_gap = false;
     const auto invalidate_timebase = [&]() {
+        if (!stream_gap) stream_discontinuity();
+        stream_gap = true;
         timebase.clear();
         publish_timebase_trace(timebase, data);
         data.timebase_ready = data.timebase_applied = false;
@@ -570,6 +655,7 @@ static void navigation_task(void *argument)
             data.intrinsics_last_error = persist_full_intrinsics(command == SET_INTRINSICS ? &queued_intrinsics : nullptr);
             ++data.intrinsics_update_seq;
             if (data.intrinsics_last_error == ESP_OK) {
+                ++stream_calibration_revision;
                 data.intrinsics_active = data.intrinsics_saved = command == SET_INTRINSICS;
                 data.intrinsics = queued_intrinsics;
                 data.calibrated = data.calibrating = data.startup_window_tracking = false;
@@ -768,6 +854,7 @@ static void navigation_task(void *argument)
                         data.accel_calibration_error = saved;
                         data.accel_calibrating = false;
                         if (saved == ESP_OK) {
+                            ++stream_calibration_revision;
                             accel_model = accel_capture.result;
                             data.accel_calibrated_saved = true;
                             publish_accel_calibration(data, accel_model);
@@ -855,6 +942,8 @@ static void navigation_task(void *argument)
                     ESP_LOGI(TAG, "Recording finished; raw data frozen for CSV export");
                 }
             }
+            stream_frame(data, timebase, cache_read_host_us, saturated, stream_calibration_revision);
+            stream_gap = false;
             uint32_t processing_us = esp_timer_get_time() - processing_start;
             data.max_processing_us = std::max(data.max_processing_us, processing_us);
             data.total_processing_us += processing_us;
@@ -909,8 +998,14 @@ static void navigation_task(void *argument)
 
 esp_err_t navigation_start(void)
 {
+    s_board_boot_id = esp_random();
+    if (!s_board_boot_id) s_board_boot_id = 1;
     s_records = static_cast<navigation_record_t *>(heap_caps_calloc(CAPACITY, sizeof(navigation_record_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (!s_records) return ESP_ERR_NO_MEM;
+    s_stream = static_cast<navigation_frame_t *>(heap_caps_calloc(NAVIGATION_STREAM_CAPACITY, sizeof(navigation_frame_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    // Streaming is optional for existing navigation/OTA safety. The endpoint
+    // reports unavailable if PSRAM is exhausted; never shrink saved recordings.
+    if (!s_stream) ESP_LOGW(TAG, "Read-only IMU stream unavailable: PSRAM allocation failed");
     // ELF stack frames alone reached ~8 KiB along the startup-test path.
     if (xTaskCreatePinnedToCore(navigation_task, "navigation", 12288, NULL, 6, NULL, 1) != pdPASS) return ESP_ERR_NO_MEM;
     return ESP_OK;

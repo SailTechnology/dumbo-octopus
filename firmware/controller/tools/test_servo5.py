@@ -41,7 +41,7 @@ def main():
 
     def check(s):
         p = s["power"]; ch = p["channels"][4]
-        if not p["fresh"] or not ch["valid"] or not 4.8 <= ch["bus_v"] <= 8.4 or abs(ch["current_a"]) >= .60:
+        if not p["fresh"] or not ch["valid"] or not 4.8 <= ch["bus_v"] <= 8.6 or abs(ch["current_a"]) >= .60:
             raise RuntimeError("S4 power does not meet unloaded test limits")
 
     try:

@@ -1,10 +1,14 @@
 # 小飞象章鱼主控开发
 
-2026-10-22：源码版本 `0.6.0-n8r8` 已加入光学眼 I²C 采集、主板网页校准与 NVS 保存，见 [光学眼接线与校准](OPTICAL_EYE.md)。本轮完成编译及模拟测试，尚未升级实板；下面 `0.5.1-n8r8` 为此前已上板基线。主板日常升级继续使用 Wi-Fi OTA。
+2026-10-29 后续：按用户要求补充参数写入、中点小幅变更和自动恢复流程，候选版本 `0.6.12-n8r8` 已完成离线验证与编译准备。因电脑切到校园网且 `SaiPhone` 热点不可见，尚未上传或实际写入。待完成的实板步骤及本轮授权的 8.6 V 空载容差见 [PTK 写入测试说明](PTK_WRITE_BENCH.md)。
+
+2026-10-29：`0.6.11-n8r8` 已通过 Wi-Fi OTA 上板，第五路 PTK 参数读取实测成功。单片机直连使用 **115200、8N1**，连续三次收到相同 38 字节参数块并通过校验；最终默认配置亦已上板确认。8N2 对照出现 25 次帧错误；已补开默认未启用的帧错误中断。AF 读取未通过，本轮未写参数或进行运动测试。见 [PTK 只读测试说明](PTK_READONLY.md)及[完整实测记录](../../outputs/ptk_servo5_bench_20261029/测试结果.md)。
+
+2026-10-23：`0.6.3-n8r8` 已通过 Wi-Fi OTA 上板并完成同一设备、`ota_0→ota_1`、ELF 哈希、启动确认和回滚配置核对；单只光学眼 0x44 已实测采集。`0.6.1` 增加 I²C/ADC 转换超时分类、故障环节、Wi-Fi 断开与复位原因，`0.6.2` 补充成功通信耗时统计。电脑端已有四象限曲线、归一化位置图与可选轻度去毛刺，见 [显示器说明](tools/optical_eye_viewer/README.md)。`0.6.3` 两灯 3/7 Hz 实测在关环境灯、峰值 8 条件下完成“都关/单灯1/单灯2/同时/都关”五阶段识别并恢复状态灯；峰值 2 的首轮未达识别门限，保留为失败对照。两轮无削顶、丢帧或新增通信错误，结果见 [编码实测](../../outputs/controller_optical_eye_bench_20261023_01/led_codes_peak8_01/report.md)。这是双频标签演示，尚不代表数据包通信、角度精度或开环境灯验收。升级后另一次短暂失联记录 Wi-Fi 断开 11 次、最近原因 201，眼板超时仍为零；不能归因 ADC。接线、校准、诊断和测试命令见 [光学眼说明](OPTICAL_EYE.md)。
 
 当前实物为微雪 ESP32-S3-Zero-N8R8：2026-10-20 从 COM9 读取到 ESP32-S3-PICO-1 v0.2、8 MB Flash / 8 MB Octal PSRAM，USB VID:PID 为 303A:1001，序列号为 AC:27:6E:D3:0A:BC。采用 C + ESP-IDF + FreeRTOS，固定 PlatformIO Espressif32 6.13.0 / ESP-IDF 5.5.3。早期设计记录中的普通 FH4R2（4 MB / 2 MB）配置仍保留，但不是本次连接的模块。
 
-当前固件 `0.5.1-n8r8`：ICM-45686 设置 800 Hz FIFO/INT1 采样、两路 LN 低噪声模式、名义 100 Hz UI 低通及两路片内抗混叠 FIR。主位置使用独立双精度四元数进行陀螺捷联传播和 coning 补偿，VQF 提供因果零偏估计，保留固定零偏捷联、直接倾角约束积分两条对照。每轮记录前人工固定静置，最近 30–31 秒的校准参考持续刷新至开始记录；同一段加速度均值同时确定重力大小和初始倾角，运动期间冻结启动参考。支持六面加速度标定、60 秒记录和 CSV 导出；纯惯性连续运动 30 秒 / 10 cm 尚未通过验收。
+惯导功能沿用 `0.5.1-n8r8` 基线：ICM-45686 设置 800 Hz FIFO/INT1 采样、两路 LN 低噪声模式、名义 100 Hz UI 低通及两路片内抗混叠 FIR。主位置使用独立双精度四元数进行陀螺捷联传播和 coning 补偿，VQF 提供因果零偏估计，保留固定零偏捷联、直接倾角约束积分两条对照。每轮记录前人工固定静置，最近 30–31 秒的校准参考持续刷新至开始记录；同一段加速度均值同时确定重力大小和初始倾角，运动期间冻结启动参考。支持六面加速度标定、60 秒记录和 CSV 导出；纯惯性连续运动 30 秒 / 10 cm 尚未通过验收。
 
 0.4.4 起约用 30 秒被动估计传感器相对 ESP32 的时间比例，统一 VQF 周期与三条积分的时间尺度，任务期间冻结。0.4.7 把主控参考改为 FIFO SPI 批量读取完成时刻，并保留原逐帧处理时刻作同点对照；只读接口可导出 121 点滑窗。120 秒 GET 观察中，配对窗口的 RMS 中位数约 104→36 μs，比例估计波动约 2.76→0.82 ppm，实际采样率约 793.5 Hz。窗口重叠，这些值不代表绝对时钟或位置精度；见 [时基采样点修正与上板验证](../../outputs/controller_navigation_20261020/bench_047_fifo_timebase/时基采样点修正与上板验证_20261021.md)。
 
@@ -35,13 +39,13 @@ VS Code 打开 `controller.code-workspace`，按 **Ctrl+Shift+B** 编译；其�
 
 ## 基础程序
 
-- `main/board_i2c.c`、`main/optical_eye.c`、`main/optical_calibration.c`、`main/optical_eye_http.c`：共享 I²C 总线、双 ADS122C04 采集、遮光/增益/方向标定、独立 NVS 参数；提供 `GET/POST /api/eyes`、`GET /api/eyes/frames`，原始记录工具为 `tools/capture_optical_eyes.py`。当前使用常亮光源调试，未启用调制解调或导航融合。
+- `main/board_i2c.c`、`main/optical_eye.c`、`main/optical_calibration.c`、`main/optical_eye_http.c`：共享 I²C 总线、双 ADS122C04 采集、遮光/增益/方向标定、独立 NVS 参数；提供 `GET/POST /api/eyes`、`GET /api/eyes/frames`，原始记录工具为 `tools/capture_optical_eyes.py`。常亮光源用于标定；电脑显示器另提供 3/7 Hz 双频测试解调，尚未接入导航融合。
 
 - `main/app_main.c`：启动信息、复位原因、Flash / PSRAM 检测、1 Hz 心跳日志。
 - `main/board.c`：上电初始将五路舵机 GPIO4–8 拉低、IMU CS 拉高、外接灯珠 GPIO38 拉低；运行中 GPIO38 由状态灯任务接管。
 - `main/debug_console.c`、`main/web/index.html`：Wi-Fi STA 自动连接/重连、网页状态、8 KiB 内存日志缓冲；网页每 2 秒刷新，不依赖外部 CDN。
 - `main/peripheral_probe.c`：启动时只读检查 ICM-45686 和两颗 INA3221 的身份，各 16 次，结果显示在网页。
-- `main/status_led.c`：GPIO21 与 GPIO38 状态灯驱动，当前启用 40% 亮度；定义见 `BRINGUP_STATUS.md`。
+- `main/status_led.c`：GPIO21 与 GPIO38 状态灯驱动，普通状态灯为 40% 亮度；定义见 `BRINGUP_STATUS.md`。`0.6.3` 的 `main/status_led_test_http.c` 增加 `GET/POST /api/led-test`，提供限时、低亮度的 3/7 Hz 双灯编码试验与状态灯恢复，测试流程见 `OPTICAL_EYE.md`。
 - `main/navigation.cpp`、`include/strapdown.hpp`：TDK 驱动适配、片内 FIR/LPF 配置回读、VQF 姿态、启动零偏、三条积分、时序/错误统计和记录。
 - `include/navigation_attitude.hpp`：名义 800 Hz 陀螺传播、400 Hz 倾角/偏置校正，周期使用实测时基；比力先转入陀螺惯性系再平均，欧拉角显示以名义 50 Hz 更新。
 - `include/imu_timebase.hpp`：121 点、约 30 秒滑窗拟合传感器相对主控的时间比例，主控参考为 FIFO SPI 批量读取完成时刻；检查残差与比例范围，并提供按时间顺序的只读副本。不需要静置，不是 SI 时间校准。

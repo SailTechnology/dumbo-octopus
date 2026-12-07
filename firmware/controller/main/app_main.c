@@ -66,8 +66,8 @@ void app_main(void)
         static servo_test_snapshot_t servo; servo_test_get(&servo);
         ota_update_boot_check(network_err == ESP_OK && power_err == ESP_OK && nav_err == ESP_OK &&
             servo_err == ESP_OK && servo.policy_selftest_passed && nav.sensor_ready &&
-            nav.numerical_selftest_passed && power.samples && power.errors == 0 &&
-            esp_timer_get_time() / 1000 - power.updated_ms < 500);
+            nav.numerical_selftest_passed &&
+            power_monitor_currently_healthy(&power, esp_timer_get_time() / 1000));
         ESP_LOGI(TAG, "heartbeat uptime_ms=%" PRId64 " internal_heap=%u",
                  esp_timer_get_time() / 1000,
                  (unsigned int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));

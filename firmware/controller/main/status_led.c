@@ -3,6 +3,10 @@
 #include "board_config.h"
 #include "peripheral_probe.h"
 #include "status_led.h"
+#include "status_led_policy.h"
+#include "navigation.h"
+#include "ota_update.h"
+#include "servo_test.h"
 #include "driver/rmt_tx.h"
 #include "driver/rmt_encoder.h"
 #include "esp_log.h"
@@ -27,6 +31,91 @@ static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static status_led_snapshot_t s_snapshot = {.state = "boot"};
 static bool s_has_ip;
 static bool s_ever_connected;
+static bool s_task_ready;
+static status_led_test_snapshot_t s_test = {
+    .mode = STATUS_LED_TEST_RESTORE, .reason = "not_started"
+};
+
+static const char *test_busy_reason(void)
+{
+    if (ota_update_is_busy()) return "ota_busy";
+    servo_test_snapshot_t servo;
+    servo_test_get(&servo);
+    servo_group_snapshot_t group;
+    servo_group_get(&group);
+    if (group.low_battery || group.protection.latched) return "power_protection";
+    if (servo.enabled) return "servo_busy";
+    navigation_snapshot_t nav;
+    navigation_get(&nav);
+    if (nav.recording || nav.calibrating || nav.accel_calibrating) return "imu_busy";
+    return NULL;
+}
+
+void status_led_test_get(status_led_test_snapshot_t *snapshot)
+{
+    int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&s_lock);
+    *snapshot = s_test;
+    snapshot->driver_ready[0] = s_snapshot.onboard_driver_ready;
+    snapshot->driver_ready[1] = s_snapshot.external_driver_ready;
+    portEXIT_CRITICAL(&s_lock);
+    snapshot->remaining_ms = snapshot->active && snapshot->deadline_us > now ?
+        (uint32_t)((snapshot->deadline_us - now + 999) / 1000) : 0;
+}
+
+esp_err_t status_led_test_command(status_led_test_mode_t mode, unsigned peak,
+                                  unsigned lease_ms)
+{
+    return status_led_test_command_profile(mode, peak, lease_ms, STATUS_LED_TEST_SLOW);
+}
+
+esp_err_t status_led_test_command_profile(status_led_test_mode_t mode, unsigned peak,
+                                         unsigned lease_ms, status_led_test_profile_t profile)
+{
+    if (!status_led_test_profile_valid(profile)) return ESP_ERR_INVALID_ARG;
+    if (mode != STATUS_LED_TEST_RESTORE &&
+        !status_led_test_profile_parameters_valid(mode, peak, lease_ms, profile)) return ESP_ERR_INVALID_ARG;
+    /* Restore remains available while OTA or another operation is running. */
+    if (mode != STATUS_LED_TEST_RESTORE && test_busy_reason()) return ESP_ERR_INVALID_STATE;
+    int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&s_lock);
+    if (mode != STATUS_LED_TEST_RESTORE && (!s_task_ready ||
+        !s_snapshot.onboard_driver_ready || !s_snapshot.external_driver_ready)) {
+        portEXIT_CRITICAL(&s_lock);
+        return ESP_ERR_INVALID_STATE;
+    }
+    uint32_t id = s_test.command_id + 1;
+    s_test = (status_led_test_snapshot_t){
+        .active = mode != STATUS_LED_TEST_RESTORE, .mode = mode, .profile = profile,
+        .peak = mode != STATUS_LED_TEST_RESTORE ? peak : 0,
+        .command_id = id, .reason = mode == STATUS_LED_TEST_RESTORE ? "manual_restore" : "pending",
+        .deadline_us = mode == STATUS_LED_TEST_RESTORE ? 0 : now + (int64_t)lease_ms * 1000,
+    };
+    portEXIT_CRITICAL(&s_lock);
+    return ESP_OK;
+}
+
+esp_err_t status_led_test_refresh(uint32_t command_id, unsigned peak, unsigned lease_ms)
+{
+    if (peak > STATUS_LED_TEST_MAX_PEAK || lease_ms < 1000 ||
+        lease_ms > STATUS_LED_TEST_MAX_LEASE_MS) return ESP_ERR_INVALID_ARG;
+    if (test_busy_reason()) return ESP_ERR_INVALID_STATE;
+    int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&s_lock);
+    if (!s_test.active || s_test.command_id != command_id || !s_task_ready ||
+        !s_snapshot.onboard_driver_ready || !s_snapshot.external_driver_ready) {
+        portEXIT_CRITICAL(&s_lock);
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (s_test.peak != peak) {
+        s_test.peak = peak;
+        ++s_test.command_id;
+        s_test.output_command_id = 0;
+    }
+    s_test.deadline_us = now + (int64_t)lease_ms * 1000;
+    portEXIT_CRITICAL(&s_lock);
+    return ESP_OK;
+}
 
 void status_led_network_changed(bool has_ip)
 {
@@ -113,36 +202,49 @@ static void status_task(void *argument)
     const char *previous_state = NULL;
     uint32_t frames = 0;
     uint32_t errors = 0;
+    uint8_t previous_rgb[2][3] = {{255, 255, 255}, {255, 255, 255}};
+    uint32_t previous_command = 0;
     while (true) {
-        uint64_t now = esp_timer_get_time() / 1000;
-        bool connected;
-        bool ever_connected;
-        portENTER_CRITICAL(&s_lock);
-        connected = s_has_ip;
-        ever_connected = s_ever_connected;
-        portEXIT_CRITICAL(&s_lock);
+        int64_t now_us = esp_timer_get_time();
+        uint64_t now = now_us / 1000;
+        status_led_test_snapshot_t test;
+        status_led_test_get(&test);
+        if (test.active) {
+            const char *reason = test_busy_reason();
+            if (!reason && status_led_test_lease_expired(test.deadline_us, now_us)) reason = "lease_expired";
+            if (!reason && (!s_pixels[0].ready || !s_pixels[1].ready)) reason = "driver_error";
+            portENTER_CRITICAL(&s_lock);
+            if (s_test.command_id == test.command_id && s_test.active) {
+                if (reason) {
+                    s_test.active = false;
+                    s_test.mode = STATUS_LED_TEST_RESTORE;
+                    s_test.reason = reason;
+                } else if (!s_test.phase_start_us) {
+                    s_test.phase_start_us = now_us;
+                    s_test.reason = "active";
+                }
+                test = s_test;
+            }
+            portEXIT_CRITICAL(&s_lock);
+        }
         peripheral_probe_result_t peripherals;
         peripheral_probe_get(&peripherals);
-        uint8_t red = 0, green = 0, blue = 0;
-        const char *state;
-        if (now < 1500) {
-            state = "boot";
-            blue = BOARD_STATUS_LED_MAX_BRIGHTNESS;
-        } else if (peripherals.complete && (!identity_ok(&peripherals.imu) || !identity_ok(&peripherals.ina[0]) || !identity_ok(&peripherals.ina[1]))) {
-            state = "peripheral_fault";
-            red = now % 1500 < 150 || (now % 1500 >= 300 && now % 1500 < 450) ? BOARD_STATUS_LED_MAX_BRIGHTNESS : 0;
-        } else if (!peripherals.complete || !connected) {
-            state = !peripherals.complete ? "checking" : ever_connected ? "wifi_lost" : "connecting";
-            unsigned int phase = now % 2000;
-            unsigned int triangle = phase < 1000 ? phase : 2000 - phase;
-            uint8_t level = 2 + (BOARD_STATUS_LED_MAX_BRIGHTNESS - 2) * triangle / 1000;
-            if (ever_connected && peripherals.complete) {
-                level = now % 500 < 250 ? BOARD_STATUS_LED_MAX_BRIGHTNESS : 0;
-            }
-            red = green = level;
-        } else {
-            state = "ready";
-            green = now % 2000 < 300 ? BOARD_STATUS_LED_MAX_BRIGHTNESS : 0;
+        servo_group_snapshot_t group; servo_group_get(&group);
+        servo_test_snapshot_t servo; servo_test_get(&servo);
+        motion_snapshot_t motion; servo_motion_get(&motion);
+        status_indicator_t battery=battery_indicator(group.battery_valid,group.cell_v[0],group.cell_v[1],now,BOARD_STATUS_LED_MAX_BRIGHTNESS);
+        bool fault=group.protection.latched || group.shutdown_requested ||
+            (peripherals.complete && (!identity_ok(&peripherals.imu) || !identity_ok(&peripherals.ina[0]) || !identity_ok(&peripherals.ina[1]))) ||
+            (servo.reason && strcmp(servo.reason,"fault_reset") && (strstr(servo.reason,"error") || strstr(servo.reason,"timeout") ||
+             strstr(servo.reason,"stale") || strstr(servo.reason,"fault") || strstr(servo.reason,"tilt_limit") || strstr(servo.reason,"lease_expired")));
+        status_indicator_t movement=movement_indicator(fault,ota_update_is_busy(),group.enabled,
+            motion.active,motion.config.stabilize,motion.phase_rad,now,BOARD_STATUS_LED_MAX_BRIGHTNESS);
+        const char *state=movement.state;
+        uint8_t red=movement.rgb[0],green=movement.rgb[1],blue=movement.rgb[2];
+        if (test.active) {
+            state = "optical_led_test";
+            red = blue = 0;
+            green = 0;
         }
         if (!previous_state || strcmp(previous_state, state) != 0) {
             ESP_LOGI(TAG, "state=%s (onboard GPIO21, external GPIO38)", state);
@@ -152,16 +254,40 @@ static void status_task(void *argument)
             if (!s_pixels[i].ready) {
                 continue;
             }
-            esp_err_t err = pixel_send(&s_pixels[i], red, green, blue);
+            uint8_t level = test.active ? status_led_test_level(test.profile, test.mode, i, test.peak,
+                                                              test.phase_start_us, now_us) : 0;
+            bool on = level > 0;
+            uint8_t rgb[3];
+            memcpy(rgb,i==0?battery.rgb:movement.rgb,sizeof(rgb));
+            if(test.active) {rgb[0]=rgb[2]=0;rgb[1]=level;}
+            /* One RMT owner. During test send only changed levels or a new
+             * command; no HTTP handler writes or reuses RMT source buffers. */
+            if (test.active && test.command_id == previous_command &&
+                memcmp(rgb, previous_rgb[i], sizeof(rgb)) == 0) continue;
+            esp_err_t err = pixel_send(&s_pixels[i], rgb[0], rgb[1], rgb[2]);
             if (err == ESP_OK) {
                 ++frames;
+                memcpy(previous_rgb[i], rgb, sizeof(rgb));
+                int64_t emitted = esp_timer_get_time();
+                portENTER_CRITICAL(&s_lock);
+                if (test.command_id == s_test.command_id) {
+                    if (s_test.updates[i] && s_test.emitted_on[i] != on) ++s_test.edges[i];
+                    ++s_test.updates[i];
+                    s_test.emitted_on[i] = on;
+                    s_test.emitted_green[i] = rgb[1];
+                    s_test.last_emit_us[i] = emitted;
+                }
+                portEXIT_CRITICAL(&s_lock);
             } else {
                 ++errors;
                 ESP_LOGE(TAG, "LED %u transmission failed: %s", i, esp_err_to_name(err));
             }
         }
+        previous_command = test.command_id;
         const status_led_snapshot_t snapshot = {
-            .state = state,
+            .state = state, .battery_state=test.active?"optical_led_test":battery.state,
+            .onboard_rgb={previous_rgb[0][0],previous_rgb[0][1],previous_rgb[0][2]},
+            .external_rgb={previous_rgb[1][0],previous_rgb[1][1],previous_rgb[1][2]},
             .onboard_driver_ready = s_pixels[0].ready,
             .external_driver_ready = s_pixels[1].ready,
             .frames_sent = frames,
@@ -170,8 +296,10 @@ static void status_task(void *argument)
         };
         portENTER_CRITICAL(&s_lock);
         s_snapshot = snapshot;
+        if (test.command_id == s_test.command_id && s_pixels[0].ready && s_pixels[1].ready)
+            s_test.output_command_id = test.command_id;
         portEXIT_CRITICAL(&s_lock);
-        vTaskDelay(pdMS_TO_TICKS(50));
+        vTaskDelay(pdMS_TO_TICKS(test.active ? (test.profile == STATUS_LED_TEST_FAST ? 2 : 5) : 50));
     }
 }
 
@@ -205,8 +333,11 @@ esp_err_t status_led_start(void)
         ESP_LOGI(TAG, "Both status LEDs disabled; black frames sent, no periodic LED task");
         return first_error;
     }
-    if (xTaskCreate(status_task, "status_led", 3072, NULL, 1, NULL) != pdPASS) {
+    if (xTaskCreate(status_task, "status_led", 6144, NULL, 1, NULL) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
+    portENTER_CRITICAL(&s_lock);
+    s_task_ready = true;
+    portEXIT_CRITICAL(&s_lock);
     return first_error;
 }

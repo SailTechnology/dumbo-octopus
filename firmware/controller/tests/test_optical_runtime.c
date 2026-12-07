@@ -2,20 +2,38 @@
  * This verifies host behavior, NOT electrical bus timing or actual silicon. */
 #include "test_sdk.h"
 #include <assert.h>
+#include <setjmp.h>
 #include <stdio.h>
 #include <string.h>
 #include "../main/optical_eye.c"
 
-struct fake_device { uint8_t registers[4], count; bool present, ready, corrupt_crc, frozen, wrong_count; int32_t raw[4]; } devices[2];
+struct fake_device { uint8_t registers[4], count; bool present, ready, corrupt_crc, frozen, wrong_count, ignore_mux_write;
+    int64_t ready_at; unsigned conversion_delay_us, data_reads; int32_t raw[4]; } devices[2];
 static int64_t clock_us;
+static unsigned bus_wait_us;
+static unsigned device_speed[2], device_removals;
 static bool ota_busy, nvs_fail;
 static optical_calibration_t flash_cal[2];
 static bool flash_present[2];
 static optical_command_t queued;
 static bool queue_full;
+static bool stop_at_frame_delay;
+static uint32_t expected_frame_count[OPTICAL_EYE_COUNT];
+static jmp_buf frame_finished;
 
 int64_t esp_timer_get_time(void) { return clock_us; }
-void vTaskDelay(unsigned ms) { clock_us += ms*1000; }
+void vTaskDelay(unsigned ms) {
+    clock_us += ms*1000;
+    if (stop_at_frame_delay) {
+        /* The production owner must publish a complete sweep for both eyes
+         * before blocking for one tick. This verifies the fairness handoff
+         * exists, not real FreeRTOS/I2C contention or electrical timing. */
+        assert(ms == 1);
+        for (unsigned i=0; i<OPTICAL_EYE_COUNT; ++i)
+            assert(s_snapshot.eyes[i].frames == expected_frame_count[i]);
+        longjmp(frame_finished, 1);
+    }
+}
 uint32_t esp_random(void) { return 12345678; }
 void *heap_caps_calloc(size_t n,size_t size,unsigned flags) { (void)flags; return calloc(n,size); }
 bool ota_update_is_busy(void) { return ota_busy; }
@@ -28,33 +46,43 @@ int xTaskCreatePinnedToCore(void (*fn)(void *),const char *name,unsigned stack,v
 { (void)fn;(void)name;(void)stack;(void)arg;(void)priority;(void)handle;assert(core==0);return pdPASS; }
 
 esp_err_t i2c_master_bus_add_device(i2c_master_bus_handle_t bus,const i2c_device_config_t *config,i2c_master_dev_handle_t *out)
-{ assert(bus && (config->device_address==0x44||config->device_address==0x45)); assert(config->scl_speed_hz==100000);*out=&devices[config->device_address-0x44];return ESP_OK; }
-esp_err_t i2c_master_bus_rm_device(i2c_master_dev_handle_t d) { (void)d;return ESP_OK; }
+{ assert(bus && (config->device_address==0x44||config->device_address==0x45));
+  assert(config->scl_speed_hz==400000 || config->scl_speed_hz==100000);
+  device_speed[config->device_address-0x44]=config->scl_speed_hz;
+  *out=&devices[config->device_address-0x44];return ESP_OK; }
+esp_err_t i2c_master_bus_rm_device(i2c_master_dev_handle_t d) { (void)d;++device_removals;return ESP_OK; }
 esp_err_t i2c_master_probe(i2c_master_bus_handle_t bus,uint16_t address,int timeout)
 { (void)bus;(void)timeout;assert(address>=0x44 && address<=0x45);return devices[address-0x44].present?ESP_OK:ESP_ERR_NOT_FOUND; }
 
 esp_err_t i2c_master_transmit(i2c_master_dev_handle_t d,const uint8_t *bytes,size_t size,int timeout)
 {
-    (void)timeout;clock_us+=100;
+    clock_us+=100+bus_wait_us;
+    unsigned waited=bus_wait_us;bus_wait_us=0;
+    if(waited>=(unsigned)timeout*1000)return ESP_ERR_TIMEOUT;
     if(!d->present)return ESP_ERR_NOT_FOUND;
-    if(size==2) {assert((bytes[0]&0xf3)==0x40);d->registers[(bytes[0]>>2)&3]=bytes[1];}
-    else if(bytes[0]==ADS122_RESET) {memset(d->registers,0,4);d->count=0;d->ready=false;}
-    else if(bytes[0]==ADS122_START) {assert(!(d->registers[1]&8));if(!d->frozen) {d->count+=d->wrong_count?2:1;d->ready=true;}}
+    if(size==2) {assert((bytes[0]&0xf3)==0x40);unsigned reg=(bytes[0]>>2)&3;
+        if(reg!=0 || !d->ignore_mux_write)d->registers[reg]=bytes[1];}
+    else if(bytes[0]==ADS122_RESET) {memset(d->registers,0,4);d->count=0;d->ready=false;d->ready_at=0;}
+    else if(bytes[0]==ADS122_START) {assert(!(d->registers[1]&8));if(!d->frozen) {
+        d->count+=d->wrong_count?2:1;d->ready_at=clock_us+d->conversion_delay_us;d->ready=!d->conversion_delay_us;}}
     else assert(false);
     return ESP_OK;
 }
 
 esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t d,const uint8_t *tx,size_t txlen,uint8_t *rx,size_t rxlen,int timeout)
 {
-    (void)timeout;clock_us+=100;
+    clock_us+=100+bus_wait_us;
+    unsigned waited=bus_wait_us;bus_wait_us=0;
+    if(waited>=(unsigned)timeout*1000)return ESP_ERR_TIMEOUT;
     if(!d->present)return ESP_ERR_NOT_FOUND;
+    if(!d->frozen && d->ready_at && clock_us>=d->ready_at)d->ready=true;
     assert(txlen==1 && d->registers[2]==0x60);
     size_t payload;
     if(tx[0]==ADS122_RDATA) {
         assert(rxlen==6 && d->ready);
         unsigned ch=(d->registers[0]>>4)-8;assert(ch<4);
         uint32_t raw=d->raw[ch];rx[0]=d->count;rx[1]=raw>>16;rx[2]=raw>>8;rx[3]=raw;
-        payload=4;d->ready=false;
+        payload=4;d->ready=false;d->ready_at=0;++d->data_reads;
     } else {
         assert((tx[0]&0xf3)==0x20 && rxlen==3);
         unsigned reg=(tx[0]>>2)&3;rx[0]=d->registers[reg];if(reg==2 && d->ready)rx[0]|=0x80;payload=1;
@@ -75,9 +103,8 @@ void nvs_close(nvs_handle_t handle) {(void)handle;}
 
 static esp_err_t convert(eye_context_t *e,unsigned ch)
 {
-    esp_err_t err=write_register(e,0,ADS122_REG0(ch));
-    if(err==ESP_OK)err=send_command(e,ADS122_START);
-    int64_t started=clock_us;vTaskDelay(2);
+    int64_t started=0;
+    esp_err_t err=start_channel(e,ch,&started);
     if(err==ESP_OK)err=read_channel(e,ch,started);
     return err;
 }
@@ -86,16 +113,44 @@ int main(void)
 {
     clock_us=100000;
     assert(optical_eye_start()==ESP_OK);
+    assert(device_speed[0]==400000 && device_speed[1]==400000);
     eye_context_t *e=&s_eyes[0];
     connect_eye(e);assert(!e->status.online && e->status.last_error==ESP_ERR_NOT_FOUND);
     devices[0].present=true;connect_eye(e);assert(e->status.online && e->counter==0);
+    /* A shared-bus wait longer than 10 ms must not be mistaken for a missing ADC. */
+    uint8_t register_value;
+    bus_wait_us=20000;assert(read_register(e,1,&register_value)==ESP_OK && register_value==ADS122_REG1);
+    assert(e->status.io_success_over_10ms==1 && e->status.io_success_max_us==20100 &&
+           !strcmp(e->status.io_slowest_stage,"read_register"));
+    bus_wait_us=60000;assert(read_register(e,1,&register_value)==ESP_ERR_TIMEOUT);
+    assert(e->status.io_success_over_10ms==1 && e->status.io_success_max_us==20100);
+    fault(e,ESP_ERR_TIMEOUT);
+    assert(e->status.i2c_timeouts==1 && e->status.conversion_timeouts==0 &&
+           !strcmp(e->status.last_fault_stage,"read_register") && e->status.last_fault_register==1);
+    assert(e->status.i2c_target_hz==100000 && e->status.i2c_hz==400000 && e->status.i2c_fallbacks==1);
+    connect_eye(e);
+    assert(device_speed[0]==100000 && device_speed[1]==400000 && device_removals==1 &&
+           e->status.i2c_hz==100000 && e->status.i2c_fallbacks==1);
     for(int ch=0;ch<4;++ch)devices[0].raw[ch]=1000000+ch*10000;
     for(int ch=0;ch<4;++ch) {assert(convert(e,ch)==ESP_OK);assert(e->status.frame.raw[ch]==devices[0].raw[ch]);}
+    /* Production start performs MUX readback during conversion and does not
+     * depend on an unconditional 2 ms sleep. DRDY still waits for a late ADC. */
+    int64_t conversion_begin=clock_us;
+    assert(convert(e,0)==ESP_OK && clock_us-conversion_begin==500);
+    devices[0].conversion_delay_us=800;
+    conversion_begin=clock_us;
+    assert(convert(e,1)==ESP_OK && clock_us-conversion_begin>=1000);
+    devices[0].conversion_delay_us=0;
+    unsigned reads=devices[0].data_reads;
+    devices[0].ignore_mux_write=true;
+    assert(convert(e,2)==ESP_ERR_INVALID_RESPONSE && devices[0].data_reads==reads);
+    devices[0].ignore_mux_write=false;connect_eye(e);
     devices[0].count=255;e->counter=255;assert(convert(e,0)==ESP_OK && e->counter==0);
     devices[0].corrupt_crc=true;assert(convert(e,0)==ESP_ERR_INVALID_CRC && e->status.crc_errors==1);devices[0].corrupt_crc=false;
     fault(e,ESP_ERR_INVALID_CRC);assert(!e->status.online && !e->status.measurement.angle_valid);
     connect_eye(e);devices[0].wrong_count=true;assert(convert(e,0)==ESP_ERR_INVALID_RESPONSE && e->status.sequence_errors==1);devices[0].wrong_count=false;
-    connect_eye(e);devices[0].frozen=true;int64_t before=clock_us;assert(convert(e,0)==ESP_ERR_TIMEOUT && clock_us-before<30000);devices[0].frozen=false;
+    connect_eye(e);devices[0].frozen=true;int64_t before=clock_us;assert(convert(e,0)==ESP_ERR_TIMEOUT && clock_us-before<30000);
+    fault(e,ESP_ERR_TIMEOUT);assert(e->status.conversion_timeouts==1 && !strcmp(e->status.last_fault_stage,"wait_drdy"));devices[0].frozen=false;
     connect_eye(e);devices[0].registers[1]^=8;assert(verify_registers(e,0)==ESP_ERR_INVALID_RESPONSE);
     connect_eye(e);devices[0].present=false;assert(convert(e,0)==ESP_ERR_NOT_FOUND);devices[0].present=true;connect_eye(e);
     /* Both endpoints can exist without resetting the other ADC. */
@@ -126,7 +181,14 @@ int main(void)
     optical_frame_t frames[64];uint32_t oldest,latest,lost;
     assert(optical_eye_frames(0,frames,64,&oldest,&latest,&lost)==64 && oldest==89 && latest==600 && lost==88 && frames[0].seq==89);
     assert(optical_eye_frames(600,frames,64,&oldest,&latest,&lost)==0);
+    /* Execute the production task through its first complete frame. */
+    for (unsigned i=0; i<OPTICAL_EYE_COUNT; ++i)
+        expected_frame_count[i] = s_eyes[i].status.frames + 1;
+    stop_at_frame_delay = true;
+    if (!setjmp(frame_finished)) optical_task(NULL);
+    stop_at_frame_delay = false;
     puts("PASS: production sampler register/read/CRC/counter/timeout/reconnect, queue, NVS isolation/failure/readback, capture cancel and ring overflow (mock hardware)");
+    puts("PASS: complete four-channel sweeps are published before a one-tick lower-priority handoff (mock scheduler)");
     free(s_frames);
     return 0;
 }

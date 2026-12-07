@@ -1,0 +1,347 @@
+{
+  "version": "0.7.0",
+  "date": "2026-11-02",
+  "file_count": 68,
+  "files": [
+    {
+      "path": ".gitignore",
+      "bytes": 32,
+      "sha256": "0da8d7892687cf4acec4a880cc4d58f8995564816de7d3b3bcf1e3d6a1a70804"
+    },
+    {
+      "path": "README.md",
+      "bytes": 14186,
+      "sha256": "88e37c0cf49d05251d820a3a3f933e6acf730964c63b14ca4408ff172edfc1fe"
+    },
+    {
+      "path": "README_五路舵机与保护.md",
+      "bytes": 2025,
+      "sha256": "5e933e8df41db8292493ba3da1f9872ef3d599b917b08fc17501129250178ed2"
+    },
+    {
+      "path": "README_运动试验.md",
+      "bytes": 7953,
+      "sha256": "29411dd34e1943125c135f427b428f8c06ec79b2d35ea79866eb0d9538b51603"
+    },
+    {
+      "path": "app.py",
+      "bytes": 51070,
+      "sha256": "c87c2c2d8c94d26f0d576ca021cc5fb505199f36e66ae86a0efe547597865d58"
+    },
+    {
+      "path": "beacon.py",
+      "bytes": 14316,
+      "sha256": "2a63b3f7c036719488ce78dad1d249d9bbded32b1d7f6b21d200ca22b16b195e"
+    },
+    {
+      "path": "bridge_codec.py",
+      "bytes": 15558,
+      "sha256": "70c95a89f1bb65d8e2870f0e2293aed72bb647817510c007bba2d7fa18572742"
+    },
+    {
+      "path": "core.py",
+      "bytes": 26149,
+      "sha256": "6eb6d5aa3043ec6c512a07149c54a23b54f1c86a91f3c4834a20cc0903a0ebbc"
+    },
+    {
+      "path": "engineering.py",
+      "bytes": 14488,
+      "sha256": "4b80e5453e3fe8f0fb653fdbe6cbde2de0ef1e00d5c7e1f302ffb5c280f174ab"
+    },
+    {
+      "path": "engineering_trace.py",
+      "bytes": 1935,
+      "sha256": "34b8f019d577fced7fde45e5818dab2e9b33d8f95f25194295cd09203e331092"
+    },
+    {
+      "path": "frequency_plans.py",
+      "bytes": 4584,
+      "sha256": "a2713f4fda36066247972eee6c594018f093e99c901871be408eafcc50daf8aa"
+    },
+    {
+      "path": "legacy_redirects.py",
+      "bytes": 1244,
+      "sha256": "fe3c57c128d8f9b45b01462d55f90f0038d1735ae64ef41a44fdb69c19207efc"
+    },
+    {
+      "path": "motion.py",
+      "bytes": 6593,
+      "sha256": "ff3f52f1edd9b5f756a2cc4f7c9deee8d037df8982810bb486331f9bac15f388"
+    },
+    {
+      "path": "pool_test.py",
+      "bytes": 6220,
+      "sha256": "519b5f9f9a888322f67287b63f8b027edd0a273d45b6fbdca47ad3f6a88a5497"
+    },
+    {
+      "path": "ptk_bridge.py",
+      "bytes": 14061,
+      "sha256": "a5bcd90ca0ac5b49cb6ffa5f3aaeeb8e5df85e39ed0245864c150f1777431be0"
+    },
+    {
+      "path": "servo_live.py",
+      "bytes": 6562,
+      "sha256": "665fd9d080649349014ee4fd70d5c40b772e3c61ca6d987ae09f5563db1239f2"
+    },
+    {
+      "path": "simulation_context.py",
+      "bytes": 4692,
+      "sha256": "527caeca360c081f14a7c6d68a6641de30decc45c4eec4d520a52d6685e56207"
+    },
+    {
+      "path": "simulation_engine.py",
+      "bytes": 22327,
+      "sha256": "a4698c88838cdcbceb6fc03826fc3abbdee3ddede30a47921fc5cf478083cd32"
+    },
+    {
+      "path": "simulation_jobs.py",
+      "bytes": 8323,
+      "sha256": "122a5722923e0ffc07eee6fa53d0ef3e0d47bfb813f6e86a01c4451e2a9014be"
+    },
+    {
+      "path": "start.ps1",
+      "bytes": 2310,
+      "sha256": "97c9153f856a7f59497a76ea8ed6992ef45c057ab86aedeffffad2fa0f5a499c"
+    },
+    {
+      "path": "test_attitude.py",
+      "bytes": 3712,
+      "sha256": "1dd487b19df86e56d45a947c92b7ee92dbfd6ff10f5d47cd2e824291a57d2795"
+    },
+    {
+      "path": "test_engineering.py",
+      "bytes": 7664,
+      "sha256": "510ffb933558792f2b904ad523bf958455d472eb891d259cff94a69bdf438d2e"
+    },
+    {
+      "path": "test_fov_geometry.cjs",
+      "bytes": 676,
+      "sha256": "4a2588b6b780c6a29d16a4f5df13362c781921be143ba41f4390b51ec77a723c"
+    },
+    {
+      "path": "test_motion.py",
+      "bytes": 5118,
+      "sha256": "16843248e884eb632b48772a3276293d629aa82943131370329bde2772a3649b"
+    },
+    {
+      "path": "test_motion_math.cjs",
+      "bytes": 1141,
+      "sha256": "4e4ca0dfd5bb4f9d5b0359fe8a0bbec0d2bedcee089b56e22d4cbde833285910"
+    },
+    {
+      "path": "test_pool_test.py",
+      "bytes": 4129,
+      "sha256": "ec7baf050facc6cb7dc1cb35fca1415998ddbd05eed1a62a37660d9328e0c302"
+    },
+    {
+      "path": "test_ptk_bridge.py",
+      "bytes": 9268,
+      "sha256": "d8a2217aa9ef056cd4b3cc14c5e877ca65673e877638d71d710dac8c56f892ee"
+    },
+    {
+      "path": "test_simulation.py",
+      "bytes": 8734,
+      "sha256": "e082c4ed85216c6a9288064e8b86db026e5d73a08db5622d0b8b77a865025de7"
+    },
+    {
+      "path": "test_station.py",
+      "bytes": 19965,
+      "sha256": "5f1fc09fec8255c5bf885453899c3d2a6ed18d4d01d57c8936a8f27c6419c659"
+    },
+    {
+      "path": "test_unification.py",
+      "bytes": 12972,
+      "sha256": "f64eb6a7b1864960f0e883885cdf1ba778ca2ce54c9fe853226ecba7f8912d48"
+    },
+    {
+      "path": "tests/fixtures/ptk/formal_all_parameters.json",
+      "bytes": 5629,
+      "sha256": "38cf419063d77fa5fbd30288781442bfd5c5581bbd37c81ab09fd1488fc987a6"
+    },
+    {
+      "path": "tests/fixtures/ptk/formal_neutral.json",
+      "bytes": 5629,
+      "sha256": "e78fbae6c2ea81989e62286d623ebe823bdc47f6a00a39f14e2b0e8781a9a8ed"
+    },
+    {
+      "path": "tools/ExportCurrentModel.cs",
+      "bytes": 4223,
+      "sha256": "2756645b1066e917a221569ac79ec0dfb6e3711afc1eb88e6c5f1705783b0656"
+    },
+    {
+      "path": "tools/ExportFin.cs",
+      "bytes": 2007,
+      "sha256": "40ef7f1ba6c47a6432ebbdcbb20325e2f4e3ddab78475a50b860b38f9046916c"
+    },
+    {
+      "path": "tools/build_model.py",
+      "bytes": 5286,
+      "sha256": "9510fcf6aff113e849c0e2e3269e130cbc4e6ff30e373fd28fc79f02a891e68b"
+    },
+    {
+      "path": "tools/run_ui_fixture.py",
+      "bytes": 3228,
+      "sha256": "b229b93508a52ff17f2ba46f5c2f51c91c3c07cc4f146bb96493a1731633ad25"
+    },
+    {
+      "path": "tools/test_motion_ui.cjs",
+      "bytes": 4663,
+      "sha256": "3ee918f9ee3a92a0a45d0a5e4c67b01b9ae7e584a1fc009d33cd49ec514c5ed0"
+    },
+    {
+      "path": "web/app.js",
+      "bytes": 47000,
+      "sha256": "05040259d9c22cd57321006278d80a300e5208ba74d6be4cfa80d8411bf602bf"
+    },
+    {
+      "path": "web/cad-viewer.js",
+      "bytes": 13433,
+      "sha256": "83bc9a43c023abf3f969a8c0f731eba248ed70eb4505d9a6be0f0e63c882f128"
+    },
+    {
+      "path": "web/deepsea.css",
+      "bytes": 16518,
+      "sha256": "95d7976614ac494a06b0ce2571bfb02c461bd4645bef6f585b23777f1068930b"
+    },
+    {
+      "path": "web/dumbo-cute.ico",
+      "bytes": 75476,
+      "sha256": "2df7b3b6c5efd9aa03d944d52f1e2c81d8b1194897aca503b8f2c2f720166605"
+    },
+    {
+      "path": "web/dumbo.ico",
+      "bytes": 75476,
+      "sha256": "2df7b3b6c5efd9aa03d944d52f1e2c81d8b1194897aca503b8f2c2f720166605"
+    },
+    {
+      "path": "web/dumbo.png",
+      "bytes": 46672,
+      "sha256": "3ae2deedb6a138a7578fa30c8cc54472938ac780c87bf087dd4c162e334776e9"
+    },
+    {
+      "path": "web/dumbo.svg",
+      "bytes": 2280,
+      "sha256": "3b53dd5a2ac9a4dfb8be7de16aad0dfde9f69c5eefeef5279302de0170f591b9"
+    },
+    {
+      "path": "web/engineering.css",
+      "bytes": 7228,
+      "sha256": "ceac2bd96a52aab9ecfdf32c885f7e6d602bfedac93809a99271c94248d7ea66"
+    },
+    {
+      "path": "web/engineering.js",
+      "bytes": 22011,
+      "sha256": "822e61f62d3b4c3835eddffbe88b47d84860e051c0ef731a49472ab9f434a500"
+    },
+    {
+      "path": "web/fov-geometry.js",
+      "bytes": 1691,
+      "sha256": "0bfef0588a713a10fb101cfd3014a4c5e4bcd8dd6d14c17ba39ab743fe5cd595"
+    },
+    {
+      "path": "web/index.html",
+      "bytes": 7005,
+      "sha256": "1470dd9f95a87308784b4fc8813e9cbc30ae1ecfbf3ccfb3bdc0b5eaafc73e07"
+    },
+    {
+      "path": "web/kinematics.json",
+      "bytes": 2498,
+      "sha256": "e9e32007927ae16176f6b7c7f72cd560922dba7ec7fc0d2ea468c898e842c33d"
+    },
+    {
+      "path": "web/layout.js",
+      "bytes": 11414,
+      "sha256": "38fe182daba084cc19f3e1beb2f565fe375b3c6cb31c482474acbdb18aa538a2"
+    },
+    {
+      "path": "web/legacy-bridge.js",
+      "bytes": 2206,
+      "sha256": "2fc81d687689905be0757fc24e94a96d56cdc738372c50fe9687739b58882b55"
+    },
+    {
+      "path": "web/legacy-theme.css",
+      "bytes": 4888,
+      "sha256": "4ae446728f19a1b64d67ff1dc73e20e02c175ec5a583da0b39a44eee7d341e52"
+    },
+    {
+      "path": "web/manual-beacon.js",
+      "bytes": 7655,
+      "sha256": "23240133e593ce704974c60ffa4e9d248e6029b7158fbc4eb175f06e92c27121"
+    },
+    {
+      "path": "web/model-manifest.json",
+      "bytes": 73072,
+      "sha256": "6621ba4c6be0535a2862eadf9e2e9381a3e3e2e425fd7d5a1df37c4575037856"
+    },
+    {
+      "path": "web/model.bin",
+      "bytes": 53028576,
+      "sha256": "7c77225fb701b769b45927859e3183d5e6057c605e366a575ac4302ae0a3680b"
+    },
+    {
+      "path": "web/model.bin.gz",
+      "bytes": 8647214,
+      "sha256": "886fae1370b120f94865d2d3771f7abfe161048ab18a62ed504a344a78459716"
+    },
+    {
+      "path": "web/model.json",
+      "bytes": 25656,
+      "sha256": "8f34fb60c925ef6186b7ef15c8a6a82e1ece226106e5840f83e1af897a8be9c7"
+    },
+    {
+      "path": "web/motion-math.js",
+      "bytes": 2603,
+      "sha256": "d616addc5146d3caae0b7fc99a82c29df8d6fe52d452ce09a7c9f6e129fff5cc"
+    },
+    {
+      "path": "web/motion.css",
+      "bytes": 2554,
+      "sha256": "26cf499d3046676e481724e5abfd273397b2426a5869385255978ea6db17b402"
+    },
+    {
+      "path": "web/motion.js",
+      "bytes": 17494,
+      "sha256": "4545822b27db43ac4ef5c49e448edb1def1a1eb67b7723a512e6ee0f2b63af59"
+    },
+    {
+      "path": "web/planner.js",
+      "bytes": 11310,
+      "sha256": "48dc6ea08c58b049d4139d8a0f6cdcff8db5952e7cd63e4c249a6ee152eb3025"
+    },
+    {
+      "path": "web/pool-test.js",
+      "bytes": 5457,
+      "sha256": "5df4e09137144cfdfc3eb7f0d7b0e81de05615472f312e5180ad67e5e7e8e146"
+    },
+    {
+      "path": "web/ptk-ui.js",
+      "bytes": 7305,
+      "sha256": "b1d50ffd72fabe780412a76fdfe7e9da3108a37a8b0679833979964be2eb2e51"
+    },
+    {
+      "path": "web/servo-group.js",
+      "bytes": 4005,
+      "sha256": "0aea2bde5bb81a4e73ad34c3da773f1471d8e85c79f444f3ab1828f0cefe2adf"
+    },
+    {
+      "path": "web/servo-live.js",
+      "bytes": 8486,
+      "sha256": "f8e181dcfd8a54a76b579961a3d80e55df79a9de530e07a5d669d29a4d2de682"
+    },
+    {
+      "path": "web/simulation.js",
+      "bytes": 24286,
+      "sha256": "0074199043eba66e59159c107816ca19a601c349d724f917fc5823e33fcff887"
+    },
+    {
+      "path": "web/style.css",
+      "bytes": 25141,
+      "sha256": "f1cf5dc14a089a4b7aef2cae26a6eaba10420c42e3e44b9a1b6a1c69c24d6cc2"
+    },
+    {
+      "path": "启动地面站.cmd",
+      "bytes": 119,
+      "sha256": "15d7cc3aebfe92296422ec7e0435e54b114b4c51b679ac67e6eb7703a215a2b1"
+    }
+  ]
+}

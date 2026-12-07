@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>三灯俯视相对位置</title>
+  <style>
+    :root{color-scheme:dark;--bg:#07141d;--panel:#0b202b;--line:#173847;--text:#e8f2f4;--muted:#8aa5ae;--blue:#48a8ff;--orange:#ffad55;--green:#4bd6b3}
+    *{box-sizing:border-box}
+    html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font-family:"Segoe UI","Microsoft YaHei",sans-serif}
+    body{display:grid;grid-template-rows:auto 1fr;overflow:hidden}
+    header{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:16px 22px 12px}
+    h1{margin:0;font-size:18px;font-weight:600;letter-spacing:0}
+    .sub{margin-top:4px;color:var(--muted);font-size:11px}
+    .status{display:flex;align-items:center;gap:8px;font:12px "Cascadia Code",Consolas,monospace;color:#b8cbd1}
+    .dot{width:8px;height:8px;border-radius:50%;background:#8a625a}
+    .dot.live{background:var(--green);box-shadow:0 0 12px #4bd6b380}
+    #stage{position:relative;min-height:0;margin:0 14px 14px;border:1px solid var(--line);background:radial-gradient(circle at 50% 100%,#102a36 0,#081821 55%,#07141d 100%);overflow:hidden}
+    canvas{display:block;width:100%;height:100%}
+    .legend{position:absolute;left:16px;bottom:14px;display:flex;flex-wrap:wrap;gap:8px 18px;padding:8px 11px;background:#061119cc;border:1px solid #173747;font-size:12px}
+    .legend span{display:flex;align-items:center;gap:6px;color:#c5d8de}.legend i{width:8px;height:8px;border-radius:50%}
+    .notice{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:10px 14px;border:1px solid #274655;background:#081821e8;color:#b5cbd1;font-size:13px;text-align:center;max-width:90%}
+    .notice[hidden]{display:none}
+    @media(max-width:600px){header{padding:12px 14px 9px}h1{font-size:15px}.sub{font-size:10px}.status{font-size:10px}.legend{right:12px;left:12px;gap:6px 11px}}
+  </style>
+</head>
+<body>
+<header>
+  <div><h1>眼睛视野 · 三灯俯视相对方向</h1><div class="sub">眼孔在下方原点 · 上方为前方 · 等距方向示意</div></div>
+  <div class="status"><i class="dot" id="dot"></i><span id="status">正在读取 0x45</span></div>
+</header>
+<main id="stage">
+  <canvas id="fov"></canvas>
+  <div class="legend"><span><i style="background:var(--blue)"></i>ID1 · 8 Hz</span><span><i style="background:var(--orange)"></i>ID2 · 13 Hz</span><span><i style="background:var(--green)"></i>ID3 · 18 Hz</span></div>
+  <div class="notice" id="notice">等待三个频点的有效采样</div>
+</main>
+<script>
+(()=>{
+'use strict';
+const COLORS=['#48a8ff','#ffad55','#4bd6b3'],LABELS=['ID1','ID2','ID3'];
+const canvas=document.getElementById('fov'),ctx=canvas.getContext('2d');
+let live=null,cursor=0,generation=0,busy=false,timer=0,lastReal=0;
+let points=[null,null,null],shownAt=[0,0,0],lastFrameTime=0;
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+function resize(){
+  const r=canvas.parentElement.getBoundingClientRect(),d=window.devicePixelRatio||1;
+  canvas.width=Math.max(1,Math.round(r.width*d));canvas.height=Math.max(1,Math.round(r.height*d));
+  ctx.setTransform(d,0,0,d,0,0);draw();
+}
+function extract(){
+  const eyes=live&&live.eyes&&live.eyes.eyes||[],codes=live&&live.codes&&live.codes.eyes||[];
+  let eye=eyes.findIndex(e=>e&&e.online&&e.fresh);
+  if(eye<0)eye=eyes.findIndex(e=>e&&e.online);
+  if(eye<0)eye=1;
+  const code=codes[eye]||{},ids=Array.isArray(code.ids)?code.ids:[];
+  const now=performance.now(),dt=lastFrameTime?clamp((now-lastFrameTime)/1000,.01,.5):.15;
+  for(let i=0;i<3;i++){
+    const id=ids.find(x=>x&&x.id===i+1),q=id&&id.amplitude_abcd_v;
+    if(!q||q.length!==4||!(id.sum_amplitude_v>0))continue;
+    const total=id.sum_amplitude_v;
+    const rawU=(q[0]+q[1]-q[2]-q[3])/total;
+    const rawV=(q[1]+q[2]-q[0]-q[3])/total;
+    if(!Number.isFinite(rawU)||!Number.isFinite(rawV)||Math.abs(rawU)>1.2||Math.abs(rawV)>1.2)continue;
+    const prior=points[i],alpha=prior?1-Math.exp(-dt/.28):1,targetU=-rawU,targetV=-rawV;
+    points[i]={u:prior?prior.u+alpha*(targetU-prior.u):targetU,v:prior?prior.v+alpha*(targetV-prior.v):targetV,amp:id.sum_amplitude_v*1000,present:Boolean(id.present)};
+    shownAt[i]=now;
+  }
+  lastFrameTime=now;lastReal=live&&live.connected?now:lastReal;
+  document.getElementById('dot').classList.toggle('live',Boolean(live&&live.connected&&eye===1&&eyes[1]&&eyes[1].fresh));
+  document.getElementById('status').textContent=!live?'正在读取':!live.connected?'主板离线':`${eye===1?'0x45 · 右眼':'0x44 · 左眼'}${code.valid?' · 已解调':' · 等待窗口'}`;
+  draw();
+}
+function line(x1,y1,x2,y2,color,width=1,dash=[]){ctx.save();ctx.strokeStyle=color;ctx.lineWidth=width;ctx.setLineDash(dash);ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();ctx.restore()}
+function draw(){
+  const r=canvas.parentElement.getBoundingClientRect(),w=r.width,h=r.height;if(w<2||h<2)return;
+  ctx.clearRect(0,0,w,h);
+  const eye={x:w/2,y:h*.83},forward=Math.min(h*.66,w*.5),spread=forward*.82;
+  ctx.fillStyle='#0b222d';ctx.beginPath();ctx.moveTo(eye.x,eye.y);ctx.lineTo(eye.x-spread,eye.y-forward);ctx.lineTo(eye.x+spread,eye.y-forward);ctx.closePath();ctx.fill();
+  line(eye.x-spread,eye.y-forward,eye.x+spread,eye.y-forward,'#285064',1.5);
+  line(eye.x,eye.y,eye.x,eye.y-forward,'#376276',1,[6,6]);
+  for(let i=1;i<=4;i++){
+    const yy=eye.y-forward*i/4,sp=spread*i/4;
+    line(eye.x-sp, yy, eye.x+sp, yy,'#173846',1);
+  }
+  line(eye.x-spread*.5,eye.y,eye.x-spread*.5,eye.y-forward,'#143643',1,[3,7]);
+  line(eye.x+spread*.5,eye.y,eye.x+spread*.5,eye.y-forward,'#143643',1,[3,7]);
+  ctx.fillStyle='#d9e9ec';ctx.beginPath();ctx.arc(eye.x,eye.y,7,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#91acb6';ctx.font='12px "Segoe UI","Microsoft YaHei"';ctx.textAlign='center';ctx.fillText('眼孔',eye.x,eye.y+22);
+  ctx.fillStyle='#698995';ctx.font='11px "Segoe UI","Microsoft YaHei"';ctx.textAlign='left';ctx.fillText('前方',18,24);ctx.fillText('右 →',w-62,eye.y-12);
+  const now=performance.now();let visible=0;
+  points.forEach((p,i)=>{
+    if(!p||now-shownAt[i]>5000)return;visible++;
+    const u=clamp(p.u,-.99,.99),v=clamp(p.v,-.99,.99);
+    const x=eye.x+spread*u,y=eye.y-forward*.9;
+    line(eye.x,eye.y,x,y,COLORS[i]+'55',1.2,[5,6]);
+    const alpha=now-shownAt[i]>1500?.45:1;
+    ctx.save();ctx.globalAlpha=alpha;ctx.fillStyle=COLORS[i];ctx.shadowColor=COLORS[i];ctx.shadowBlur=14;
+    ctx.beginPath();ctx.arc(x,y,9,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.stroke();
+    ctx.fillStyle='#f1f7f8';ctx.font='600 15px "Segoe UI","Microsoft YaHei"';ctx.textAlign='left';ctx.fillText(LABELS[i],x+14,y-10);
+    ctx.fillStyle='#aac2ca';ctx.font='11px "Cascadia Code",Consolas,monospace';ctx.fillText(`${p.amp.toFixed(1)} mV`,x+14,y+7);
+    ctx.restore();
+  });
+  document.getElementById('notice').hidden=visible>0;
+  document.getElementById('notice').textContent=live&&live.connected?'等待三个频点的有效采样':'连接中断，等待主板恢复';
+}
+async function poll(){
+  if(busy)return;busy=true;clearTimeout(timer);
+  try{
+    const ctl=new AbortController(),abort=setTimeout(()=>ctl.abort(),6000);
+    const res=await fetch(`/api/live?after=${cursor}&generation=${generation}`,{cache:'no-store',signal:ctl.signal});clearTimeout(abort);
+    if(!res.ok)throw new Error('HTTP '+res.status);
+    live=await res.json();cursor=Number.isInteger(live.cursor)?live.cursor:cursor;generation=Number.isInteger(live.generation)?live.generation:generation;extract();
+  }catch(e){document.getElementById('dot').classList.remove('live');document.getElementById('status').textContent='等待本机数据';draw()}
+  finally{busy=false;timer=setTimeout(poll,160)}
+}
+new ResizeObserver(resize).observe(document.getElementById('stage'));
+resize();poll();
+})();
+</script>
+</body>
+</html>

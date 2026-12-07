@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "model": "nominal_air_equal_range",
+  "eye": 0,
+  "baseline_mm": 37.37,
+  "aperture_mm": 7.0,
+  "gap_mm": 3.9,
+  "max_angle_deg": 45,
+  "medium": "air",
+  "hood_height_mm": 5.5,
+  "sensor_height_above_pcb_mm": 1.6,
+  "calibrated": false,
+  "baseline_source": "2026-10-15 fabrication-review PCB U5/U9 placement plus Waveshare ESP32-S3-Zero v2 official STEP LED package center",
+  "evidence": "outputs/controller_optical_eye_bench_20261023_01/dual_led_geometry/geometry.json",
+  "hood_source": "tmp/eye_assembly_20261018/order_stp_export.json; middle size D7 H5.5",
+  "result_frame": "LED pair midpoint relative to optical aperture; X right, Y up, Z toward incoming light",
+  "assumptions": [
+    "Two light centers are approximately at equal range from the eye",
+    "Nominal circular aperture and quadrant geometry; no measured angular calibration",
+    "Hand rotation is mixed into translation estimates",
+    "Far-field aperture projection; near-field enlargement is reported by the model"
+  ]
+}

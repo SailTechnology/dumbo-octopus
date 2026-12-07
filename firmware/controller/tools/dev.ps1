@@ -17,9 +17,10 @@ if (-not (Test-Path -LiteralPath $pio)) {
 }
 
 # Keep authoritative sources in the repository; stage a real ASCII build directory.
-$aliasParent = Join-Path $env:USERPROFILE 'esp-projects'
-$projectAlias = Join-Path $aliasParent 'dumbo-controller-build'
-$cacheRoot = Join-Path $env:USERPROFILE '.cache\dumbo-controller'
+$aliasParent = 'H:\Temp\Codex\dumbo-controller'
+$projectAlias = Join-Path $aliasParent 'source'
+$cacheRoot = 'H:\Cache\dumbo-controller'
+if (-not (Test-Path -LiteralPath 'H:\')) { throw 'AI Workshop H: is unavailable; no C: fallback.' }
 New-Item -ItemType Directory -Path $aliasParent, $cacheRoot -Force | Out-Null
 $aliasItem = Get-Item -LiteralPath $projectAlias -Force -ErrorAction SilentlyContinue
 if ($aliasItem) {
@@ -35,6 +36,10 @@ $oldIoEncoding = $env:PYTHONIOENCODING
 $oldBuildDir = $env:PLATFORMIO_BUILD_DIR
 $env:PYTHONUTF8 = '1'
 $env:PYTHONIOENCODING = 'utf-8'
+$env:PYTHONDONTWRITEBYTECODE = '1'
+$env:TEMP = $aliasParent
+$env:TMP = $aliasParent
+$env:PLATFORMIO_CACHE_DIR = 'H:\Cache\PlatformIO'
 $env:PLATFORMIO_BUILD_DIR = Join-Path $cacheRoot 'build-ascii'
 
 function Invoke-Pio {

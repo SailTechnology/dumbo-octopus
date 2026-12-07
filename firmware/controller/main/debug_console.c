@@ -8,9 +8,12 @@
 #include "debug_console.h"
 #include "peripheral_probe.h"
 #include "status_led.h"
+#include "status_led_test_http.h"
 #include "power_monitor.h"
 #include "navigation.h"
 #include "servo_test.h"
+#include "motion_http.h"
+#include "ptk_readonly.h"
 #include "ota_update.h"
 #include "optical_eye.h"
 #include "driver/usb_serial_jtag.h"
@@ -55,6 +58,9 @@ static bool s_capturing;
 static esp_netif_t *s_station;
 static esp_timer_handle_t s_reconnect_timer;
 static httpd_handle_t s_server;
+static portMUX_TYPE s_network_stats_lock = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t s_wifi_disconnects;
+static unsigned s_last_wifi_reason;
 
 static int capture_vprintf(const char *format, va_list args)
 {
@@ -118,6 +124,10 @@ static void add_measurements(cJSON *status)
     cJSON_AddNumberToObject(p, "updated_ms", power.updated_ms);
     cJSON_AddNumberToObject(p, "age_ms", now - power.updated_ms);
     cJSON_AddNumberToObject(p, "samples", power.samples);
+    cJSON_AddNumberToObject(p, "ina_updated_ms", power.ina_updated_ms);
+    cJSON_AddNumberToObject(p, "ina_samples", power.ina_samples);
+    cJSON_AddNumberToObject(p, "ina_poll_ms", power.ina_poll_ms);
+    cJSON_AddNumberToObject(p, "servo_guard_poll_ms", 100);
     cJSON_AddNumberToObject(p, "errors", power.errors);
     cJSON_AddBoolToObject(p, "fresh", power.samples && now - power.updated_ms < 500);
     cJSON_AddBoolToObject(p, "adc_efuse_calibrated", power.adc_efuse_calibrated);
@@ -148,7 +158,10 @@ static void add_measurements(cJSON *status)
         cJSON_AddNumberToObject(item, "ina_address", i < 3 ? 0x40 : 0x41);
         cJSON_AddNumberToObject(item, "ina_channel", i < 3 ? i + 1 : i - 2);
         cJSON_AddStringToObject(item, "error", esp_err_to_name(ch->error));
-        cJSON_AddBoolToObject(item, "valid", power.samples && ch->error == ESP_OK && now - power.updated_ms < 500);
+        cJSON_AddNumberToObject(item, "updated_ms", ch->updated_ms);
+        cJSON_AddNumberToObject(item, "age_ms", now >= ch->updated_ms ? now - ch->updated_ms : 0);
+        cJSON_AddBoolToObject(item, "valid", power.samples && ch->error == ESP_OK &&
+                            now >= ch->updated_ms && now - ch->updated_ms < 500);
         cJSON_AddNumberToObject(item, "raw_shunt", ch->raw_shunt);
         cJSON_AddNumberToObject(item, "raw_bus", ch->raw_bus);
         if (power.samples && ch->error == ESP_OK) {
@@ -347,14 +360,18 @@ static esp_err_t imu_fast_get(httpd_req_t *req)
 {
     navigation_snapshot_t n;
     navigation_get(&n);
-    char body[768];
+    char body[1280];
     uint64_t age = esp_timer_get_time() / 1000 - n.updated_ms;
     int length = snprintf(body, sizeof(body),
-        "{\"seq\":%lu,\"updated_ms\":%llu,\"age_ms\":%llu,\"fresh\":%s,\"odr_hz\":800,\"rpy\":[%.5f,%.5f,%.5f],\"q\":[%.8f,%.8f,%.8f,%.8f],\"p\":[%.6f,%.6f,%.6f],\"v\":[%.6f,%.6f,%.6f]}",
+        "{\"seq\":%lu,\"updated_ms\":%llu,\"age_ms\":%llu,\"fresh\":%s,\"odr_hz\":800,\"rpy\":[%.5f,%.5f,%.5f],\"q\":[%.8f,%.8f,%.8f,%.8f],\"p\":[%.6f,%.6f,%.6f],\"v\":[%.6f,%.6f,%.6f],"
+        "\"sensor_time_us\":%llu,\"sensor_timebase_scale\":%.9f,\"sensor_timebase_applied\":%s,"
+        "\"gyro_rps\":[%.8f,%.8f,%.8f],\"accel_mps2\":[%.8f,%.8f,%.8f]}",
         (unsigned long)n.samples, (unsigned long long)n.updated_ms, (unsigned long long)age,
         n.sensor_ready && age < 200 ? "true" : "false", n.euler_deg[0], n.euler_deg[1], n.euler_deg[2],
         n.attitude_quaternion[0], n.attitude_quaternion[1], n.attitude_quaternion[2], n.attitude_quaternion[3],
-        n.position_m[0], n.position_m[1], n.position_m[2], n.velocity_mps[0], n.velocity_mps[1], n.velocity_mps[2]);
+        n.position_m[0], n.position_m[1], n.position_m[2], n.velocity_mps[0], n.velocity_mps[1], n.velocity_mps[2],
+        (unsigned long long)n.sensor_time_us, n.timebase_applied_scale, n.timebase_applied ? "true" : "false",
+        n.gyro_rps[0], n.gyro_rps[1], n.gyro_rps[2], n.accel_mps2[0], n.accel_mps2[1], n.accel_mps2[2]);
     if (length < 0 || length >= sizeof(body)) return ESP_FAIL;
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
@@ -464,7 +481,7 @@ static esp_err_t servo_post(httpd_req_t *req)
         read_finite_number(json, "lease_ms", &lease) && pulse == floor(pulse) && lease == floor(lease) &&
         pulse >= SERVO_TEST_MIN_US && pulse <= SERVO_TEST_MAX_US && lease >= 100 && lease <= SERVO_TEST_MAX_LEASE_MS;
     cJSON_Delete(json);
-    if (!valid) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "S4 only; enable at 1500us; range 1400..1600us; lease 100..1500ms");
+    if (!valid) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "S4 only; pulse 0..4096us; connection lease 100..1500ms");
     esp_err_t err = ESP_OK;
     if (stop) servo_test_stop("manual");
     else err = servo_test_command(enable, (unsigned int)pulse, (unsigned int)lease);
@@ -498,6 +515,119 @@ static bool read_matrix(cJSON *object, const char *key, double matrix[9])
     for (unsigned int i = 0; i < 3; ++i)
         if (!read_finite_array(cJSON_GetArrayItem(rows, i), matrix+3*i, 3)) return false;
     return true;
+}
+
+static cJSON *servo_group_json(void)
+{
+    servo_group_snapshot_t group; servo_group_get(&group);
+    servo_test_snapshot_t legacy; servo_test_get(&legacy);
+    power_snapshot_t power; power_monitor_get(&power);
+    uint64_t now = esp_timer_get_time() / 1000;
+    char device[13]; navigation_device_id(device);
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "device_id", device);
+    cJSON_AddBoolToObject(root, "ready", group.ready);
+    cJSON_AddBoolToObject(root, "enabled", group.enabled);
+    cJSON_AddBoolToObject(root, "group_active", group.group_active);
+    cJSON_AddStringToObject(root, "reason", legacy.reason);
+    cJSON_AddStringToObject(root, "last_error", esp_err_to_name(legacy.last_error));
+    cJSON_AddNumberToObject(root, "accepted_commands", group.accepted_commands);
+    cJSON_AddNumberToObject(root, "remaining_ms", group.deadline_ms > now ? group.deadline_ms - now : 0);
+    cJSON_AddNumberToObject(root, "min_pulse_us", SERVO_GROUP_MIN_US);
+    cJSON_AddNumberToObject(root, "max_pulse_us", SERVO_GROUP_MAX_US);
+    cJSON_AddNumberToObject(root, "max_lease_ms", SERVO_TEST_MAX_LEASE_MS);
+    cJSON_AddBoolToObject(root, "low_battery", group.low_battery);
+    cJSON_AddBoolToObject(root, "shutdown_requested", group.shutdown_requested);
+    cJSON_AddNumberToObject(root, "pack_v", group.pack_v);
+    cJSON_AddNumberToObject(root, "cell1_v", group.cell_v[0]);
+    cJSON_AddNumberToObject(root, "cell2_v", group.cell_v[1]);
+    cJSON_AddNumberToObject(root, "cell_warning_v", BATTERY_CELL_WARNING_V);
+    cJSON_AddNumberToObject(root, "cell_shutdown_v", BATTERY_CELL_SHUTDOWN_V);
+    cJSON_AddStringToObject(root, "shutdown_mode", "PWM low, CPU/Wi-Fi deep sleep; restart by power cycle");
+    cJSON_AddFalseToObject(root, "power_cut_available");
+    cJSON *protection = cJSON_AddObjectToObject(root, "protection");
+    cJSON_AddTrueToObject(protection, "enabled");
+    cJSON_AddBoolToObject(protection, "latched", group.protection.latched);
+    cJSON_AddStringToObject(protection, "reason", group.protection.reason);
+    cJSON_AddNumberToObject(protection, "fault_channel", group.protection.fault_channel);
+    cJSON_AddNumberToObject(protection, "trips", group.protection.trips);
+    cJSON_AddNumberToObject(protection, "hold_ms", group.protection.hold_ms);
+    cJSON_AddNumberToObject(protection, "sample_max_age_ms", SERVO_GUARD_SAMPLE_MAX_MS);
+    cJSON *limits = cJSON_AddArrayToObject(protection, "current_limit_a");
+    cJSON *hard = cJSON_AddArrayToObject(protection, "hard_limit_a");
+    cJSON *channels = cJSON_AddArrayToObject(root, "channels");
+    for (unsigned i = 0; i < 5; ++i) {
+        cJSON_AddItemToArray(limits, cJSON_CreateNumber(group.protection.limit_a[i]));
+        cJSON_AddItemToArray(hard, cJSON_CreateNumber(servo_current_guard_hard_limit(&group.protection, i)));
+        cJSON *channel = cJSON_CreateObject(); cJSON_AddItemToArray(channels, channel);
+        cJSON_AddNumberToObject(channel, "servo", i);
+        cJSON_AddNumberToObject(channel, "gpio", i + 4);
+        cJSON_AddNumberToObject(channel, "pulse_us", group.pulse_us[i]);
+        cJSON_AddNumberToObject(channel, "current_a", power.channels[i].current_a);
+        cJSON_AddNumberToObject(channel, "bus_v", power.channels[i].bus_v);
+        cJSON_AddNumberToObject(channel, "age_ms", now >= power.channels[i].updated_ms ? now - power.channels[i].updated_ms : 999999);
+        cJSON_AddStringToObject(channel, "error", esp_err_to_name(power.channels[i].error));
+    }
+    return root;
+}
+
+static esp_err_t servos_get(httpd_req_t *req)
+{
+    cJSON *root = servo_group_json();
+    char *body = cJSON_PrintUnformatted(root); cJSON_Delete(root);
+    if (!body) return ESP_ERR_NO_MEM;
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    esp_err_t error = httpd_resp_sendstr(req, body); cJSON_free(body); return error;
+}
+
+static esp_err_t servos_post(httpd_req_t *req)
+{
+    char type[48] = {0}, body[512];
+    httpd_req_get_hdr_value_str(req, "Content-Type", type, sizeof(type));
+    if (strncmp(type, "application/json", 16) || req->content_len <= 0 || req->content_len >= sizeof(body))
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Use bounded JSON");
+    size_t received = 0;
+    while (received < req->content_len) {
+        int count = httpd_req_recv(req, body + received, req->content_len - received);
+        if (count <= 0) return ESP_FAIL;
+        received += count;
+    }
+    body[received] = 0;
+    cJSON *json = cJSON_ParseWithOpts(body, NULL, true);
+    const char *action = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(json, "action"));
+    esp_err_t error = ESP_ERR_INVALID_ARG;
+    if (cJSON_IsObject(json) && action) {
+        if (!strcmp(action, "stop")) { servo_test_stop("manual_group_stop"); error = ESP_OK; }
+        else if (!strcmp(action, "reset_fault")) error = servo_group_reset_fault();
+        else if (!strcmp(action, "configure")) {
+            double values[5], hold = 0; float limits[5];
+            if (read_finite_array(cJSON_GetObjectItemCaseSensitive(json, "current_limit_a"), values, 5) &&
+                read_finite_number(json, "hold_ms", &hold) && hold == floor(hold) && hold >= 50 && hold <= 500) {
+                for (unsigned i = 0; i < 5; ++i) limits[i] = values[i];
+                error = servo_group_configure(limits, (unsigned)hold);
+            }
+        } else if (!strcmp(action, "enable") || !strcmp(action, "move")) {
+            double values[5], lease = 0; uint16_t pulses[5]; bool valid = true;
+            if (read_finite_array(cJSON_GetObjectItemCaseSensitive(json, "pulse_us"), values, 5) &&
+                read_finite_number(json, "lease_ms", &lease) && lease == floor(lease) && lease >= 100 && lease <= SERVO_TEST_MAX_LEASE_MS) {
+                for (unsigned i = 0; i < 5; ++i) {
+                    if (values[i] != floor(values[i]) || values[i] < SERVO_GROUP_MIN_US || values[i] > SERVO_GROUP_MAX_US) valid = false;
+                    pulses[i] = valid ? (uint16_t)values[i] : 0;
+                }
+                if (valid) error = servo_group_command(!strcmp(action, "enable"), pulses, (unsigned)lease);
+            }
+        }
+    }
+    cJSON_Delete(json);
+    cJSON *result = servo_group_json();
+    cJSON_AddBoolToObject(result, "accepted", error == ESP_OK);
+    cJSON_AddStringToObject(result, "error", esp_err_to_name(error));
+    char *output = cJSON_PrintUnformatted(result); cJSON_Delete(result);
+    if (!output) return ESP_ERR_NO_MEM;
+    httpd_resp_set_type(req, "application/json");
+    if (error != ESP_OK) httpd_resp_set_status(req, error == ESP_ERR_INVALID_ARG ? "400 Bad Request" : "409 Conflict");
+    esp_err_t sent = httpd_resp_sendstr(req, output); cJSON_free(output); return sent;
 }
 
 static esp_err_t intrinsics_post(httpd_req_t *req)
@@ -647,6 +777,24 @@ static esp_err_t nav_csv(httpd_req_t *req)
     return ESP_OK;
 }
 
+static const char *reset_reason_name(esp_reset_reason_t reason)
+{
+    switch (reason) {
+    case ESP_RST_POWERON: return "power_on";
+    case ESP_RST_EXT: return "external_reset";
+    case ESP_RST_SW: return "software_restart";
+    case ESP_RST_PANIC: return "panic";
+    case ESP_RST_INT_WDT: return "interrupt_watchdog";
+    case ESP_RST_TASK_WDT: return "task_watchdog";
+    case ESP_RST_WDT: return "watchdog";
+    case ESP_RST_BROWNOUT: return "brownout";
+    case ESP_RST_PWR_GLITCH: return "power_glitch";
+    case ESP_RST_CPU_LOCKUP: return "cpu_lockup";
+    case ESP_RST_USB: return "usb_reset";
+    default: return "other";
+    }
+}
+
 static esp_err_t status_get(httpd_req_t *req)
 {
     uint32_t flash_bytes = 0;
@@ -668,6 +816,15 @@ static esp_err_t status_get(httpd_req_t *req)
     cJSON_AddStringToObject(status, "idf", esp_get_idf_version());
     cJSON_AddStringToObject(status, "ip", address);
     cJSON_AddNumberToObject(status, "uptime_ms", esp_timer_get_time() / 1000);
+    cJSON_AddNumberToObject(status, "reset_reason", esp_reset_reason());
+    cJSON_AddStringToObject(status, "reset_reason_name", reset_reason_name(esp_reset_reason()));
+    portENTER_CRITICAL(&s_network_stats_lock);
+    uint32_t disconnects = s_wifi_disconnects;
+    unsigned wifi_reason = s_last_wifi_reason;
+    portEXIT_CRITICAL(&s_network_stats_lock);
+    cJSON_AddNumberToObject(status, "wifi_disconnects", disconnects);
+    cJSON_AddNumberToObject(status, "last_wifi_disconnect_reason", wifi_reason);
+    cJSON_AddNumberToObject(status, "internal_heap_min_bytes", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
     cJSON_AddNumberToObject(status, "flash_bytes", flash_bytes);
     cJSON_AddNumberToObject(status, "psram_bytes", esp_psram_is_initialized() ? esp_psram_get_size() : 0);
     cJSON_AddNumberToObject(status, "internal_heap_bytes", heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
@@ -698,7 +855,12 @@ static esp_err_t status_get(httpd_req_t *req)
     cJSON_AddNumberToObject(test, "remaining_ms", servo.deadline_ms > servo_now ? servo.deadline_ms - servo_now : 0);
     cJSON_AddNumberToObject(test, "accepted_commands", servo.accepted_commands);
     cJSON_AddNumberToObject(test, "stops", servo.stops);
-    cJSON_AddNumberToObject(test, "current_limit_a", SERVO_TEST_CURRENT_LIMIT_A);
+    servo_group_snapshot_t group; servo_group_get(&group);
+    cJSON_AddNumberToObject(test, "current_limit_a", group.protection.limit_a[4]);
+    cJSON_AddTrueToObject(test, "software_electrical_limits");
+    cJSON_AddBoolToObject(test, "group_active", group.group_active);
+    cJSON_AddItemToObject(status, "servo_group", servo_group_json());
+    cJSON_AddTrueToObject(test, "direct_target_updates");
     cJSON_AddStringToObject(test, "reason", servo.reason);
     cJSON_AddStringToObject(test, "last_error", esp_err_to_name(servo.last_error));
     status_led_snapshot_t leds;
@@ -709,6 +871,15 @@ static esp_err_t status_get(httpd_req_t *req)
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Out of memory");
     }
     cJSON_AddStringToObject(led_status, "state", leds.state);
+    cJSON_AddStringToObject(led_status, "battery_state", leds.battery_state?leds.battery_state:"battery_unknown");
+    cJSON_AddStringToObject(led_status, "onboard_role", "battery");
+    cJSON_AddStringToObject(led_status, "external_role", "movement");
+    cJSON *small=cJSON_AddArrayToObject(led_status,"onboard_rgb");
+    cJSON *large=cJSON_AddArrayToObject(led_status,"external_rgb");
+    for(unsigned i=0;i<3;i++) {
+        cJSON_AddItemToArray(small,cJSON_CreateNumber(leds.onboard_rgb[i]));
+        cJSON_AddItemToArray(large,cJSON_CreateNumber(leds.external_rgb[i]));
+    }
     cJSON_AddBoolToObject(led_status, "enabled", BOARD_STATUS_LEDS_ENABLED);
     cJSON_AddNumberToObject(led_status, "onboard_gpio", BOARD_ONBOARD_LED_GPIO);
     cJSON_AddNumberToObject(led_status, "external_gpio", BOARD_EXTERNAL_LED_GPIO);
@@ -806,6 +977,9 @@ static void on_network_event(void *argument, esp_event_base_t base, int32_t id, 
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         status_led_network_changed(false);
         const wifi_event_sta_disconnected_t *event = data;
+        portENTER_CRITICAL(&s_network_stats_lock);
+        ++s_wifi_disconnects; s_last_wifi_reason = event->reason;
+        portEXIT_CRITICAL(&s_network_stats_lock);
         ESP_LOGW(TAG, "Hotspot disconnected (reason=%u); retry in 3s", event->reason);
         esp_timer_start_once(s_reconnect_timer, 3000000);
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
@@ -855,7 +1029,7 @@ esp_err_t debug_console_start(void)
 
     httpd_config_t server = HTTPD_DEFAULT_CONFIG();
     server.max_open_sockets = 5;
-    server.max_uri_handlers = 16;
+    server.max_uri_handlers = 40;
     server.open_fn = low_latency_socket;
     server.lru_purge_enable = true;
     server.recv_wait_timeout = 3;
@@ -872,12 +1046,18 @@ esp_err_t debug_console_start(void)
         {.uri = "/api/imu", .method = HTTP_GET, .handler = imu_fast_get},
         {.uri = "/api/imu/timebase", .method = HTTP_GET, .handler = timebase_trace_get},
         {.uri = "/api/servo", .method = HTTP_POST, .handler = servo_post},
+        {.uri = "/api/servos", .method = HTTP_GET, .handler = servos_get},
+        {.uri = "/api/servos", .method = HTTP_POST, .handler = servos_post},
     };
     for (size_t i = 0; i < sizeof(routes) / sizeof(routes[0]); ++i) {
         ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_server, &routes[i]), TAG, "Web route");
     }
     ESP_RETURN_ON_ERROR(ota_update_register(s_server), TAG, "OTA routes");
+    ESP_RETURN_ON_ERROR(navigation_http_register(s_server), TAG, "IMU stream route");
     ESP_RETURN_ON_ERROR(optical_eye_http_register(s_server), TAG, "Optical eye routes");
+    ESP_RETURN_ON_ERROR(motion_http_register(s_server), TAG, "Motion routes");
+    ESP_RETURN_ON_ERROR(status_led_test_http_register(s_server), TAG, "LED test routes");
+    ESP_RETURN_ON_ERROR(ptk_readonly_register(s_server), TAG, "PTK read-only routes");
     ESP_LOGI(TAG, "Joining configured 2.4 GHz hotspot; control does not wait for Wi-Fi");
     return esp_wifi_start();
 }

@@ -7,7 +7,7 @@ import sys
 sys.stdout.reconfigure(encoding="utf-8")
 source = Path(__file__).resolve().parents[1]
 stage = Path(sys.argv[1]).absolute()
-assert stage == Path.home() / "esp-projects/dumbo-controller-build"
+assert stage == Path("H:/Temp/Codex/dumbo-controller/source")
 assert stage.resolve() == stage, "Build directory must be a real directory, not a junction"
 marker = stage / ".dumbo-build-source.json"
 previous = json.loads(marker.read_text(encoding="utf-8")) if marker.exists() else {}

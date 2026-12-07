@@ -1,0 +1,126 @@
+"""Motion draft + observed board state. Never renew a lease in a worker."""
+from __future__ import annotations
+import copy
+import math
+import time
+
+LIMITS = {'frequency_hz': (.1, 1.5), 'amplitude_us': (0, 80), 'twist_us': (0, 60),
+          'bias_us': (-40, 40), 'yaw_rate_dps': (-30, 30), 'kp_roll': (-3, 3),
+          'kd_roll': (-2, 2), 'kp_pitch': (-3, 3), 'kd_pitch': (-2, 2),
+          'kd_yaw': (-2, 2), 'slew_us_s': (10, 300), 'ramp_s': (1, 10), 'duration_s': (1, 60)}
+
+
+def defaults():
+    return dict(stabilize=False, frequency_hz=.5, amplitude_us=20, twist_us=10,
+                bias_us=0, yaw_rate_dps=0, kp_roll=.8, kd_roll=.25, kp_pitch=.8,
+                kd_pitch=.25, kd_yaw=.25, slew_us_s=150, ramp_s=2, duration_s=15,
+                channel=[0, 1, 2, 3], direction=[1, 1, 1, 1],
+                center_us=[1500]*5, mount_deg=[0, 0, 0])
+
+
+def validate(data):
+    if not isinstance(data, dict) or set(data) != set(defaults()):
+        raise ValueError('运动配置字段不完整或含未知字段')
+    for key, (lo, hi) in LIMITS.items():
+        v = data[key]
+        if type(v) not in (int, float) or not math.isfinite(v) or not lo <= v <= hi:
+            raise ValueError(f'{key} 需要 {lo}～{hi} 范围的有限数值')
+    if type(data['stabilize']) is not bool:
+        raise ValueError('姿态辅助开关无效')
+    for key, length in [('channel', 4), ('direction', 4), ('center_us', 5), ('mount_deg', 3)]:
+        if not isinstance(data[key], list) or len(data[key]) != length:
+            raise ValueError(f'{key} 长度无效')
+    if any(type(x) is not int for x in data['channel']) or sorted(data['channel']) != list(range(4)):
+        raise ValueError('A1/B1/A2/B2必须分别对应 S0～S3，不可重复')
+    if any(type(x) is not int or x not in (-1, 1) for x in data['direction']):
+        raise ValueError('舵机方向只能为 +1 或 -1')
+    if any(type(x) is not int or not 1450 <= x <= 1550 for x in data['center_us']):
+        raise ValueError('调试中位应在 1450～1550 μs')
+    if any(type(x) not in (int, float) or not math.isfinite(x) or not -180 <= x <= 180 for x in data['mount_deg']):
+        raise ValueError('安装旋转角无效')
+    return copy.deepcopy(data)
+
+
+class MotionLink:
+    def __init__(self, app):
+        self.app = app
+        self.observed = {}
+        self.received = 0
+        self.error = ''
+        self.draft = validate(app.workspace.store.load('motion', defaults()))
+
+    def save(self, config):
+        self.draft = validate(config)
+        self.app.workspace.store.save('motion', self.draft)
+        return {'ok': True, 'draft': copy.deepcopy(self.draft)}
+
+    def poll(self):
+        a = self.app
+        if a.source != 'live':
+            return
+        monitor = a.server.monitor
+        data = a.transport(monitor.url, '/api/motion', timeout=.6)
+        self.accept(data, monitor)
+
+    def accept(self, data, monitor):
+        a = self.app
+        if data.get('device_id') != a.device_id or data.get('protocol') != 'dumbo_motion_v1':
+            raise RuntimeError('运动接口身份或协议不匹配')
+        with a.lock:
+            if a.source == 'live' and monitor is a.server.monitor:
+                if (data.get('boot_id') == self.observed.get('boot_id') and
+                    data.get('server_ms', 0) < self.observed.get('server_ms', 0)):
+                    return  # An earlier GET must not overwrite a newer command receipt.
+                self.observed, self.received, self.error = copy.deepcopy(data), time.monotonic(), ''
+
+    def snapshot(self):
+        data = copy.deepcopy(self.observed)
+        age = (time.monotonic()-self.received)*1000 if self.received else None
+        fresh = self.app.source == 'live' and age is not None and age < 600
+        data.update(fresh=fresh, receive_age_ms=age, error=self.error)
+        if not fresh:
+            data.update(active=None, pwm_enabled=None, pose_valid=False, body_rpy_deg=None,
+                        body_rate_dps=None, pulse_us=[None]*5)
+        elif data.get('pose_age_ms', 999999)+age >= 250:
+            data.update(pose_valid=False, body_rpy_deg=None, body_rate_dps=None)
+        return data
+
+    def command(self, body):
+        a = self.app
+        action = body.get('action')
+        if action not in ('start', 'heartbeat', 'stop'):
+            raise ValueError('不支持的运动命令')
+        if a.source != 'live':
+            raise RuntimeError('请先连接主板；离线预演不会发送运动命令')
+        monitor = a.server.monitor
+        if action == 'start':
+            a.busy()
+            config = validate(body.get('config'))
+            if body.get('mapping_confirmed') is not True:
+                raise ValueError('先核对通道、方向和中位')
+            if config['stabilize'] and body.get('attitude_confirmed') is not True:
+                raise ValueError('先核对安装外参与姿态修正方向')
+            # Fresh identity/boot binding; do not replace a stale client's boot ID.
+            current = a.transport(monitor.url, '/api/motion', timeout=.6)
+            self.accept(current, monitor)
+            if type(body.get('boot_id')) is not int or body['boot_id'] != current.get('boot_id'):
+                raise RuntimeError('主板已重启或状态过期，请刷新后重新开始')
+            payload = {k: body[k] for k in ('action', 'boot_id', 'mapping_confirmed')}
+            payload.update(config=config, attitude_confirmed=body.get('attitude_confirmed') is True)
+        elif action == 'heartbeat':
+            if any(type(body.get(k)) is not int or not 0 < body[k] <= 0xffffffff for k in ('boot_id', 'session_id')):
+                raise ValueError('运动会话标识无效')
+            payload = {k: body[k] for k in ('action', 'boot_id', 'session_id')}
+        else:
+            payload = {'action': 'stop'}
+        # No retry, and no background renewal after browser close/disconnect.
+        result = a.transport(monitor.url, '/api/motion', payload, timeout=.6)
+        self.accept(result, monitor)
+        if result.get('accepted') is not True:
+            raise RuntimeError('主板未接受运动命令')
+        if action == 'start':
+            self.save(config)
+            a.workspace.event('板载运动已开始', detail=f"会话 {result.get('session_id')}；限时 {config['duration_s']} 秒")
+        elif action == 'stop':
+            a.workspace.event('发生器与全部 PWM 已停止')
+        return result

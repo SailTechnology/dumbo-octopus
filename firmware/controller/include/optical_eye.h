@@ -7,6 +7,8 @@
 #define OPTICAL_EYE_COUNT 2
 #define OPTICAL_FRAME_CAPACITY 512
 #define OPTICAL_FRAME_BATCH 64
+#define OPTICAL_EYE_I2C_FAST_HZ 400000
+#define OPTICAL_EYE_I2C_SAFE_HZ 100000
 
 typedef enum {
     EYE_DARK = 1, EYE_FLAT, EYE_POINT, EYE_FIT, EYE_POINTS_CLEAR,
@@ -32,6 +34,16 @@ typedef struct {
     bool online, saved, dirty;
     esp_err_t last_error, nvs_error;
     uint32_t frames, io_errors, crc_errors, sequence_errors, timeouts, reconnects;
+    uint32_t i2c_timeouts, conversion_timeouts;
+    uint32_t i2c_hz, i2c_target_hz, i2c_fallbacks;
+    uint32_t io_calls, io_success_over_10ms;
+    int64_t io_success_max_us, last_io_duration_us;
+    const char *io_slowest_stage;
+    int io_slowest_channel;
+    int64_t last_fault_us;
+    esp_err_t last_fault_error;
+    const char *last_fault_stage;
+    int last_fault_channel, last_fault_register;
     int64_t updated_us;
     double frame_hz, channel_skew_ms;
     optical_frame_t frame;

@@ -2,6 +2,7 @@
 #include "board_config.h"
 #include "board_i2c.h"
 #include "power_monitor.h"
+#include "servo_test.h"
 #include "driver/i2c_master.h"
 #include "esp_adc/adc_oneshot.h"
 #include "esp_adc/adc_cali.h"
@@ -41,17 +42,29 @@ static void power_task(void *argument)
     data.adc_ready = s_adc != NULL;
     data.adc_efuse_calibrated = s_cal != NULL;
     TickType_t wake = xTaskGetTickCount();
+    uint64_t last_ina_poll_ms = 0;
     while (true) {
+        servo_test_snapshot_t servo;
+        servo_test_get(&servo);
+        data.ina_poll_ms = servo.enabled ? 100 : 500;
+        uint64_t now_ms = esp_timer_get_time() / 1000;
+        bool full_ina = servo.enabled || !data.ina_samples || now_ms - last_ina_poll_ms >= data.ina_poll_ms;
         for (unsigned int chip = 0; chip < 2; ++chip) {
+            /* S4's supply/current remains sampled every 100 ms, including the
+             * idle-to-enabled transition. Other channels yield bus time while
+             * idle. Never stamp old INA readings with a fresh battery-ADC time. */
+            if (!full_ina && chip == 0) continue;
             esp_err_t config_error = read_word(s_ina[chip], 0x00, &data.ina_config[chip]);
             if (config_error == ESP_OK && data.ina_config[chip] != (chip == 0 ? 0x7327 : 0x6327)) config_error = ESP_ERR_INVALID_RESPONSE;
             if (config_error != ESP_OK) ++data.errors;
             unsigned int count = chip == 0 ? 3 : 2;
             for (unsigned int ch = 0; ch < count; ++ch) {
+                if (!full_ina && chip * 3 + ch != SERVO_TEST_INDEX) continue;
                 power_channel_t *item = &data.channels[chip * 3 + ch];
                 uint16_t shunt = 0, bus = 0;
                 esp_err_t a = read_word(s_ina[chip], 1 + 2 * ch, &shunt);
                 esp_err_t b = read_word(s_ina[chip], 2 + 2 * ch, &bus);
+                item->updated_ms = esp_timer_get_time() / 1000;
                 item->error = config_error != ESP_OK ? config_error : a != ESP_OK ? a : b;
                 if (item->error == ESP_OK) {
                     item->raw_shunt = (int16_t)shunt;
@@ -65,6 +78,11 @@ static void power_task(void *argument)
                     ++data.errors;
                 }
             }
+        }
+        if (full_ina) {
+            last_ina_poll_ms = now_ms;
+            data.ina_updated_ms = esp_timer_get_time() / 1000;
+            ++data.ina_samples;
         }
         for (unsigned int ch = 0; ch < 2; ++ch) {
             int sum = 0, mv = 0;

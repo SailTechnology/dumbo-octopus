@@ -4,6 +4,7 @@
 #include <string.h>
 #include "board_config.h"
 #include "ota_update.h"
+#include "boot_health.h"
 #include "servo_test.h"
 #include "navigation.h"
 #include "cJSON.h"
@@ -60,7 +61,8 @@ void ota_update_boot_check(bool peripherals_healthy)
     if (query == ESP_OK && state == ESP_OTA_IMG_VALID) { s_boot_confirmed = true; return; }
     const uint64_t now = esp_timer_get_time() / 1000;
     wifi_ap_record_t ap;
-    if (now >= 5000 && peripherals_healthy && esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+    static boot_health_t health;
+    if (boot_health_ready(&health, now, peripherals_healthy && esp_wifi_sta_get_ap_info(&ap) == ESP_OK)) {
         /* USB provisioning can start with erased otadata. Establish a valid
          * current slot so the first wireless update has a rollback candidate. */
         esp_err_t err = ESP_OK;

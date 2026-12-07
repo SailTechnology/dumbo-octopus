@@ -1,0 +1,13 @@
+{
+  "device_id": "ac276ed30abc",
+  "eye": 0,
+  "source": "2026-10-26反馈改为220kΩ+4.7nF，旧参考已作废，请重新遮光采零点",
+  "captured_at": "2026-10-23",
+  "dark_valid": false,
+  "dark_abcd": [0.7309954613259753, 0.8482147086341426, 0.9265260772885016, 0.9169328679078779],
+  "noise_abcd": [0.0005255109733359923, 0.000327482835234445, 0.0003582938172478103, 0.00040119501440007214],
+  "gain_abcd": [1, 1, 1, 1],
+  "evidence": "Historical 2026-10-23 dark_covered_01.csv values retained for audit only; invalid after 2026-10-26 passive rework. Backup: outputs/optical_eye_rework_test_20261026/viewer_change_backup/bench_reference.json",
+  "invalidated_at": "2026-10-26",
+  "hardware_signature": "Rf=220k;Cf=4.7nF;post=1k+3.3uF;manual_fixed"
+}

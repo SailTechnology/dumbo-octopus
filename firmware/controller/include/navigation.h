@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
+#include "esp_http_server.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -115,6 +116,34 @@ typedef struct {
 } navigation_record_t;
 
 typedef enum {NAV_CALIBRATE = 1, NAV_RECORD = 2, NAV_STOP = 3, NAV_ACCEL_CALIBRATE = 4} navigation_command_t;
+
+// Independent, continuously populated, read-only stream. Reading never starts,
+// stops or overwrites the explicit 60 s navigation recording.
+#define NAVIGATION_STREAM_CAPACITY 4096
+#define NAVIGATION_STREAM_BATCH 512
+#define NAV_FRAME_TIMEBASE_READY 1u
+#define NAV_FRAME_SATURATED 2u
+#define NAV_FRAME_ACCEL_CALIBRATED 4u
+#define NAV_FRAME_INTRINSICS_ACTIVE 8u
+#define NAV_FRAME_IMU_QUIET 16u
+typedef struct {
+    uint64_t seq, sensor_time_us, board_time_us, fifo_read_us;
+    uint32_t clock_epoch, calibration_revision, dt_us, flags;
+    double timebase_scale;
+    float timebase_rms_us;
+    float accel_mps2[3], gyro_rps[3], raw_accel_mps2[3], raw_gyro_rps[3];
+    float attitude_quaternion[4];
+} navigation_frame_t;
+typedef struct {
+    uint64_t oldest_seq, latest_seq, lost, board_now_us;
+    uint32_t board_boot_id, clock_epoch;
+    bool available, sensor_ready;
+} navigation_stream_info_t;
+
+uint32_t navigation_board_boot_id(void);
+size_t navigation_frames(uint64_t after, bool tail, navigation_frame_t *out, size_t limit,
+                         navigation_stream_info_t *info);
+esp_err_t navigation_http_register(httpd_handle_t server);
 
 #define NAVIGATION_TIMEBASE_TRACE_CAPACITY 121
 typedef struct {

@@ -14,11 +14,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Calibration mode: deliberate single shots avoid stale-channel assignment.
- * 100 kHz is conservative for initial wiring with the existing 4.7k pull-ups.
- * INA stays at its existing 100 kHz/10 Hz. No general-call reset or bus reset. */
-#define EYE_I2C_HZ 100000
-#define EYE_IO_TIMEOUT_MS 10
+/* Deliberate single shots avoid stale-channel assignment. Only eye-device
+ * transactions start at 400 kHz; IDF selects timing per device under its bus
+ * lock. Any eye transfer/protocol failure requests a sticky 100 kHz fallback
+ * for this boot. INA retains its 100 kHz device timing. No global bus reset. */
+/* IDF includes waiting for the shared I2C bus lock in this timeout. Match the
+ * INA driver's 50 ms budget; the former 10 ms budget can reject bus contention.
+ * ADC readiness still has its independent 25 ms deadline and CRC/counter gates. */
+#define EYE_IO_TIMEOUT_MS 50
 #define EYE_READY_TIMEOUT_US 25000
 #define EYE_RETRY_US 2000000
 #define EYE_CAPTURE_US 3000000
@@ -40,6 +43,8 @@ typedef struct {
     bool counter_valid;
     int64_t retry_us, rate_us, verify_us, capture_start_us;
     uint32_t rate_frames;
+    const char *io_stage;
+    int io_channel, io_register;
     double mean[6], m2[6], x_deg, y_deg;
 } eye_context_t;
 static eye_context_t s_eyes[OPTICAL_EYE_COUNT];
@@ -78,21 +83,47 @@ esp_err_t optical_eye_command(optical_command_t *command)
     return xQueueSend(s_commands, command, 0) == pdTRUE ? ESP_OK : ESP_ERR_INVALID_STATE;
 }
 
+static esp_err_t record_io(eye_context_t *eye, esp_err_t err, int64_t started)
+{
+    optical_eye_status_t *s = &eye->status;
+    s->last_io_duration_us = esp_timer_get_time() - started;
+    ++s->io_calls;
+    if (err == ESP_OK) {
+        if (s->last_io_duration_us > 10000) ++s->io_success_over_10ms;
+        if (s->last_io_duration_us > s->io_success_max_us) {
+            s->io_success_max_us = s->last_io_duration_us;
+            s->io_slowest_stage = eye->io_stage;
+            s->io_slowest_channel = eye->io_channel;
+        }
+    }
+    return err;
+}
+
 static esp_err_t send_command(eye_context_t *eye, uint8_t command)
 {
-    return i2c_master_transmit(eye->device, &command, 1, EYE_IO_TIMEOUT_MS);
+    eye->io_stage = command == ADS122_RESET ? "reset" : "start";
+    eye->io_register = -1;
+    int64_t started = esp_timer_get_time();
+    esp_err_t err = i2c_master_transmit(eye->device, &command, 1, EYE_IO_TIMEOUT_MS);
+    return record_io(eye, err, started);
 }
 
 static esp_err_t write_register(eye_context_t *eye, unsigned reg, uint8_t value)
 {
+    eye->io_stage = "write_register"; eye->io_register = (int)reg;
     const uint8_t data[] = {ADS122_WREG(reg), value};
-    return i2c_master_transmit(eye->device, data, sizeof(data), EYE_IO_TIMEOUT_MS);
+    int64_t started = esp_timer_get_time();
+    esp_err_t err = i2c_master_transmit(eye->device, data, sizeof(data), EYE_IO_TIMEOUT_MS);
+    return record_io(eye, err, started);
 }
 
 static esp_err_t read_register(eye_context_t *eye, unsigned reg, uint8_t *value)
 {
+    eye->io_stage = "read_register"; eye->io_register = (int)reg;
     uint8_t command = ADS122_RREG(reg), data[3];
+    int64_t started = esp_timer_get_time();
     esp_err_t err = i2c_master_transmit_receive(eye->device, &command, 1, data, sizeof(data), EYE_IO_TIMEOUT_MS);
+    record_io(eye, err, started);
     if (err != ESP_OK) return err;
     if (!ads122_crc_ok(data, 1)) { ++eye->status.crc_errors; return ESP_ERR_INVALID_CRC; }
     *value = data[0]; return ESP_OK;
@@ -118,19 +149,64 @@ static void capture_abort(eye_context_t *eye, const char *reason)
 
 static void fault(eye_context_t *eye, esp_err_t err)
 {
+    eye->status.last_fault_us = esp_timer_get_time();
+    eye->status.last_fault_error = err;
+    eye->status.last_fault_stage = eye->io_stage;
+    eye->status.last_fault_channel = eye->io_channel;
+    eye->status.last_fault_register = eye->io_register;
     eye->status.online = false; eye->status.last_error = err;
     eye->status.measurement.light_valid = eye->status.measurement.angle_valid = false;
     eye->status.frame_hz = 0;
     eye->counter_valid = false;
-    if (err == ESP_ERR_TIMEOUT) ++eye->status.timeouts;
+    if (err == ESP_ERR_TIMEOUT) {
+        ++eye->status.timeouts;
+        if (eye->io_stage && !strcmp(eye->io_stage, "wait_drdy")) ++eye->status.conversion_timeouts;
+        else ++eye->status.i2c_timeouts;
+    }
     else if (err != ESP_ERR_INVALID_CRC && err != ESP_ERR_INVALID_RESPONSE) ++eye->status.io_errors;
+    if (eye->status.i2c_target_hz > OPTICAL_EYE_I2C_SAFE_HZ &&
+        !(err == ESP_ERR_TIMEOUT && eye->io_stage && !strcmp(eye->io_stage, "wait_drdy"))) {
+        eye->status.i2c_target_hz = OPTICAL_EYE_I2C_SAFE_HZ;
+        ++eye->status.i2c_fallbacks;
+    }
     capture_abort(eye, "capture_failed_connection");
     eye->retry_us = esp_timer_get_time() + EYE_RETRY_US;
+    ESP_LOGI(TAG, "0x%02x fault=%s stage=%s ch=%d reg=%d; retry in 2s",
+             eye->status.address, esp_err_to_name(err), eye->io_stage ? eye->io_stage : "unknown",
+             eye->io_channel, eye->io_register);
+}
+
+static esp_err_t configure_eye_bus(eye_context_t *eye)
+{
+    if (eye->device && eye->status.i2c_hz == eye->status.i2c_target_hz) return ESP_OK;
+    /* The sampler is the sole owner of this handle; the completed transfer is
+     * no longer using it. IDF serializes remove/add with other device traffic.
+     * Allocation failure leaves a null handle which the reconnect loop retries. */
+    if (eye->device) {
+        esp_err_t err = i2c_master_bus_rm_device(eye->device);
+        if (err != ESP_OK) return err;
+        eye->device = NULL;
+        eye->status.i2c_hz = 0;
+    }
+    const i2c_device_config_t config = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = eye->status.address,
+        .scl_speed_hz = eye->status.i2c_target_hz,
+    };
+    esp_err_t err = i2c_master_bus_add_device(board_i2c_bus(), &config, &eye->device);
+    if (err == ESP_OK) eye->status.i2c_hz = eye->status.i2c_target_hz;
+    return err;
 }
 
 static void connect_eye(eye_context_t *eye)
 {
-    esp_err_t err = i2c_master_probe(board_i2c_bus(), eye->status.address, EYE_IO_TIMEOUT_MS);
+    esp_err_t err = configure_eye_bus(eye);
+    if (err != ESP_OK) {
+        eye->status.last_error = err;
+        eye->retry_us = esp_timer_get_time() + EYE_RETRY_US;
+        return;
+    }
+    eye->io_channel = eye->io_register = -1; eye->io_stage = "probe";
+    err = i2c_master_probe(board_i2c_bus(), eye->status.address, EYE_IO_TIMEOUT_MS);
     if (err != ESP_OK) {
         eye->status.last_error = err;
         eye->retry_us = esp_timer_get_time() + EYE_RETRY_US;
@@ -149,7 +225,8 @@ static void connect_eye(eye_context_t *eye)
     if (!strcmp(eye->status.message, "ready") || !strcmp(eye->status.message, "rescan")) eye->status.message = "connected";
     eye->rate_us = eye->verify_us = esp_timer_get_time(); eye->rate_frames = eye->status.frames;
     ++eye->status.reconnects;
-    ESP_LOGI(TAG, "ADS122C04 compatible register/CRC response at 0x%02x; ADC single shots, nominal AVDD 2.8 V", eye->status.address);
+    ESP_LOGI(TAG, "ADS122C04 register/CRC response at 0x%02x; I2C=%lu Hz, ADC single shots, nominal AVDD 2.8 V",
+             eye->status.address, (unsigned long)eye->status.i2c_hz);
 }
 
 static esp_err_t load_calibration(eye_context_t *eye, unsigned index)
@@ -259,8 +336,28 @@ static void capture_frame(eye_context_t *eye)
     s->capture_kind = 0;
 }
 
+static esp_err_t start_channel(eye_context_t *eye, unsigned ch, int64_t *started)
+{
+    eye->io_channel = (int)ch;
+    esp_err_t err = write_register(eye, 0, ADS122_REG0(ch));
+    if (err == ESP_OK) err = send_command(eye, ADS122_START);
+    if (err != ESP_OK) return err;
+    *started = esp_timer_get_time();
+    /* At 2000 SPS turbo a single shot nominally needs 0.52 ms (TI table 11).
+     * Read the MUX back after START so this existing CRC transaction overlaps
+     * conversion. A wrong MUX still faults before RDATA is accepted.
+     * The following DRDY loop remains authoritative; no conversion timing is
+     * inferred from a sleep or from this nominal data-sheet number. */
+    uint8_t readback = 0;
+    err = read_register(eye, 0, &readback);
+    if (err == ESP_OK && readback != ADS122_REG0(ch)) return ESP_ERR_INVALID_RESPONSE;
+    if (err == ESP_OK) eye->status.registers[0] = readback;
+    return err;
+}
+
 static esp_err_t read_channel(eye_context_t *eye, unsigned ch, int64_t started)
 {
+    eye->io_channel = (int)ch;
     uint8_t reg = 0;
     esp_err_t err;
     do {
@@ -268,12 +365,20 @@ static esp_err_t read_channel(eye_context_t *eye, unsigned ch, int64_t started)
         if (err != ESP_OK) return err;
         if ((reg & 0x7f) != ADS122_REG2) return ESP_ERR_INVALID_RESPONSE;
         if (reg & 0x80) break;
-        if (esp_timer_get_time()-started > EYE_READY_TIMEOUT_US) return ESP_ERR_TIMEOUT;
-        vTaskDelay(pdMS_TO_TICKS(1));
+        if (esp_timer_get_time()-started > EYE_READY_TIMEOUT_US) {
+            eye->io_stage = "wait_drdy"; return ESP_ERR_TIMEOUT;
+        }
+        /* A few short DRDY transactions cover the sub-ms conversion at 400k.
+         * They block on the I2C driver/ISR rather than spinning on the CPU.
+         * A late ADC then backs off to 1 ms polling, retaining the 25 ms limit. */
+        if (esp_timer_get_time()-started >= 1000) vTaskDelay(pdMS_TO_TICKS(1));
     } while (true);
     uint8_t command = ADS122_RDATA, data[6];
+    eye->io_stage = "read_data"; eye->io_register = -1;
+    int64_t io_started = esp_timer_get_time();
     err = i2c_master_transmit_receive(eye->device, &command, 1, data, sizeof(data), EYE_IO_TIMEOUT_MS);
     int64_t read_us = esp_timer_get_time();
+    record_io(eye, err, io_started);
     if (err != ESP_OK) return err;
     if (!ads122_crc_ok(data, 4)) { ++eye->status.crc_errors; return ESP_ERR_INVALID_CRC; }
     if (eye->counter_valid && (uint8_t)(data[0]-eye->counter) != 1) { ++eye->status.sequence_errors; return ESP_ERR_INVALID_RESPONSE; }
@@ -303,7 +408,7 @@ static void optical_task(void *unused)
         bool active = false;
         for (unsigned i=0; i<OPTICAL_EYE_COUNT; ++i) {
             eye_context_t *e = &s_eyes[i];
-            if (!e->status.online && e->device && esp_timer_get_time() >= e->retry_us) connect_eye(e);
+            if (!e->status.online && esp_timer_get_time() >= e->retry_us) connect_eye(e);
             active |= e->status.online;
         }
         if (!active) { publish(); vTaskDelay(pdMS_TO_TICKS(20)); continue; }
@@ -312,15 +417,9 @@ static void optical_task(void *unused)
             for (unsigned i=0; i<OPTICAL_EYE_COUNT; ++i) {
                 eye_context_t *e = &s_eyes[i];
                 if (!e->status.online) continue;
-                esp_err_t err = write_register(e, 0, ADS122_REG0(ch));
-                uint8_t readback = 0;
-                if (err == ESP_OK) err = read_register(e, 0, &readback);
-                if (err == ESP_OK && readback != ADS122_REG0(ch)) err = ESP_ERR_INVALID_RESPONSE;
-                if (err == ESP_OK) err = send_command(e, ADS122_START);
+                esp_err_t err = start_channel(e, ch, &start[i]);
                 if (err != ESP_OK) fault(e, err);
-                else { e->status.registers[0] = readback; start[i] = esp_timer_get_time(); }
             }
-            vTaskDelay(pdMS_TO_TICKS(2));
             for (unsigned i=0; i<OPTICAL_EYE_COUNT; ++i) {
                 eye_context_t *e = &s_eyes[i];
                 if (!e->status.online) continue;
@@ -355,6 +454,12 @@ static void optical_task(void *unused)
             capture_frame(e);
         }
         publish();
+        /* The shared IDF I2C lock is a binary semaphore. An uninterrupted
+         * higher-priority sampler can immediately retake it ahead of the
+         * power task. Block for one scheduler tick after a complete sweep so
+         * INA monitoring can acquire the bus; taskYIELD alone does not let
+         * lower-priority tasks run. Keep the four channel sweep contiguous. */
+        vTaskDelay(1);
     }
 }
 
@@ -371,10 +476,11 @@ esp_err_t optical_eye_start(void)
         eye_context_t *eye = &s_eyes[i];
         eye->status.address = 0x44+i; eye->status.frame.eye = i;
         eye->status.last_error = ESP_ERR_NOT_FOUND; eye->status.message = "ready";
+        eye->status.last_fault_channel = eye->status.last_fault_register = -1;
         optical_calibration_default(&eye->status.calibration);
         eye->status.nvs_error = load_calibration(eye, i);
-        const i2c_device_config_t config = {.dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = eye->status.address, .scl_speed_hz = EYE_I2C_HZ};
-        esp_err_t err = i2c_master_bus_add_device(board_i2c_bus(), &config, &eye->device);
+        eye->status.i2c_target_hz = OPTICAL_EYE_I2C_FAST_HZ;
+        esp_err_t err = configure_eye_bus(eye);
         if (err != ESP_OK) eye->status.last_error = err;
     }
     s_snapshot.boot_id = esp_random();
