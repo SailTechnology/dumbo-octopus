@@ -8990,6 +8990,101 @@
           "sha256": "4593e964ade30c1513d0221ba892d8d3fa13311cd83c8e4f56ef10049e460531"
         }
       ]
+    },
+    {
+      "component": "controller",
+      "version": "1.0.1",
+      "source": "project/outputs/光学眼工作收口_20261129/采样250Hz环形流水线_R2_20261130/before",
+      "destination": "history/partial/controller/v1.0.1-de297b9d",
+      "scope": "partial_backup_not_buildable",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 305,
+          "sha256": "46143e7219127f2358b49c7a9369e0d7f842d26a317f9791d80f76508649f3f3"
+        },
+        {
+          "path": "include/board_i2c.h",
+          "bytes": 1223,
+          "sha256": "d8ebaf446471e29ba39f1c9572182e3aba8f862fa40b03a4f86a2af34a9a1cb5"
+        },
+        {
+          "path": "include/optical_eye.h",
+          "bytes": 2806,
+          "sha256": "2b3e1951bb34f57e59fa9291234ecc90240c0cc50ff2e3edd4da41a6fdb2d606"
+        },
+        {
+          "path": "include/power_monitor.h",
+          "bytes": 2213,
+          "sha256": "3863a3a8f8ff5dd0405188e3f9236fa9f429266e12aa937deb6ae93c766dc676"
+        },
+        {
+          "path": "main/board_i2c.c",
+          "bytes": 4530,
+          "sha256": "27f0c9b72cbe7b9571a88d733ad306c737b11e328eaaa604b792683af6ad88ed"
+        },
+        {
+          "path": "main/debug_console.c",
+          "bytes": 62369,
+          "sha256": "ff6bab89b1043f3e5a738228a7a57bab06a9f40257cf7c8a52b858203cfaa12c"
+        },
+        {
+          "path": "main/optical_eye.c",
+          "bytes": 27800,
+          "sha256": "2d23c7e61463966087c102f0c0a5cd7e5983d50320d5b55b4bf9ffa9c1f4219f"
+        },
+        {
+          "path": "main/optical_eye_http.c",
+          "bytes": 15462,
+          "sha256": "799d4a9916c204e7242c0ed9508e932b4300df56d23bf2e652455c12551e0ea2"
+        },
+        {
+          "path": "main/power_monitor.c",
+          "bytes": 8853,
+          "sha256": "427c6bc5a5459bc1365f790bb556db9a394ffb7b36f8eb4bf84561a6e8f74237"
+        },
+        {
+          "path": "tests/optical_sdk/test_sdk.h",
+          "bytes": 2978,
+          "sha256": "881f4fbb0c0f74c5d5afffc719b0c4850b56abe44ab88017efe9133ef69fa5a8"
+        },
+        {
+          "path": "tests/test_board_i2c.c",
+          "bytes": 4283,
+          "sha256": "8f199ae6f6055a57ad594e33065eb0a0d9ed3dcce0fc4171a47ce6f4d117caae"
+        },
+        {
+          "path": "tests/test_optical_runtime.c",
+          "bytes": 19085,
+          "sha256": "d3848630f9320910c7f03636ea5ebb048db6668d35a8ea6577e18d9d1a4107a3"
+        },
+        {
+          "path": "tests/test_power_schedule.c",
+          "bytes": 7693,
+          "sha256": "bdeb03feac71b056fc76684a826dac50ccae59f3aaed008341e8d27e785ca704"
+        },
+        {
+          "path": "tools/optical_eye_viewer/observe_health.py",
+          "bytes": 4704,
+          "sha256": "989dc65aa28ae2a5ec868887c31ff8df1a03cfaf80270a68a7029cd2a4fc661f"
+        },
+        {
+          "path": "tools/optical_eye_viewer/viewer.py",
+          "bytes": 41081,
+          "sha256": "e4cb4f06d80e67aa6ab911d0dc0b04902d40c44cee92df3c53b1424fdbe9d9f3"
+        },
+        {
+          "path": "tools/test_optical.py",
+          "bytes": 2204,
+          "sha256": "3c649def57e7e65fe35e828e6606a896c43850cab6fc559758e8f748976f691d"
+        },
+        {
+          "path": "tools/test_power.py",
+          "bytes": 1952,
+          "sha256": "229e9ddfda37583a82f261f28039a286a0ba7b7cf1b932ed0f2450cd6bc9f06e"
+        }
+      ]
     }
   ]
 }
