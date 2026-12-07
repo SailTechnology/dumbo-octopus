@@ -8495,6 +8495,41 @@
           "sha256": "28130ee9c4c7b2ece4298a38a6275c8e3db8865b9f3c17cd60338ce9288f6cff"
         }
       ]
+    },
+    {
+      "component": "controller",
+      "version": "0.7.10",
+      "source": "project/outputs/motion_jitter_20261103/before/firmware/controller",
+      "destination": "history/partial/controller/v0.7.10-139f2714",
+      "scope": "partial_backup_not_buildable",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 302,
+          "sha256": "14c8176db8c8de7b9f7c9569f9e7021117f4c4ce7f939c58522365290202bce4"
+        },
+        {
+          "path": "include/motion_control.h",
+          "bytes": 7726,
+          "sha256": "8f18596b337b021fd13e757814c28c7b309f0373193ddb6ea87590d3c5959bdd"
+        },
+        {
+          "path": "main/motion_http.c",
+          "bytes": 10464,
+          "sha256": "e8360b8ca2dd10c976de70e34ded7ac63cce89130f6d3b0fa9907f7166098d4f"
+        },
+        {
+          "path": "main/servo_test.c",
+          "bytes": 20112,
+          "sha256": "9f263453993ff758cce83c38e2267fa1c21fdb81551e357216714e0b70c74348"
+        },
+        {
+          "path": "tests/test_servo_group_runtime.c",
+          "bytes": 10807,
+          "sha256": "f5cc6d27dc8d9a4362e60246d187ea60760b8b48727a69e63b5c7fbe17275cc3"
+        }
+      ]
     }
   ]
 }
