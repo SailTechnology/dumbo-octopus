@@ -89,6 +89,24 @@ class ArchiveTest(unittest.TestCase):
             self.assertEqual(saved["raw_count"], 20000)
             self.assertEqual(saved["begin_us"] - saved["locked_us"], 1000000)
 
+    def test_online_monitor_downloads_production_frozen_session(self):
+        meta = json.loads((fixture / "autolock-status.json").read_text())
+        def from_c(base, query=None, body=None, timeout=30):
+            self.assertIsNone(body)
+            if query is None: return json.dumps(meta).encode(), {}
+            stem = f"autolock-{query['part']}-{query['offset']}"
+            return (fixture / (stem + ".bin")).read_bytes(), {"X-Optical-Link-Page": (fixture / (stem + ".header")).read_text()}
+        mod.request = from_c
+        with tempfile.TemporaryDirectory(dir=fixture) as tmp, contextlib.redirect_stdout(io.StringIO()):
+            run = mod.watch("http://fake", Path(tmp), download_on_finish=True)
+            summary = json.loads((run / "summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(summary["result"], "frozen")
+            self.assertEqual(summary["session_id"], meta["session_id"])
+            archive = Path(summary["download"])
+            self.assertEqual(archive.parent, run)
+            mod.verify_archive(archive, meta)
+            self.assertEqual((archive / "raw.bin").stat().st_size, 20000 * 16)
+
     def test_cli_defaults_to_auto_and_requires_both_manual_arguments(self):
         with patch.object(mod, "control", return_value={}) as control, contextlib.redirect_stdout(io.StringIO()):
             with patch("sys.argv", ["optical_link.py", "--url", "http://fake", "start"]): mod.main()

@@ -35,10 +35,12 @@
 
 ```
 # 先在R8启动同码率单灯test模式，再启动接收；本例用于水上小试验。
-python 地面站/optical_link.py --url http://设备地址 start --delay-s 0 --duration-s 30
+python 地面站/optical_link.py --url http://设备地址 start --delay-s 0 --duration-s 30 --watch --download
 python 地面站/optical_link.py --url http://设备地址 download
 python 地面站/optical_link.py --url http://设备地址 release --archive H:\Projects\小飞象章鱼仿生_光回传\outputs\optical_link\具体运行目录
 ```
+
+水面试验保持两板联网，信标start不加`--offline`。主板CLI的`--watch`每秒读回同一设备、启动和会话的状态，显示选路、最近X/Y（cm）、有效包数和失锁标记，写入H盘`status.jsonl`与`summary.json`；`--download`在冻结后下载完整记录。也可对已有会话执行`watch --download`。网络读回失败不会重复输出旧坐标或自动发start/stop/release；Ctrl+C仅关闭监看，板端继续原定时流程。状态快照不是完整包流，最终下载保留全部已保存数据。在线工具使用既有GET接口，不需要新的固件版本。
 
 先使用 50 bps、关闭 equalize 建立基线，再按实验条件尝试 500 bps 加 `--equalize`；参数可配置不代表对应硬件链路已经验证。start 成功后可退出电脑程序。download 新建 H 盘运行目录，逐页校验设备/启动/会话身份、偏移、条数与字节长度；保存 bin、CSV、metadata 和 `sha256.json`，再次检查本地文件长度与 SHA。CSV 坐标单位 cm，原始 wire 坐标单位 mm。`release --archive` 核对本地元数据身份、四个 bin 长度和 SHA 后才发 release；也可显式 stop。每次下载不会自动 release。SHA 为**本地保存完整性检查**，板端未提供内容哈希，因此不是板到电脑的端到端 SHA 验证。
 

@@ -1,4 +1,4 @@
-"""Offline optical-link control and verified binary download; no automatic release."""
+"""Optical-link control, online status logging and verified download; no automatic release."""
 import argparse
 import csv
 import datetime as dt
@@ -7,6 +7,7 @@ import json
 import math
 from pathlib import Path
 import struct
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -17,18 +18,18 @@ FORMATS = {"raw": struct.Struct("<QiBBBB"), "packets": struct.Struct("<QQffHHHBB
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
-def request(base, query=None, body=None):
+def request(base, query=None, body=None, timeout=30):
     url = base.rstrip("/") + "/api/optical-link"
     if query is not None:
         url += "?" + urllib.parse.urlencode(query)
     data = None if body is None else json.dumps(body, allow_nan=False).encode()
     req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"} if data else {})
-    with OPENER.open(req, timeout=30) as response:
+    with OPENER.open(req, timeout=timeout) as response:
         return response.read(), response.headers
 
 
-def status(base):
-    data, _ = request(base)
+def status(base, timeout=None):
+    data, _ = request(base, **({"timeout": timeout} if timeout is not None else {}))
     value = json.loads(data)
     if value.get("protocol") != "optical_link_v1" or not value.get("device_id") or not value.get("boot_id"):
         raise ValueError("invalid status identity")
@@ -73,8 +74,10 @@ def rows_csv(part, source, target):
             writer.writerow(row)
 
 
-def download(base, root=ROOT):
+def download(base, root=ROOT, expected=None):
     meta = status(base)
+    if expected is not None and identity(meta) != identity(expected):
+        raise ValueError("session changed before download")
     if meta.get("state") != "frozen" or meta.get("decoder_inflight") or not meta.get("session_id"):
         raise ValueError("a complete frozen session is required")
     root.mkdir(parents=True, exist_ok=True)
@@ -125,6 +128,103 @@ def verify_archive(path, current):
                 raise ValueError("archive count mismatch: " + name)
 
 
+def online_line(meta):
+    """Display only observations from this response; never reuse old XY on an error."""
+    state = meta.get("state")
+    route = f"眼{meta.get('eye', '?')}/通道{meta.get('channel', '?')}"
+    if state == "scanning":
+        index = meta.get("scan_channel_index", 0)
+        rows = meta.get("scan_results", [])
+        row = rows[index] if isinstance(index, int) and 0 <= index < len(rows) else {}
+        stage = "恢复/切换" if meta.get("scan_restore_pending") else "观察"
+        return (f"扫描 {meta.get('scan_channels_completed', 0)}/8 | {route} {stage} | "
+                f"本路有效包 {row.get('packets', 0)} | 调制幅值 {row.get('amplitude_counts', 0):.1f} counts")
+    labels = {"locking": "配置所选通道", "countdown": "准备", "recording": "记录", "frozen": "已冻结", "idle": "空闲"}
+    text = f"{labels.get(state, state)} | {route} | 有效包 {meta.get('packets_count', 0)}"
+    if meta.get("signal_lost"):
+        text += " | 光信号丢失，仍保留原通道"
+    else:
+        packet = meta.get("last_packet")
+        if packet:
+            kind = "最近测试坐标" if packet.get("test") else "最近接收坐标"
+            text += f" | {kind} X={packet['x_cm']:.1f} cm Y={packet['y_cm']:.1f} cm 序号={packet['sequence']}"
+        elif state == "recording":
+            text += " | 等待首个有效光包"
+    if meta.get("reason"):
+        text += " | " + meta["reason"]
+    return text
+
+
+def watch(base, root=ROOT, interval=1.0, timeout_s=300, download_on_finish=False, expected=None):
+    """Read-only observer bound to one device/boot/session. Never starts, stops,
+    releases or rebinds a session. Status snapshots are not a full packet stream.
+    """
+    if not math.isfinite(interval) or not .5 <= interval <= 5:
+        raise ValueError("在线刷新间隔须为 0.5..5 秒")
+    if not math.isfinite(timeout_s) or not 1 <= timeout_s <= 3600:
+        raise ValueError("在线等待时限须为 1..3600 秒")
+    first = status(base, timeout=3)
+    if expected is not None and identity(first) != identity(expected):
+        raise ValueError("session changed before online monitoring")
+    if first.get("state") == "idle" or not first.get("session_id"):
+        raise ValueError("请先启动一次接收试验，再在线监看")
+    bound = identity(first)
+    root = Path(root); root.mkdir(parents=True, exist_ok=True)
+    run = root / (dt.datetime.now().strftime("%Y%m%d_%H%M%S_%f") + f"_{first['session_id']}_online")
+    run.mkdir()
+    print("在线状态日志:", run)
+    print("按 Ctrl+C 只结束监看；板端仍按原定时限记录。")
+    outcome = {"format": "optical_link_online_v1", **bound, "interval_s": interval,
+               "scope": "HTTP status snapshots, not a complete packet stream; full raw/packet data requires frozen download",
+               "result": "monitoring", "download": None}
+    started = time.monotonic(); current = first; polls = 0; errors = 0
+    with (run / "status.jsonl").open("x", encoding="utf-8") as log:
+        def event(kind, **values):
+            log.write(json.dumps({"kind": kind, "observed_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
+                                  "elapsed_s": round(time.monotonic() - started, 3), **values}, ensure_ascii=False, allow_nan=False) + "\n")
+            log.flush()
+        try:
+            while True:
+                if current is not None:
+                    if identity(current) != bound or current.get("state") == "idle":
+                        event("session_changed", status=current)
+                        raise ValueError("设备、启动或会话已改变；停止监看，不下载其他会话")
+                    polls += 1; event("status", status=current); print(online_line(current), flush=True)
+                    if current.get("state") == "frozen" and not current.get("decoder_inflight"):
+                        outcome["result"] = "frozen"
+                        outcome["board_reason"] = current.get("reason", "")
+                        if download_on_finish:
+                            target = download(base, run, expected=bound)
+                            outcome["download"] = str(target)
+                            event("download_verified", path=str(target))
+                            print("完整记录已下载并校验:", target)
+                        break
+                remaining = timeout_s - (time.monotonic() - started)
+                if remaining <= 0:
+                    raise TimeoutError("在线等待超时；板端按原定时限记录，稍后可单独下载")
+                time.sleep(min(interval, remaining))
+                if time.monotonic() - started >= timeout_s:
+                    raise TimeoutError("在线等待超时；板端按原定时限记录，稍后可单独下载")
+                try:
+                    current = status(base, timeout=max(.001, min(3, timeout_s - (time.monotonic() - started))))
+                except (OSError, urllib.error.URLError) as exc:
+                    errors += 1; current = None
+                    event("connection_error", error=str(exc))
+                    print("网络状态不可用，当前坐标未更新；继续等待同一会话。", flush=True)
+        except KeyboardInterrupt:
+            outcome["result"] = "observer_stopped"
+            event("observer_stopped")
+            print("已结束监看；未发送停止或释放命令。")
+        except Exception as exc:
+            outcome["result"] = "error"; outcome["error"] = str(exc)
+            event("error", error=str(exc))
+            raise
+        finally:
+            outcome.update(polls=polls, connection_errors=errors)
+            (run / "summary.json").write_text(json.dumps(outcome, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    return run
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--url", required=True, help="controller HTTP base URL")
@@ -138,15 +238,28 @@ def main():
     start.add_argument("--bitrate", type=int, choices=[25, 50, 100, 125, 250, 500], default=50)
     start.add_argument("--equalize", action="store_true")
     start.add_argument("--min-amplitude-counts", type=float, default=64)
+    start.add_argument("--watch", action="store_true", help="启动后在线显示当前会话并保存状态日志")
+    start.add_argument("--download", action="store_true", help="配合 --watch，在冻结后下载完整记录")
+    start.add_argument("--output", type=Path, default=ROOT)
+    monitor = sub.add_parser("watch", help="在线监看已开始的会话，不发送控制命令")
+    monitor.add_argument("--interval-s", type=float, default=1.0)
+    monitor.add_argument("--timeout-s", type=float, default=300)
+    monitor.add_argument("--download", action="store_true", help="冻结后下载完整记录，不自动释放")
+    monitor.add_argument("--output", type=Path, default=ROOT)
     sub.add_parser("stop"); rel = sub.add_parser("release"); rel.add_argument("--archive", type=Path, required=True)
     dl = sub.add_parser("download"); dl.add_argument("--output", type=Path, default=ROOT)
     a = p.parse_args()
     if a.action == "download": print(download(a.url, a.output)); return
+    if a.action == "watch":
+        print(watch(a.url, a.output, a.interval_s, a.timeout_s, a.download)); return
     if a.action == "start":
         if not math.isfinite(a.min_amplitude_counts) or a.min_amplitude_counts <= 0: p.error("amplitude must be finite and positive")
         if (a.eye is None) != (a.channel is None): p.error("手选时必须同时提供 --eye 和 --channel")
+        if a.download and not a.watch: p.error("start 的 --download 须与 --watch 一起使用")
         selection = {"auto_select": True} if a.eye is None else {"eye": a.eye, "channel": a.channel}
         result = control(a.url, "start", **selection, delay_s=a.delay_s, duration_s=a.duration_s, bitrate=a.bitrate, equalize=a.equalize, min_amplitude_counts=a.min_amplitude_counts)
+        if a.watch:
+            print(watch(a.url, a.output, download_on_finish=a.download, expected=result)); return
     elif a.action == "release":
         current = status(a.url); verify_archive(a.archive, current)
         result = control(a.url, "release", expected=current)
