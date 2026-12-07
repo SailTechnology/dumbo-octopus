@@ -38,6 +38,12 @@ static bool config_parse(cJSON *o, motion_config_t *c)
 #define READ_FLOAT(key) if(!number(o,#key,&v))return false; c->key=(float)v;
     CONFIG_FLOATS(READ_FLOAT)
 #undef READ_FLOAT
+    /* The optional field keeps existing 0.7.0 clients usable at the default rate. */
+    c->frequency_slew_hz_s=.25f;
+    if(cJSON_HasObjectItem(o,"frequency_slew_hz_s")) {
+        if(!number(o,"frequency_slew_hz_s",&v))return false;
+        c->frequency_slew_hz_s=(float)v;
+    }
     if(!array(o,"channel",channels,4)||!array(o,"direction",directions,4)||
        !array(o,"center_us",centers,5)||!array(o,"mount_deg",mount,3))return false;
     for(unsigned i=0;i<4;i++) {
@@ -60,6 +66,7 @@ static cJSON *config_json(const motion_config_t *c)
 #define WRITE_FLOAT(key) cJSON_AddNumberToObject(o,#key,c->key);
     CONFIG_FLOATS(WRITE_FLOAT)
 #undef WRITE_FLOAT
+    cJSON_AddNumberToObject(o,"frequency_slew_hz_s",c->frequency_slew_hz_s);
     cJSON *channels=cJSON_AddArrayToObject(o,"channel"),*directions=cJSON_AddArrayToObject(o,"direction"),
           *centers=cJSON_AddArrayToObject(o,"center_us"),*mount=cJSON_AddArrayToObject(o,"mount_deg");
     for(unsigned i=0;i<4;i++) {
@@ -101,6 +108,7 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error)
     cJSON_AddBoolToObject(o,"pose_valid",pose_valid);
     cJSON_AddBoolToObject(o,"depth_hold_available",false);
     cJSON_AddBoolToObject(o,"angle_feedback_available",false);
+    cJSON_AddBoolToObject(o,"variable_frequency_available",true);
     cJSON_AddStringToObject(o,"angle_source","pwm_command_nominal_kinematics");
     cJSON_AddStringToObject(o,"reason",s.reason?s.reason:"idle");
     cJSON_AddNumberToObject(o,"session_id",s.session_id);
@@ -110,6 +118,8 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error)
     cJSON_AddNumberToObject(o,"lease_remaining_ms",s.active && s.deadline_ms>now?s.deadline_ms-now:0);
     cJSON_AddNumberToObject(o,"pose_age_ms",now>=nav.updated_ms?now-nav.updated_ms:999999);
     cJSON_AddNumberToObject(o,"phase_rad",s.phase_rad);
+    cJSON_AddNumberToObject(o,"current_frequency_hz",s.current_frequency_hz);
+    cJSON_AddNumberToObject(o,"target_frequency_hz",s.config.frequency_hz);
     cJSON_AddNumberToObject(o,"ramp",s.ramp);
     cJSON_AddItemToObject(o,"config",config_json(&s.config));
     if(pose_valid) { floats(o,"body_rpy_deg",rpy,3);floats(o,"body_rate_dps",rate,3); }
@@ -138,7 +148,7 @@ static esp_err_t motion_post(httpd_req_t *req)
     body[at]=0;cJSON *o=cJSON_ParseWithOpts(body,NULL,true);
     const char *action=cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(o,"action"));
     esp_err_t error=ESP_ERR_INVALID_ARG;
-    double boot,session;
+    double boot,session,target;
     if(cJSON_IsObject(o)&&action) {
         if(!strcmp(action,"stop")){servo_test_stop("motion_manual_stop");error=ESP_OK;}
         else if(number(o,"boot_id",&boot) && boot==navigation_board_boot_id()) {
@@ -148,9 +158,13 @@ static esp_err_t motion_post(httpd_req_t *req)
                    config_parse(cJSON_GetObjectItemCaseSensitive(o,"config"),&c) &&
                    (!c.stabilize || cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o,"attitude_confirmed"))))
                     error=servo_motion_start(&c);
-            } else if(!strcmp(action,"heartbeat") && number(o,"session_id",&session) &&
-                      session>=1 && session<=UINT32_MAX && session==floor(session))
-                error=servo_motion_refresh((uint32_t)session);
+            } else if(number(o,"session_id",&session) &&
+                      session>=1 && session<=UINT32_MAX && session==floor(session)) {
+                if(!strcmp(action,"heartbeat"))error=servo_motion_refresh((uint32_t)session);
+                else if(!strcmp(action,"set_frequency") && number(o,"frequency_hz",&target) &&
+                        target>=.1 && target<=1.5)
+                    error=servo_motion_set_frequency((uint32_t)session,(float)target);
+            }
         } else error=ESP_ERR_INVALID_STATE;
     }
     cJSON_Delete(o);return respond(req,true,error);

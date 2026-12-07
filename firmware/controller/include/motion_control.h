@@ -15,7 +15,7 @@
 
 typedef struct {
     bool stabilize;
-    float frequency_hz, amplitude_us, twist_us, bias_us, yaw_rate_dps;
+    float frequency_hz, frequency_slew_hz_s, amplitude_us, twist_us, bias_us, yaw_rate_dps;
     float kp_roll, kd_roll, kp_pitch, kd_pitch, kd_yaw;
     float slew_us_s, ramp_s, duration_s;
     /* Logical A1, B1, A2, B2 (saved CAD -Y side, then +Y side) -> physical S0..S3.
@@ -33,7 +33,7 @@ typedef struct {
     uint64_t started_ms, updated_ms, deadline_ms, end_ms;
     const char *reason;
     motion_config_t config;
-    float phase_rad, ramp, body_rpy_deg[3], body_rate_dps[3], correction_us[3];
+    float phase_rad, current_frequency_hz, ramp, body_rpy_deg[3], body_rate_dps[3], correction_us[3];
     float logical_us[4], output_us[5];
 } motion_snapshot_t;
 
@@ -42,7 +42,7 @@ static inline float motion_clip(float x, float lo, float hi)
 
 static inline motion_config_t motion_defaults(void)
 {
-    motion_config_t c = {.frequency_hz=.5f, .amplitude_us=20, .twist_us=10,
+    motion_config_t c = {.frequency_hz=.5f, .frequency_slew_hz_s=.25f, .amplitude_us=20, .twist_us=10,
         .kp_roll=.8f, .kd_roll=.25f, .kp_pitch=.8f, .kd_pitch=.25f, .kd_yaw=.25f,
         .slew_us_s=150, .ramp_s=2, .duration_s=15,
         .channel={0,1,2,3}, .direction={1,1,1,1},
@@ -56,6 +56,7 @@ static inline bool motion_range(float x, float lo, float hi)
 static inline bool motion_config_valid(const motion_config_t *c)
 {
     if (!c || !motion_range(c->frequency_hz,.1f,1.5f) ||
+        !motion_range(c->frequency_slew_hz_s,.05f,1.0f) ||
         !motion_range(c->amplitude_us,0,80) || !motion_range(c->twist_us,0,60) ||
         !motion_range(c->bias_us,-40,40) || !motion_range(c->yaw_rate_dps,-30,30) ||
         !motion_range(c->slew_us_s,10,300) || !motion_range(c->ramp_s,1,10) ||
@@ -109,7 +110,15 @@ static inline void motion_begin(motion_snapshot_t *s, const motion_config_t *c,
     memset(s,0,sizeof(*s)); s->config=*c; s->active=true; s->session_id=session;
     s->started_ms=s->updated_ms=now; s->deadline_ms=now+MOTION_LEASE_MS;
     s->end_ms=now+(uint64_t)(c->duration_s*1000); s->reason="running";
+    s->current_frequency_hz=c->frequency_hz;
     for(unsigned i=0;i<5;i++)s->output_us[i]=c->center_us[i];
+}
+
+/* Applied at the next generator tick. Do not reset phase, ramp, outputs or clocks. */
+static inline bool motion_set_frequency(motion_snapshot_t *s, float target_hz)
+{
+    if(!s->active || !motion_range(target_hz,.1f,1.5f))return false;
+    s->config.frequency_hz=target_hz;return true;
 }
 
 static inline bool motion_advance(motion_snapshot_t *s, uint64_t now,
@@ -128,7 +137,14 @@ static inline bool motion_advance(motion_snapshot_t *s, uint64_t now,
     if(now==s->updated_ms)return true;
     const motion_config_t *c=&s->config;
     const float dt=(now-s->updated_ms)*.001f;
-    s->phase_rad=fmodf(s->phase_rad+2*MOTION_PI*c->frequency_hz*dt,2*MOTION_PI);
+    const float previous=s->current_frequency_hz;
+    const float difference=c->frequency_hz-previous;
+    const float transition=fminf(dt,fabsf(difference)/c->frequency_slew_hz_s);
+    s->current_frequency_hz=previous+motion_clip(difference,-c->frequency_slew_hz_s*dt,c->frequency_slew_hz_s*dt);
+    /* Integrate the linear frequency ramp, including a target reached within a tick. */
+    const float cycles=(previous+s->current_frequency_hz)*.5f*transition+
+        s->current_frequency_hz*(dt-transition);
+    s->phase_rad=fmodf(s->phase_rad+2*MOTION_PI*cycles,2*MOTION_PI);
     float t=motion_clip((now-s->started_ms)*.001f/c->ramp_s,0,1);
     s->ramp=t*t*(3-2*t); /* zero slope at both ends */
     s->saturated=false;

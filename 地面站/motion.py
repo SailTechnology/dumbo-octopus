@@ -4,14 +4,14 @@ import copy
 import math
 import time
 
-LIMITS = {'frequency_hz': (.1, 1.5), 'amplitude_us': (0, 80), 'twist_us': (0, 60),
+LIMITS = {'frequency_hz': (.1, 1.5), 'frequency_slew_hz_s': (.05, 1), 'amplitude_us': (0, 80), 'twist_us': (0, 60),
           'bias_us': (-40, 40), 'yaw_rate_dps': (-30, 30), 'kp_roll': (-3, 3),
           'kd_roll': (-2, 2), 'kp_pitch': (-3, 3), 'kd_pitch': (-2, 2),
           'kd_yaw': (-2, 2), 'slew_us_s': (10, 300), 'ramp_s': (1, 10), 'duration_s': (1, 60)}
 
 
 def defaults():
-    return dict(stabilize=False, frequency_hz=.5, amplitude_us=20, twist_us=10,
+    return dict(stabilize=False, frequency_hz=.5, frequency_slew_hz_s=.25, amplitude_us=20, twist_us=10,
                 bias_us=0, yaw_rate_dps=0, kp_roll=.8, kd_roll=.25, kp_pitch=.8,
                 kd_pitch=.25, kd_yaw=.25, slew_us_s=150, ramp_s=2, duration_s=15,
                 channel=[0, 1, 2, 3], direction=[1, 1, 1, 1],
@@ -47,7 +47,11 @@ class MotionLink:
         self.observed = {}
         self.received = 0
         self.error = ''
-        self.draft = validate(app.workspace.store.load('motion', defaults()))
+        saved = app.workspace.store.load('motion', defaults())
+        # Migrate only the known 0.7.0 schema; keep all saved calibration and mapping.
+        if isinstance(saved, dict) and set(saved) == set(defaults()) - {'frequency_slew_hz_s'}:
+            saved = {**saved, 'frequency_slew_hz_s': defaults()['frequency_slew_hz_s']}
+        self.draft = validate(saved)
 
     def save(self, config):
         self.draft = validate(config)
@@ -80,7 +84,8 @@ class MotionLink:
         data.update(fresh=fresh, receive_age_ms=age, error=self.error)
         if not fresh:
             data.update(active=None, pwm_enabled=None, pose_valid=False, body_rpy_deg=None,
-                        body_rate_dps=None, pulse_us=[None]*5)
+                        body_rate_dps=None, pulse_us=[None]*5,
+                        current_frequency_hz=None, target_frequency_hz=None)
         elif data.get('pose_age_ms', 999999)+age >= 250:
             data.update(pose_valid=False, body_rpy_deg=None, body_rate_dps=None)
         return data
@@ -88,7 +93,7 @@ class MotionLink:
     def command(self, body):
         a = self.app
         action = body.get('action')
-        if action not in ('start', 'heartbeat', 'stop'):
+        if action not in ('start', 'heartbeat', 'set_frequency', 'stop'):
             raise ValueError('不支持的运动命令')
         if a.source != 'live':
             raise RuntimeError('请先连接主板；离线预演不会发送运动命令')
@@ -107,10 +112,22 @@ class MotionLink:
                 raise RuntimeError('主板已重启或状态过期，请刷新后重新开始')
             payload = {k: body[k] for k in ('action', 'boot_id', 'mapping_confirmed')}
             payload.update(config=config, attitude_confirmed=body.get('attitude_confirmed') is True)
-        elif action == 'heartbeat':
+        elif action in ('heartbeat', 'set_frequency'):
             if any(type(body.get(k)) is not int or not 0 < body[k] <= 0xffffffff for k in ('boot_id', 'session_id')):
                 raise ValueError('运动会话标识无效')
             payload = {k: body[k] for k in ('action', 'boot_id', 'session_id')}
+            if action == 'set_frequency':
+                target = body.get('frequency_hz')
+                if type(target) not in (int, float) or not math.isfinite(target) or not .1 <= target <= 1.5:
+                    raise ValueError('目标频率需要 0.1～1.5 Hz 范围的有限数值')
+                current = self.snapshot()
+                if not current['fresh'] or current.get('active') is not True:
+                    raise RuntimeError('需要新鲜的运行会话才能调频')
+                if current.get('variable_frequency_available') is not True:
+                    raise RuntimeError('当前固件不支持运行中变频，请升级至 0.7.1 或更高版本')
+                if any(body[k] != current.get(k) for k in ('boot_id', 'session_id')):
+                    raise RuntimeError('调频会话已过期，请使用当前运行会话')
+                payload['frequency_hz'] = target
         else:
             payload = {'action': 'stop'}
         # No retry, and no background renewal after browser close/disconnect.
@@ -123,4 +140,6 @@ class MotionLink:
             a.workspace.event('板载运动已开始', detail=f"会话 {result.get('session_id')}；限时 {config['duration_s']} 秒")
         elif action == 'stop':
             a.workspace.event('发生器与全部 PWM 已停止')
+        elif action == 'set_frequency':
+            a.workspace.event('发生器目标频率已更新', detail=f"会话 {body['session_id']}；目标 {target:g} Hz")
         return result

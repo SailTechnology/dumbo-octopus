@@ -160,8 +160,32 @@ int main(void)
         assert(s_group.pulse_us[4]==1500);
     }
     assert(s_motion.ramp==1);
+    session=s_motion.session_id;
+    uint64_t saved_end=s_motion.end_ms,saved_lease=s_motion.deadline_ms;
+    float saved_phase=s_motion.phase_rad,saved_frequency=s_motion.current_frequency_hz;
+    unsigned saved_duties[5];memcpy(saved_duties,duties,sizeof(duties));
+    assert(servo_motion_set_frequency(session+1,1)==ESP_ERR_INVALID_STATE);
+    assert(servo_motion_set_frequency(session,NAN)==ESP_ERR_INVALID_ARG);
+    assert(servo_motion_set_frequency(session,1.501f)==ESP_ERR_INVALID_ARG);
+    assert(servo_motion_set_frequency(session,1)==ESP_OK);
+    assert(s_motion.end_ms==saved_end && s_motion.deadline_ms==saved_lease && s_state.deadline_ms==saved_lease);
+    assert(s_motion.phase_rad==saved_phase && s_motion.current_frequency_hz==saved_frequency && s_motion.ramp==1);
+    assert(!memcmp(saved_duties,duties,sizeof(duties)));
+    fresh(20);tick();assert(s_motion.current_frequency_hz>saved_frequency);
     servo_test_stop("manual_stop");all_stopped();assert(!s_motion.active);
     assert(servo_motion_refresh(s_motion.session_id)==ESP_ERR_INVALID_STATE);
+    assert(servo_motion_set_frequency(session,1)==ESP_ERR_INVALID_STATE);all_stopped();
+    fresh(1);assert(servo_motion_start(&c)==ESP_OK);
+    assert(servo_motion_set_frequency(session,.2f)==ESP_ERR_INVALID_STATE);
+    session=s_motion.session_id;saved_lease=s_motion.deadline_ms;
+    for(unsigned k=0;k<39;k++) {
+        fresh(20);tick();assert(servo_motion_set_frequency(session,k%2?.1f:1.5f)==ESP_OK);
+        assert(s_motion.deadline_ms==saved_lease);
+    }
+    fresh(20);assert(servo_motion_set_frequency(session,.7f)==ESP_ERR_INVALID_STATE);all_stopped();
+    fresh(1);assert(servo_motion_start(&c)==ESP_OK);
+    fresh(101);assert(servo_motion_set_frequency(s_motion.session_id,.7f)==ESP_ERR_INVALID_STATE);all_stopped();
+    assert(!strcmp(s_state.reason,"motion_timing_fault"));
     fresh(1);assert(servo_motion_start(&c)==ESP_OK);test_nav.calibrating=true;fresh(20);tick();
     all_stopped();assert(!strcmp(s_state.reason,"motion_imu_busy"));test_nav.calibrating=false;
     fresh(1);assert(servo_motion_start(&c)==ESP_OK);fresh(10);test_power.channels[0].current_a=1.3f;tick();
@@ -169,8 +193,10 @@ int main(void)
     fresh(1);assert(servo_motion_start(&c)==ESP_OK);servo_test_lock_out(true);all_stopped();
     assert(!s_motion.active);servo_test_lock_out(false);
     c.duration_s=1;fresh(1);assert(servo_motion_start(&c)==ESP_OK);
-    for(unsigned k=0;k<50;k++){fresh(20);tick();if(k%10==0&&s_motion.active)assert(servo_motion_refresh(s_motion.session_id)==ESP_OK);}
+    for(unsigned k=0;k<50;k++){fresh(20);tick();if(s_motion.active){assert(servo_motion_set_frequency(s_motion.session_id,k%2?.2f:1.2f)==ESP_OK);if(k%10==0)assert(servo_motion_refresh(s_motion.session_id)==ESP_OK);}}
     all_stopped();assert(!strcmp(s_state.reason,"motion_complete"));
+    assert(servo_motion_set_frequency(s_motion.session_id,.7f)==ESP_ERR_INVALID_STATE);
+    puts("PASS runtime frequency: bound session, no PWM write, no lease/duration extension, expired/stopped/timing-fault rejection");
     c=motion_defaults();c.stabilize=true;test_nav.updated_ms=test_now;
     test_nav.attitude_quaternion[0]=cos(20*MOTION_PI/180);test_nav.attitude_quaternion[1]=sin(20*MOTION_PI/180);
     assert(servo_motion_start(&c)==ESP_ERR_INVALID_STATE);

@@ -48,6 +48,7 @@ esp_err_t servo_group_reset_fault(void);
 void servo_motion_get(motion_snapshot_t *snapshot);
 esp_err_t servo_motion_start(const motion_config_t *config);
 esp_err_t servo_motion_refresh(uint32_t session_id);
+esp_err_t servo_motion_set_frequency(uint32_t session_id, float target_hz);
 
 /* Exclusive, bounded ownership for the S4 UART bench transaction. */
 esp_err_t servo_test_claim_gpio8(void);

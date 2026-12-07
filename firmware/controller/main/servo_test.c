@@ -374,6 +374,24 @@ esp_err_t servo_motion_refresh(uint32_t session_id)
     publish(); xSemaphoreGive(s_mutex); return err;
 }
 
+esp_err_t servo_motion_set_frequency(uint32_t session_id, float target_hz)
+{
+    if(!motion_range(target_hz,.1f,1.5f))return ESP_ERR_INVALID_ARG;
+    if(!s_mutex)return ESP_ERR_INVALID_STATE;
+    xSemaphoreTake(s_mutex,portMAX_DELAY);
+    const uint64_t now=esp_timer_get_time()/1000;
+    esp_err_t err=ESP_ERR_INVALID_STATE;
+    if(s_motion.active && s_state.enabled && !s_state.locked_out &&
+       session_id==s_motion.session_id) {
+        if(now>=s_motion.deadline_ms)stop_locked("motion_lease_expired");
+        else if(now>=s_motion.end_ms)stop_locked("motion_complete");
+        else if(now<s_motion.updated_ms || now-s_motion.updated_ms>100)stop_locked("motion_timing_fault");
+        else if(motion_set_frequency(&s_motion,target_hz))err=ESP_OK;
+    }
+    /* Deliberately does not renew the lease or write PWM from the HTTP task. */
+    publish(); xSemaphoreGive(s_mutex); return err;
+}
+
 static void servo_task(void *argument)
 {
     (void)argument;

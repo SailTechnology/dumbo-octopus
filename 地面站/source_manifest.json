@@ -1,7 +1,7 @@
 {
-  "version": "0.7.0",
+  "version": "0.7.1",
   "date": "2026-11-02",
-  "file_count": 68,
+  "file_count": 69,
   "files": [
     {
       "path": ".gitignore",
@@ -20,8 +20,8 @@
     },
     {
       "path": "README_运动试验.md",
-      "bytes": 7953,
-      "sha256": "29411dd34e1943125c135f427b428f8c06ec79b2d35ea79866eb0d9538b51603"
+      "bytes": 10128,
+      "sha256": "85cff6e9005e7132f4775434720414d5b71b2a23d714d5527ea1aec5aba32734"
     },
     {
       "path": "app.py",
@@ -41,7 +41,7 @@
     {
       "path": "core.py",
       "bytes": 26149,
-      "sha256": "6eb6d5aa3043ec6c512a07149c54a23b54f1c86a91f3c4834a20cc0903a0ebbc"
+      "sha256": "15a492a03a9e7b82eef60741ba92cc875d282dd3b8d262092eff3ffb06700ed4"
     },
     {
       "path": "engineering.py",
@@ -65,8 +65,8 @@
     },
     {
       "path": "motion.py",
-      "bytes": 6593,
-      "sha256": "ff3f52f1edd9b5f756a2cc4f7c9deee8d037df8982810bb486331f9bac15f388"
+      "bytes": 8160,
+      "sha256": "1c049d847585f1323aa0aca19e5ee4622c9643a3b81f34dc6917871bf5159d4a"
     },
     {
       "path": "pool_test.py",
@@ -120,13 +120,13 @@
     },
     {
       "path": "test_motion.py",
-      "bytes": 5118,
-      "sha256": "16843248e884eb632b48772a3276293d629aa82943131370329bde2772a3649b"
+      "bytes": 8315,
+      "sha256": "bc35eb3825f1fe4c8fc978dcd7a3cb948b1845f2ccce685d7a4f10ab22c51313"
     },
     {
       "path": "test_motion_math.cjs",
-      "bytes": 1141,
-      "sha256": "4e4ca0dfd5bb4f9d5b0359fe8a0bbec0d2bedcee089b56e22d4cbde833285910"
+      "bytes": 1983,
+      "sha256": "0e2c0a363879d66129c40cfcb12f01bfd0151952c6ebe20035f753580bbcc5bc"
     },
     {
       "path": "test_pool_test.py",
@@ -185,8 +185,8 @@
     },
     {
       "path": "tools/test_motion_ui.cjs",
-      "bytes": 4663,
-      "sha256": "3ee918f9ee3a92a0a45d0a5e4c67b01b9ae7e584a1fc009d33cd49ec514c5ed0"
+      "bytes": 8209,
+      "sha256": "4abc21f08847a67d9e4e7bee9fbe7fc392d354e4c03b133a83b8fa91808b5676"
     },
     {
       "path": "web/app.js",
@@ -241,7 +241,7 @@
     {
       "path": "web/index.html",
       "bytes": 7005,
-      "sha256": "1470dd9f95a87308784b4fc8813e9cbc30ae1ecfbf3ccfb3bdc0b5eaafc73e07"
+      "sha256": "b36649d5519a86460de028ced49c95e41bffa05b82029a27ae050fe43123c48a"
     },
     {
       "path": "web/kinematics.json",
@@ -290,18 +290,18 @@
     },
     {
       "path": "web/motion-math.js",
-      "bytes": 2603,
-      "sha256": "d616addc5146d3caae0b7fc99a82c29df8d6fe52d452ce09a7c9f6e129fff5cc"
+      "bytes": 3176,
+      "sha256": "551a3bd738bfc3200817d218b4e6f6dab896363724c1094f9c0b698ddc046b43"
     },
     {
       "path": "web/motion.css",
-      "bytes": 2554,
-      "sha256": "26cf499d3046676e481724e5abfd273397b2426a5869385255978ea6db17b402"
+      "bytes": 3507,
+      "sha256": "fb5449dece53e238ca6d4130750af71c81bc57738a06386f2462942b7d3a1370"
     },
     {
       "path": "web/motion.js",
-      "bytes": 17494,
-      "sha256": "4545822b27db43ac4ef5c49e448edb1def1a1eb67b7723a512e6ee0f2b63af59"
+      "bytes": 21886,
+      "sha256": "128b8a93d58f9bdc92284b586a2a9de239bc5b71774d5a52aabb45b2665d6f33"
     },
     {
       "path": "web/planner.js",
@@ -342,6 +342,11 @@
       "path": "启动地面站.cmd",
       "bytes": 119,
       "sha256": "15d7cc3aebfe92296422ec7e0435e54b114b4c51b679ac67e6eb7703a215a2b1"
+    },
+    {
+      "path": "检查记录/2026-11-02/变频版发布记录.md",
+      "bytes": 2459,
+      "sha256": "65336ab0b5ae9e2be6f92a0b2811031ffcc01fbca214f69ba13ed484ec83091f"
     }
   ]
 }

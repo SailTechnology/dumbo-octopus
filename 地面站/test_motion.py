@@ -39,6 +39,8 @@ class MotionTests(unittest.TestCase):
 
     def test_invalid_config(self):
         for key, value in [('amplitude_us', float('nan')), ('frequency_hz', float('inf')),
+                           ('frequency_slew_hz_s', 0), ('frequency_slew_hz_s', 1.01),
+                           ('frequency_slew_hz_s', float('nan')), ('frequency_slew_hz_s', True),
                            ('channel', [0, 1, 1, 3]), ('channel', [False, 1, 2, 3]),
                            ('center_us', [1500]*4+[1600]), ('direction', [1, 1, 1, 0]),
                            ('duration_s', 61), ('stabilize', 1), ('mount_deg', [0, 0, float('nan')])]:
@@ -100,6 +102,64 @@ class MotionTests(unittest.TestCase):
         self.link.command({'action':'heartbeat','boot_id':31,'session_id':3})
         self.assertEqual(self.calls[-1][2],{'action':'heartbeat','boot_id':31,'session_id':3})
         self.assertEqual(len(self.calls), 1)
+
+    def frequency_body(self):
+        return dict(action='set_frequency', boot_id=31, session_id=2, frequency_hz=1.2)
+
+    def running_frequency(self):
+        self.app.source = 'live'
+        self.reply.update(active=True, variable_frequency_available=True,
+                          current_frequency_hz=.5, target_frequency_hz=.5)
+        self.link.accept(self.reply, self.app.server.monitor)
+
+    def test_legacy_saved_draft_migrates_without_losing_mapping(self):
+        legacy = defaults(); del legacy['frequency_slew_hz_s']
+        legacy.update(channel=[3, 2, 1, 0], mount_deg=[2, -3, 5], frequency_hz=.8)
+        self.app.workspace.store.save('motion', legacy)
+        migrated = MotionLink(self.app)
+        self.assertEqual(migrated.draft, {**legacy, 'frequency_slew_hz_s': .25})
+        self.assertEqual(self.calls, [])
+        with self.assertRaises(ValueError): validate(legacy)
+
+    def test_frequency_only_sends_bounded_target_and_client_session(self):
+        self.running_frequency()
+        body = self.frequency_body()
+        self.link.command({**body, 'duration_s': 60, 'config': defaults()})
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.calls[-1][2], body)
+        self.assertEqual(self.link.draft, defaults())
+
+    def test_frequency_rejects_unsupported_stale_idle_or_wrong_session(self):
+        cases = [dict(variable_frequency_available=False), dict(active=False),
+                 dict(boot_id=32), dict(session_id=3)]
+        for changes in cases:
+            with self.subTest(changes=changes):
+                self.running_frequency()
+                self.link.observed.update(changes)
+                with self.assertRaises(RuntimeError): self.link.command(self.frequency_body())
+        self.running_frequency(); self.link.received = time.monotonic()-.7
+        with self.assertRaises(RuntimeError): self.link.command(self.frequency_body())
+        self.assertIsNone(self.link.snapshot()['current_frequency_hz'])
+        self.app.source = 'offline'
+        with self.assertRaises(RuntimeError): self.link.command(self.frequency_body())
+        self.assertEqual(self.calls, [])
+
+    def test_frequency_rejects_invalid_values(self):
+        self.running_frequency()
+        for value in (None, True, '1.2', 0, .099, 1.501, float('nan'), float('inf')):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.link.command({**self.frequency_body(), 'frequency_hz': value})
+        self.assertEqual(self.calls, [])
+
+    def test_frequency_timeout_is_not_retried_or_saved(self):
+        self.running_frequency()
+        def fail(*args, **kwargs):
+            self.calls.append(args)
+            raise TimeoutError('ambiguous response')
+        self.app.transport = fail
+        with self.assertRaises(TimeoutError): self.link.command(self.frequency_body())
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.link.draft, defaults())
 
 
 if __name__ == '__main__': unittest.main()
