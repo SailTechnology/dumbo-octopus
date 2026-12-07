@@ -8,6 +8,7 @@
 #include "navigation.h"
 #include "servo_test.h"
 #include "ota_update.h"
+#include "optical_eye.h"
 #include "esp_chip_info.h"
 #include "esp_flash.h"
 #include "esp_heap_caps.h"
@@ -56,6 +57,8 @@ void app_main(void)
     if (nav_err != ESP_OK) ESP_LOGW(TAG, "Navigation initialization: %s", esp_err_to_name(nav_err));
     esp_err_t servo_err = servo_test_start();
     if (servo_err != ESP_OK) ESP_LOGW(TAG, "Servo bench initialization: %s", esp_err_to_name(servo_err));
+    esp_err_t eye_err = optical_eye_start();
+    if (eye_err != ESP_OK) ESP_LOGW(TAG, "Optical eye initialization: %s", esp_err_to_name(eye_err));
 
     while (true) {
         static navigation_snapshot_t nav; navigation_get(&nav);

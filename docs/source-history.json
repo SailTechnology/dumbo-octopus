@@ -575,6 +575,581 @@
           "sha256": "397248fad434b953bb3a3c44eca5b35d9fbc05d23f3dfe2b0719c24602df58bd"
         }
       ]
+    },
+    {
+      "component": "controller",
+      "version": "0.6.0",
+      "source": "project/outputs/controller_optical_eye_bench_20261023_01/source_before",
+      "destination": "firmware/controller",
+      "scope": "full_source_layout",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": ".gitignore",
+          "bytes": 229,
+          "sha256": "cc581e021da2c16257199b2076ff2cd85f3e36afed7bfc3ef428d52f1f4a59bd"
+        },
+        {
+          "path": "AGENTS.md",
+          "bytes": 1187,
+          "sha256": "c044a2ba09581968fbaff7574198d3d98122f4f3dfac4de9a6385b8d2769d8cd"
+        },
+        {
+          "path": "BRINGUP_STATUS.md",
+          "bytes": 4338,
+          "sha256": "7a2c8400d83a420ce81719984d389245c7f14527819b3e59c27e092e047037a9"
+        },
+        {
+          "path": "CALIBRATION_SEQUENCE.md",
+          "bytes": 2890,
+          "sha256": "db647b2532b78a9c37263b43e06f771cf03ce9a5887d6ebd051277a1abaf96cf"
+        },
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 290,
+          "sha256": "114f38a64c22944dacf554c30e708e0b18841b27d27043b39d926f58780c7021"
+        },
+        {
+          "path": "EARTH_CALIBRATION.md",
+          "bytes": 5873,
+          "sha256": "d3424ab15a311dc567fc5162e32ea0b4f7a979a402813d6683d8b6a25410d684"
+        },
+        {
+          "path": "GYRO_CALIBRATION.md",
+          "bytes": 5211,
+          "sha256": "a53e0a16bb9e684b75d62a849c03c5e7cbee6f3c8d9aedbc5c6319ba9163e67c"
+        },
+        {
+          "path": "IMU_INTRINSICS.md",
+          "bytes": 8265,
+          "sha256": "6d1596b3cd31a6eb22b1e0697084c7f5bb3715abeacfaa72ece85b1d3c9e1a43"
+        },
+        {
+          "path": "MOTION_EVALUATION.md",
+          "bytes": 6486,
+          "sha256": "e80ba14bfa66b53bb6e4fee14f8ba6b0cbeb9ea5bda826179c1327896d1f1d4d"
+        },
+        {
+          "path": "NAVIGATION.md",
+          "bytes": 40843,
+          "sha256": "5ba322c379ccb2c1631bf1cca97a031e7d49e8a5beecbb9822485c56684a7e70"
+        },
+        {
+          "path": "OPTICAL_EYE.md",
+          "bytes": 8664,
+          "sha256": "aa4fef1d1bb80bcbb91b6d3ff9e2de7b56dbf37fb08e340a92a419c5740eb6f3"
+        },
+        {
+          "path": "README.md",
+          "bytes": 16023,
+          "sha256": "72c8270b34ed85a535cd4752cdd9abfde0b83a092e7e50c5055f5739e0085175"
+        },
+        {
+          "path": "SERVO_TEST.md",
+          "bytes": 3161,
+          "sha256": "c58ea656bda7f6d42f4beb1aa1bdaaff876c6da7e458ee410df7eb1d54cc2196"
+        },
+        {
+          "path": "WIRELESS_MAINTENANCE.md",
+          "bytes": 6644,
+          "sha256": "fc4c233beb2b5a6b92ea14bdc32d7b586419c6bb1ca014221f8b773633ec1735"
+        },
+        {
+          "path": "boards/waveshare_esp32_s3_zero.json",
+          "bytes": 714,
+          "sha256": "b179792c5422aa6f27c87f17d0ac00a1d6681f994f3c2bb8f78fcfb9e441beed"
+        },
+        {
+          "path": "boards/waveshare_esp32_s3_zero_n8r8.json",
+          "bytes": 717,
+          "sha256": "4f7aec35ff1c6d1d9735c111a2d7c2a2cccfa07c09ad1eb6cc3f5e04ce38a1f1"
+        },
+        {
+          "path": "components/tdk_icm45686/CMakeLists.txt",
+          "bytes": 118,
+          "sha256": "fbf0911694ef0a98cabd4e49f7f4414b4ef8f7f42e1c027b7aa84d3d33d2e614"
+        },
+        {
+          "path": "components/tdk_icm45686/LICENSE.txt",
+          "bytes": 1503,
+          "sha256": "7d5b82484cc0486d9caf2c174988491c50fde1bff931aa6d123404f470a4a571"
+        },
+        {
+          "path": "components/tdk_icm45686/imu/inv_imu.h",
+          "bytes": 1399,
+          "sha256": "1ce8c42470e9bb49af13c87aeded932fdaf5798c0a83c93268d70b11defefb40"
+        },
+        {
+          "path": "components/tdk_icm45686/imu/inv_imu_defs.h",
+          "bytes": 21028,
+          "sha256": "2b738ec978601406536944dc5bc7212d670357ab593055685939e20869b5bba3"
+        },
+        {
+          "path": "components/tdk_icm45686/imu/inv_imu_driver.c",
+          "bytes": 22214,
+          "sha256": "54fb369757735c5015047084ed244cac148fe995b09defee715024ab5df877ba"
+        },
+        {
+          "path": "components/tdk_icm45686/imu/inv_imu_driver.h",
+          "bytes": 11424,
+          "sha256": "485550c4aed9d536aefff9f293b54f0b23a484c38809975bb2e798c4aa5fd7c3"
+        },
+        {
+          "path": "components/tdk_icm45686/imu/inv_imu_driver_advanced.h",
+          "bytes": 15207,
+          "sha256": "bdb1d76855077406fe95273fca1b60db66c70647633f16e4b1de52d2a13a083c"
+        },
+        {
+          "path": "components/tdk_icm45686/imu/inv_imu_driver_aux1.h",
+          "bytes": 4500,
+          "sha256": "7b50e7067f1cde30e64fd01568eb439909d28f101739af0d6bd4248da6df89f2"
+        },
+        {
+          "path": "components/tdk_icm45686/imu/inv_imu_edmp.h",
+          "bytes": 15833,
+          "sha256": "edfc5da444071f0714288b8f284e92b03fcea7f7d5814b9194e02b51766e1c0d"
+        },
+        {
+          "path": "components/tdk_icm45686/imu/inv_imu_edmp_defs.h",
+          "bytes": 1690,
+          "sha256": "a4c1ec2ed84c14757355945a836a59678edf0cae813aaffa99d000694e19d88d"
+        },
+        {
+          "path": "components/tdk_icm45686/imu/inv_imu_edmp_memmap.h",
+          "bytes": 23330,
+          "sha256": "4be2dbbe179b7e2834ce58a7f12e08dc4e7c12d01ff53c82174d3022b3623cb1"
+        },
+        {
+          "path": "components/tdk_icm45686/imu/inv_imu_regmap_be.h",
+          "bytes": 64255,
+          "sha256": "eb48aa837742235933a085352ed2056edf97a355a50d52c5a1316ab13fe18b0e"
+        },
+        {
+          "path": "components/tdk_icm45686/imu/inv_imu_regmap_le.h",
+          "bytes": 64255,
+          "sha256": "f76d63af8b2b4ca0ed60d5f4a6178405be150bc7d1f27042b11ca20707426748"
+        },
+        {
+          "path": "components/tdk_icm45686/imu/inv_imu_selftest.h",
+          "bytes": 5521,
+          "sha256": "504586d6825f1b21232a74e18ab850c9b0c45c9b35caac6fbab10ad8ecc117c8"
+        },
+        {
+          "path": "components/tdk_icm45686/imu/inv_imu_transport.c",
+          "bytes": 4826,
+          "sha256": "3c939d52cc61c14c30656175763f87e52cc0f75c1a987b58c7ccd385919db274"
+        },
+        {
+          "path": "components/tdk_icm45686/imu/inv_imu_transport.h",
+          "bytes": 4516,
+          "sha256": "940afb19f2ddff303cb7abd10c97ad41a9734315ff8294f532e02dfcd70b334d"
+        },
+        {
+          "path": "components/tdk_icm45686/imu/inv_imu_version.h",
+          "bytes": 898,
+          "sha256": "2fda9eff22f6501cc93fb70af476fc067fdab846ab554f1336cf1db61ed7799c"
+        },
+        {
+          "path": "components/tdk_icm45686/upstream.json",
+          "bytes": 250,
+          "sha256": "e04dd4e60bea5dc0b77939dcbc63e198777184f066af01867a2fd798eafe449a"
+        },
+        {
+          "path": "components/vqf/CMakeLists.txt",
+          "bytes": 129,
+          "sha256": "04641879791761abd73d7ae1fce77e5c7a8edf78833fc5c8e87ddd1a7538a44a"
+        },
+        {
+          "path": "components/vqf/LICENSE.txt",
+          "bytes": 1078,
+          "sha256": "0c22d71ab6599696c5dabbdc3cc11ad68016d00a01efa2980538e42c9ccf73f3"
+        },
+        {
+          "path": "components/vqf/upstream.json",
+          "bytes": 640,
+          "sha256": "d3fb43891bee3b2081096854a4f2d4d307416c6a351a6bf7388fd24238676893"
+        },
+        {
+          "path": "components/vqf/vqf.cpp",
+          "bytes": 35925,
+          "sha256": "9aa5abf7fcaf1f1b542f4cb71288fdc6912c636bf97b85201f8a328e6e642cdf"
+        },
+        {
+          "path": "components/vqf/vqf.hpp",
+          "bytes": 45274,
+          "sha256": "e506ab11931c27b41e8e92b7df5b7e874e1baac5b6b00a34b7e134d5eec18047"
+        },
+        {
+          "path": "controller.code-workspace",
+          "bytes": 114,
+          "sha256": "abd0d7c4a5f58ea0eee7350edfc81cd5bab471a6d7e63689abedb6aa82aa0486"
+        },
+        {
+          "path": "hardware/README.md",
+          "bytes": 3570,
+          "sha256": "12c9af76bfedbcfd1a0d26f1af73f573de4495f54dc5b71c31a05f1499209222"
+        },
+        {
+          "path": "hardware/module_pinout.csv",
+          "bytes": 2055,
+          "sha256": "6c8235d76470a49a4ea32acc8aff00eaee9a525e12986b49253335a9e1523d1b"
+        },
+        {
+          "path": "hardware/pcb.tel",
+          "bytes": 3861,
+          "sha256": "4854af170d00c90495ac5e0769f08b0480cff74098ee46c8410ca1e55f49c9a8"
+        },
+        {
+          "path": "hardware/sch.tel",
+          "bytes": 3836,
+          "sha256": "136755fdbc4dbf6d057760de5e84b089e3681a496b24bbacc4a1465ce6488224"
+        },
+        {
+          "path": "hardware/source_manifest.json",
+          "bytes": 1018,
+          "sha256": "82cc39c5383076f8432496df63442d3672ce18742790d0e2ad0d0a69c8622ffc"
+        },
+        {
+          "path": "hardware/verification.json",
+          "bytes": 247,
+          "sha256": "e2bdf4e3cdcf7db3421a41a3c6a830da4539e7781380c2c5e95f61ae9410ede2"
+        },
+        {
+          "path": "include/accel_calibration.hpp",
+          "bytes": 5060,
+          "sha256": "f5ab9da707d2979140948c7b8c1e7f1afdaa609cbaf50b0e5a34c1a2edc2e707"
+        },
+        {
+          "path": "include/ads122c04_protocol.h",
+          "bytes": 1591,
+          "sha256": "a4de8452007e31a649b1a7afd13cc1fb73b27355839c83ea3b29dc4a857c6900"
+        },
+        {
+          "path": "include/board_config.h",
+          "bytes": 1518,
+          "sha256": "78895037df4717b80db881ddf55762502f083a49afd05ee5f7124cf12a89ecab"
+        },
+        {
+          "path": "include/board_i2c.h",
+          "bytes": 200,
+          "sha256": "24197f88db739b8ca0d11d777d89235c16a9ae140a6ca9e528dc5815ec944869"
+        },
+        {
+          "path": "include/debug_console.h",
+          "bytes": 191,
+          "sha256": "88c04fcf3b10b872a36be5a5980a8e912b48fa9cd722c5bb8ca67ea2e0fd0ae8"
+        },
+        {
+          "path": "include/imu_intrinsics.hpp",
+          "bytes": 4936,
+          "sha256": "cb3e64eecfcf7b19fa16205c432c85253557fbaba46415983fc2e52af2c4253e"
+        },
+        {
+          "path": "include/imu_timebase.hpp",
+          "bytes": 5283,
+          "sha256": "7c6182fc2a0ecb84d80cc272cfef00a6486fdd4920f0e1558ca9ecab1b9da6a4"
+        },
+        {
+          "path": "include/navigation.h",
+          "bytes": 4836,
+          "sha256": "c8fccf45eabc7e6a7764f86d3bab0c86c386bcbf4595046963fa414794d9fb46"
+        },
+        {
+          "path": "include/navigation_attitude.hpp",
+          "bytes": 2324,
+          "sha256": "4b3fe8e953ad49255850918ce2e0d380d9999cef8983a6eb5a0f763b65fc94a6"
+        },
+        {
+          "path": "include/optical_calibration.h",
+          "bytes": 1560,
+          "sha256": "eb43fad10160176ebd7b132cb87b1ce9b4813e8a66375efd313279c79b6c7e72"
+        },
+        {
+          "path": "include/optical_eye.h",
+          "bytes": 1900,
+          "sha256": "550cd64188e306fcedc8623f2b3fd7fbd9bf64d7961e17345187f0504a0cf195"
+        },
+        {
+          "path": "include/ota_credentials.example.h",
+          "bytes": 246,
+          "sha256": "1d854b34076c963e395df4ed337bddbbcb48550d5b32c18d82e362f0e328bed9"
+        },
+        {
+          "path": "include/ota_update.h",
+          "bytes": 224,
+          "sha256": "91283d9f6fd98f7f48b2f72e31f07ed3af3a07606db3522c3f42ee959b45cc25"
+        },
+        {
+          "path": "include/peripheral_probe.h",
+          "bytes": 778,
+          "sha256": "093d7495c04567a9006939b0a5267bcfb6d728dc68fed1371fe7cad94e9678b8"
+        },
+        {
+          "path": "include/power_monitor.h",
+          "bytes": 765,
+          "sha256": "8f227953fa5f2147efd8edd555bd36c51e9058eaf2c8b52a84efaffb1c02e76f"
+        },
+        {
+          "path": "include/servo_test.h",
+          "bytes": 919,
+          "sha256": "68dd15ba4769a1a6be1ae0e21e5aeffcc3abdf8d972dfbf62d64eccfd5cddd3c"
+        },
+        {
+          "path": "include/startup_alignment.hpp",
+          "bytes": 6135,
+          "sha256": "3f8c65829243c373dbd42bca4fce475e9a06212751e8589df17ab013cd836552"
+        },
+        {
+          "path": "include/status_led.h",
+          "bytes": 450,
+          "sha256": "bf429c6871c03f524692160a5963dc3deee70245d4492cb7618591208946966c"
+        },
+        {
+          "path": "include/strapdown.hpp",
+          "bytes": 4699,
+          "sha256": "16a8a106bf440779facb5e1f4528a623e861f90755ff98913401087f52412dcc"
+        },
+        {
+          "path": "include/wifi_credentials.example.h",
+          "bytes": 329,
+          "sha256": "39926711f6ecd454405022c3c888f84646ad29b3babbdfcd40539c1d90b2ba55"
+        },
+        {
+          "path": "main/CMakeLists.txt",
+          "bytes": 606,
+          "sha256": "b695da9ef45bbf90c3669d7589d8f9002ae9f11b42efbdadeed543a7d1cd8a1a"
+        },
+        {
+          "path": "main/app_main.c",
+          "bytes": 3260,
+          "sha256": "b5d7d8e9b3c3f3b6292c1e175ff4b34d5a57235e2505c342c6bcc976df61c7a6"
+        },
+        {
+          "path": "main/board.c",
+          "bytes": 1032,
+          "sha256": "6416b2800544c820ad6f527c1204e50dc164a35e81864b2b3660a3621cc5ef25"
+        },
+        {
+          "path": "main/board_i2c.c",
+          "bytes": 530,
+          "sha256": "835a518886b57b53f5194398617f105b42e7a0cf36953b94f1607af9324a9206"
+        },
+        {
+          "path": "main/debug_console.c",
+          "bytes": 48831,
+          "sha256": "df4fa26b620a0dcb560c45f85d06f984f9c7ee970a4679c6482202223c404174"
+        },
+        {
+          "path": "main/navigation.cpp",
+          "bytes": 49818,
+          "sha256": "faa13b96387f11669d23426d2f36c4e6905ac74a1cc3ce4ee389585f880b839a"
+        },
+        {
+          "path": "main/optical_calibration.c",
+          "bytes": 8326,
+          "sha256": "8d311dee98bbd794f6dbb324914e3d4e7ddbe21369355bb73131b70617d506a8"
+        },
+        {
+          "path": "main/optical_eye.c",
+          "bytes": 18307,
+          "sha256": "7f5f9f611f64a14faad25424cb527c10275cb35f636c1ed03dc969f581d398f5"
+        },
+        {
+          "path": "main/optical_eye_http.c",
+          "bytes": 11636,
+          "sha256": "e0d8e3af931ddc3e88f1f2efb0e98530840677eb0e8ba50c44932f97f2cd4f99"
+        },
+        {
+          "path": "main/ota_update.c",
+          "bytes": 11930,
+          "sha256": "0690c2dac8fe0191591f72643372f1180b181c13dbc202b24d3d1d5cfca3861d"
+        },
+        {
+          "path": "main/peripheral_probe.c",
+          "bytes": 7357,
+          "sha256": "7b67454e3e4f6a0e522db94013101324aed1fc497312ac09aecceae6c16c68be"
+        },
+        {
+          "path": "main/power_monitor.c",
+          "bytes": 7056,
+          "sha256": "dd5e316b56b551de966d41df1499a5511118bc32a99ddd03314c215dff417d02"
+        },
+        {
+          "path": "main/servo_test.c",
+          "bytes": 8301,
+          "sha256": "aad7e8e383006a173581819ceebb948ecae1f657342f2fc525007558fb0f610b"
+        },
+        {
+          "path": "main/status_led.c",
+          "bytes": 7777,
+          "sha256": "85c20b378e7e8005b3600aff548e7e3e6b164a1abc06747aa1be112f5c6f4f31"
+        },
+        {
+          "path": "main/web/index.html",
+          "bytes": 31360,
+          "sha256": "48e1e1076d0dd61899f6b3116026c5583df4413b2e2493d489ca3dea8bcc5757"
+        },
+        {
+          "path": "partitions.csv",
+          "bytes": 154,
+          "sha256": "aa14d20f91f188e46632963aed84c10acc222300fbf64653f66bdcb733b6b17b"
+        },
+        {
+          "path": "partitions_8mb_ota.csv",
+          "bytes": 269,
+          "sha256": "4e40093498a8f7118f4333c736e4d531373cfb71eb356c1db2a769e1a234a21c"
+        },
+        {
+          "path": "platformio.ini",
+          "bytes": 874,
+          "sha256": "94864ae61cb69e8f2544eaa76760f1521ba408798318aa1d3c23d5891bc058dd"
+        },
+        {
+          "path": "sdkconfig.defaults",
+          "bytes": 631,
+          "sha256": "ac976e49794d3b7de87c53583d580517266f48d4c40c0684136a7547f775e70b"
+        },
+        {
+          "path": "sdkconfig.n8r8.defaults",
+          "bytes": 688,
+          "sha256": "42991d9bdc5f22ae8b4303fb2cdec6eee372522b1f15d466b62a5cba057a98a0"
+        },
+        {
+          "path": "tests/optical_sdk/test_sdk.h",
+          "bytes": 2421,
+          "sha256": "b0344ccd0373572e9315058960bec2a1b4794e8fca46a69402c45a021ceed457"
+        },
+        {
+          "path": "tests/serve_optical_preview.py",
+          "bytes": 6496,
+          "sha256": "c3272048d586451b8fb023f70e0cd80284182a211856c1a7c6bcea46a2e954fd"
+        },
+        {
+          "path": "tests/test_optical_calibration.c",
+          "bytes": 4717,
+          "sha256": "cf5ded9b07e54fbd20f8f0959753a14d18058a1b5b41ad93272f48feafdd8e44"
+        },
+        {
+          "path": "tests/test_optical_runtime.c",
+          "bytes": 9196,
+          "sha256": "df0601f03ec386c8360c21b7b3f31a25132b9f5e66ef4c1a13a6d09d52c99ef5"
+        },
+        {
+          "path": "tools/backup_flash.py",
+          "bytes": 6243,
+          "sha256": "9243a7663c3458ffd222627044503782704cdfb1c11bc304f20b0b3d04547334"
+        },
+        {
+          "path": "tools/calibration_sequence_19.json",
+          "bytes": 5242,
+          "sha256": "26516f3aff54a2ebae3fe85d870cebe06933f04ff7f43c6c0a2f3f1e97ec0944"
+        },
+        {
+          "path": "tools/capture_gyro_calibration.py",
+          "bytes": 14639,
+          "sha256": "d8ccd35714c16cb41e08ad2d789c8b2e20f8f73d9d8790fed69b802799d9372a"
+        },
+        {
+          "path": "tools/capture_optical_eyes.py",
+          "bytes": 5038,
+          "sha256": "48a39aa129f29de7b72756a8bd91567165203506c45346d1e460820d3284f324"
+        },
+        {
+          "path": "tools/capture_timebase_trace.py",
+          "bytes": 7931,
+          "sha256": "2867a2fa08d02dd19978a2ed60559c3f45d33bbf5894fdccc8a1a3757143f227"
+        },
+        {
+          "path": "tools/check_imu_timebase.py",
+          "bytes": 6143,
+          "sha256": "c8646bcebd28ae7ccfecaee2a9a3b62fb9f99145cde1a48467451d39579fbed1"
+        },
+        {
+          "path": "tools/dev.ps1",
+          "bytes": 6883,
+          "sha256": "134467e0faa9e6f9c1b274011ef8ce5e74ec30fb5747110dac1f4c677d543d74"
+        },
+        {
+          "path": "tools/fit_earth_aware_intrinsics.py",
+          "bytes": 7605,
+          "sha256": "e11afe9fc10a9bc1c97b11d9a3f4d9b7b644f6541cfbe89527e85b8236d5d1ef"
+        },
+        {
+          "path": "tools/fit_gyro_calibration.py",
+          "bytes": 10513,
+          "sha256": "f980514d1115ddfc8b554d414d3c66610b4c467f7bbd265e23907befeeb9a3bb"
+        },
+        {
+          "path": "tools/fit_imu_intrinsics.py",
+          "bytes": 14387,
+          "sha256": "c5a96f2ff0d028344089476922c4f5a69b9839278842ffd1ea128e0e4840a8db"
+        },
+        {
+          "path": "tools/fit_joint_imu_intrinsics.py",
+          "bytes": 5663,
+          "sha256": "23c26ebb2f14794f5cb47247cba0a38a6170c58800baa16d30b70737922244a0"
+        },
+        {
+          "path": "tools/gyro_earth_calibration.py",
+          "bytes": 13055,
+          "sha256": "62a25c76805537d71708dd6615f9e882d69c959594aa5aef4eafa191d0cc7aeb"
+        },
+        {
+          "path": "tools/joint_imu_calibration.py",
+          "bytes": 12147,
+          "sha256": "1342699193fe3a5cb38a4a56034609b85aa03d350b7455ea0e49a94a52fa07f3"
+        },
+        {
+          "path": "tools/map_compiledb.py",
+          "bytes": 804,
+          "sha256": "56c7250d573ea9265506121b1e07a20fe4865e00de7a0ace5957c307cb05dcdb"
+        },
+        {
+          "path": "tools/motion_evaluation.example.json",
+          "bytes": 1672,
+          "sha256": "ec59b6e31616de68bad6a70abba78668ed47c54d806c794e7d9bd9cb435faba0"
+        },
+        {
+          "path": "tools/observe_imu_temperature.py",
+          "bytes": 5744,
+          "sha256": "27124e22cd188307e8fb479fa269e7043f3508c9276dfccf2e2b65430cda1867"
+        },
+        {
+          "path": "tools/observe_timebase_state.py",
+          "bytes": 6068,
+          "sha256": "b772ce9242e24f0239520fadf397828f6431ced41c15951bcdd82e37e2fcf8f5"
+        },
+        {
+          "path": "tools/ota_upload.py",
+          "bytes": 3761,
+          "sha256": "937e120a0182ab85fe0a0bb6b0a36bd75d6afd7fa74f6ce4ebf7bf7a1c85e09e"
+        },
+        {
+          "path": "tools/prepare_build.py",
+          "bytes": 2491,
+          "sha256": "79cfaa43bf86f1ebe47a97e6862f37d7ffaed66a8a3e4571ea746a477d5ab9ec"
+        },
+        {
+          "path": "tools/score_navigation_motion.py",
+          "bytes": 14767,
+          "sha256": "0c0136e56dbfb79b917f26e58b59294c2d184e83f3f8aa02d1397dcae0d159ae"
+        },
+        {
+          "path": "tools/test_optical.py",
+          "bytes": 2204,
+          "sha256": "3c649def57e7e65fe35e828e6606a896c43850cab6fc559758e8f748976f691d"
+        },
+        {
+          "path": "tools/test_servo5.py",
+          "bytes": 4521,
+          "sha256": "bc850efc0755ede90f0fcd232a09433a2a4fd35c38503a1149ce78a60c49d0e5"
+        },
+        {
+          "path": "tools/upload_imu_intrinsics.py",
+          "bytes": 4200,
+          "sha256": "397248fad434b953bb3a3c44eca5b35d9fbc05d23f3dfe2b0719c24602df58bd"
+        }
+      ]
     }
   ]
 }

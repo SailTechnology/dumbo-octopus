@@ -1,5 +1,6 @@
 #include <string.h>
 #include "board_config.h"
+#include "board_i2c.h"
 #include "power_monitor.h"
 #include "driver/i2c_master.h"
 #include "esp_adc/adc_oneshot.h"
@@ -103,12 +104,8 @@ static void power_task(void *argument)
 
 esp_err_t power_monitor_start(void)
 {
-    i2c_master_bus_handle_t bus;
-    const i2c_master_bus_config_t bus_config = {
-        .i2c_port = I2C_NUM_0, .sda_io_num = BOARD_I2C_SDA_GPIO, .scl_io_num = BOARD_I2C_SCL_GPIO,
-        .clk_source = I2C_CLK_SRC_DEFAULT, .glitch_ignore_cnt = 7,
-    };
-    esp_err_t first_error = i2c_new_master_bus(&bus_config, &bus);
+    esp_err_t first_error = board_i2c_init();
+    i2c_master_bus_handle_t bus = board_i2c_bus();
     if (first_error == ESP_OK) {
         for (unsigned int i = 0; i < 2; ++i) {
             const i2c_device_config_t config = {

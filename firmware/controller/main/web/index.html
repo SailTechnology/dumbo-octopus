@@ -12,6 +12,7 @@ h2{font-size:18px}pre{height:370px;overflow:auto;white-space:pre-wrap;overflow-w
 table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid #304254}th{color:#a8bacb}td:last-child{overflow-wrap:anywhere}
 button{color:#e7edf4;background:#21394e;border:1px solid #54738b;border-radius:6px;padding:7px 12px;cursor:pointer}footer{color:#a8bacb;font-size:13px;margin:18px 0}
 button:disabled{opacity:.45;cursor:default}.actions{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0}.actions a{color:#79d8b4;padding:7px}.notice{color:#ffcf8b}.table-wrap{overflow-x:auto}
+input,select{color:#e7edf4;background:#152535;border:1px solid #54738b;border-radius:5px;padding:6px;font:inherit}input[type=number]{width:76px}.eye-panel{border:1px solid #304254;border-radius:10px;padding:18px;margin:24px 0}.eye-panel canvas{background:#0c131d;border:1px solid #304254;border-radius:8px;width:220px;height:220px;max-width:100%}.eye-live{display:flex;gap:20px;flex-wrap:wrap;align-items:center}.eye-live .table-wrap{flex:1;min-width:240px}.eye-panel details{margin:10px 0}.eye-panel summary{cursor:pointer;color:#79d8b4}
 </style>
 <h1>小飞象 · 主控调试台</h1>
 <p id="connection" class="state" role="status">正在读取设备状态…</p>
@@ -74,6 +75,39 @@ button:disabled{opacity:.45;cursor:default}.actions{display:flex;gap:10px;flex-w
 <div class="actions"><button id="accel-calibrate" type="button" disabled>开始六面标定</button></div>
 <p id="accel-progress" role="status">正在读取标定状态…</p>
 <p id="accel-current">—</p>
+<section class="eye-panel" aria-labelledby="eye-heading">
+<h2 id="eye-heading">光学眼 · I²C 调试与校准</h2>
+<p>接好后重新上电，主板会自动识别两只眼。先选择地址并遮光校零；标定时使用稳定常亮光源，固定眼板，等待每次采集完成。</p>
+<label for="eye-select">当前眼板</label> <select id="eye-select"><option value="0">0x44 · 装 R4</option><option value="1">0x45 · 装 R1</option></select>
+<span id="eye-online" class="state" role="status">等待光学眼状态…</span>
+<div class="eye-live">
+  <canvas id="eye-plot" width="440" height="440" aria-label="感光面朝观察者，象限 C B / D A；光点为归一化光强差"></canvas>
+  <div class="table-wrap"><table aria-label="光学眼四象限"><thead><tr><th>物理象限 / ADC</th><th>电压 V（名义）</th><th>扣暗信号 V</th><th>增益</th></tr></thead><tbody>
+    <tr><td>A / CH1 · 右下</td><td id="eye-v0">—</td><td id="eye-s0">—</td><td id="eye-g0">—</td></tr>
+    <tr><td>B / CH0 · 右上</td><td id="eye-v1">—</td><td id="eye-s1">—</td><td id="eye-g1">—</td></tr>
+    <tr><td>C / CH3 · 左上</td><td id="eye-v2">—</td><td id="eye-s2">—</td><td id="eye-g2">—</td></tr>
+    <tr><td>D / CH2 · 左下</td><td id="eye-v3">—</td><td id="eye-s3">—</td><td id="eye-g3">—</td></tr>
+  </tbody></table></div>
+</div>
+<p id="eye-reading">等待数据…</p><p id="eye-health">—</p>
+<div class="actions">
+  <button type="button" data-eye-action="rescan">重新识别</button>
+  <button type="button" data-eye-action="dark">① 完全遮光，采集零点</button>
+  <button type="button" data-eye-action="flat">② 均匀照明，校准四路增益</button>
+  <button type="button" data-eye-action="cancel">取消采集</button>
+</div>
+<p>遮光采集约 3 秒。增益校准可选：需要四象限受到相同照明；用柔和均匀光场，不能用随意偏置的小光点强行调平。</p>
+<details open><summary>③ 方向标定 · 至少五个已知位置</summary>
+<p>对最终装配状态依次放置光源：中心、左、右、上、下，推荐再加四个角。填写光源在眼坐标系中的两个投影角：X=atan(X/Z)、Y=atan(Y/Z)，单位为度；例如 Z=200 mm、X=35.3 mm 对应 +10°。只有量过的位置才能作为标定点。</p>
+<label for="eye-x">X 角 °</label> <input id="eye-x" type="number" value="0" min="-60" max="60" step="0.1">
+<label for="eye-y">Y 角 °</label> <input id="eye-y" type="number" value="0" min="-60" max="60" step="0.1">
+<div class="actions"><button type="button" data-eye-action="point">采集此方向约 3 秒</button><button type="button" data-eye-action="fit">拟合方向</button><button type="button" data-eye-action="points_clear">清空待拟合点</button></div>
+<p id="eye-fit">尚未采点</p>
+</details>
+<div class="actions"><button type="button" data-eye-action="save">④ 保存到主板</button><button type="button" data-eye-action="reload">恢复上次保存</button><button type="button" data-eye-action="reset">重置工作参数</button><button id="eye-export" type="button">导出当前状态与参数</button></div>
+<p id="eye-calibration">参数尚未读取</p><p id="eye-message" role="status">等待设备…</p>
+<details><summary>接线与使用范围</summary><p>主板 H5 → 眼板 H1：1→1 SCL（GPIO18）；2→2 SDA（GPIO17）；3→3 GND；4→4 3.3V。按焊盘编号核对，不按插头朝向猜。两只眼并联，地址必须不同。R1/R4 每板只装一颗。</p><p>眼端无需烧录。当前模式用于常亮光源调试和静态标定；四路依次读取，界面显示实际每象限速率。方向只在采点覆盖范围内有效，不能直接给出三维位置。更换眼板、改装眼罩或灌封后重新标定；水下使用应在水中标定并独立验证。</p></details>
+</section>
 <h2>实时日志 <button id="pause" type="button">暂停刷新</button></h2>
 <pre id="logs" aria-label="设备日志">等待日志…</pre>
 <footer>姿态约每 100 ms 刷新，完整状态与日志每 2 秒刷新。设备独立采样；五号舵机须显式使能，升级期间停发 PWM。</footer>
@@ -234,5 +268,84 @@ async function refreshFast() {
   setTimeout(refreshFast, Math.max(10, 100 - (performance.now() - started)));
 }
 refreshFast();
+let eyeState = null, eyePending = false, eyeRequested = [0, 0], eyeNotice = ['', ''];
+const eyeMessages = {
+  starting:'初始化中', ready:'等待操作', connected:'已识别，可开始校准', capturing:'采集中，请保持光源和眼板不动',
+  dark_ok:'遮光零点采集成功，旧增益和方向已失效，请继续校准并保存', flat_ok:'四路增益校准成功，请重新采集方向并保存',
+  point_ok:'已添加方向点', fit_ok:'拟合成功，请保存到主板，并用其他位置验证', fit_failed:'拟合未通过：至少五点、覆盖两个方向，检查角度、光源稳定性及模型误差',
+  saved:'已保存并回读确认，重启后自动加载', loaded:'已恢复上次保存的参数', save_failed:'保存失败，查看 NVS 状态', load_failed:'没有可用的已保存参数，或回读失败',
+  working_reset:'工作参数已重置，上次保存仍保留', points_cleared:'待拟合点已清空，当前方向参数仍保留', cancelled:'已取消采集',
+  capture_failed_connection:'采集中断：I²C/CRC/数据计数异常，请检查连接后重试', capture_failed_signal:'采集失败：信号过弱、反向或接近电源轨，调整光照后重试',
+  capture_failed_rate:'采集失败：有效样本不足或四路读取间隔过长', capture_failed_stability:'采集失败：光源不稳定、暗态异常或四路亮度差过大',
+  capture_busy:'已有采集正在进行', eye_offline:'眼板未在线或读数超时', need_dark:'请先完成遮光校零', points_full:'已达 24 点上限，请拟合或清空待拟合点', ota_busy:'升级期间暂停校准', rescan:'正在重新识别'
+};
+function paintEye(e) {
+  const canvas = byId('eye-plot'), ctx = canvas.getContext('2d'), n = 440;
+  ctx.clearRect(0,0,n,n); ctx.strokeStyle='#304254';ctx.lineWidth=2;
+  ctx.beginPath();ctx.moveTo(220,20);ctx.lineTo(220,420);ctx.moveTo(20,220);ctx.lineTo(420,220);ctx.stroke();
+  ctx.fillStyle='#a8bacb';ctx.font='28px system-ui';ctx.fillText('C',35,50);ctx.fillText('B',380,50);ctx.fillText('D',35,405);ctx.fillText('A',380,405);
+  const hull=e?.calibration?.hull_uv || [];
+  if(hull.length>2) {ctx.beginPath();hull.forEach(([u,v],i)=>ctx[i?'lineTo':'moveTo'](220+u*190,220-v*190));ctx.closePath();ctx.strokeStyle='#54738b';ctx.stroke();}
+  if(e?.fresh && e.light_valid) {ctx.beginPath();ctx.arc(220+e.u*190,220-e.v*190,9,0,2*Math.PI);ctx.fillStyle=e.angle_valid?'#79d8b4':'#ffcf8b';ctx.fill();}
+}
+function renderEye() {
+  const i=Number(byId('eye-select').value), e=eyeState?.eyes?.[i], c=e?.calibration;
+  paintEye(e);
+  if (!e || !c) return;
+  const requested=eyeRequested[i] && c.command_id<eyeRequested[i];
+  byId('eye-online').textContent=e.fresh?'在线':e.online?'读数超时':'未连接 / 待识别';
+  byId('eye-online').style.color=e.fresh?'#79d8b4':'#ffcf8b';
+  for(let q=0;q<4;q++) {byId(`eye-v${q}`).textContent=e.fresh?number(e.voltage_abcd[q],5):'—';byId(`eye-s${q}`).textContent=e.fresh && c.dark_valid?number(e.signal_abcd[q],5):'—';byId(`eye-g${q}`).textContent=number(c.gain_abcd[q],3);}
+  byId('eye-reading').textContent=!e.fresh?'等待有效读数':e.near_rail?'接近饱和 / 电源轨，请减弱光照并检查供电':!c.dark_valid?'请先完全遮光采集零点':!e.light_valid?'光信号不足或极性异常':`u / v = ${number(e.u)} / ${number(e.v)}；`+(e.angle_valid?`方向 X / Y = ${number(e.x_deg,2)}° / ${number(e.y_deg,2)}°`:c.angle_valid?'当前光点超出标定覆盖范围':'方向尚未标定');
+  byId('eye-health').textContent=`每象限 ${number(e.frame_hz,1)} 次/秒；四路时间差 ${number(e.channel_skew_ms,1)} ms；CRC ${e.crc_errors} / I²C ${e.io_errors} / 计数 ${e.sequence_errors} / 超时 ${e.timeouts}；${e.last_error}`;
+  byId('eye-fit').textContent=`待拟合点 ${c.point_count}/24；${c.angle_valid?`拟合残差 RMS ${number(c.fit_rms_deg,2)}°，最大 ${number(c.fit_max_deg,2)}°（不是独立测试精度）`:'方向未标定'}`;
+  byId('eye-calibration').textContent=`零点 ${c.dark_valid?'已校':'未校'} · 增益 ${c.flat_valid?'已校':'默认 1'} · 方向 ${c.angle_valid?'已校':'未校'} · ${c.dirty?'有未保存修改':c.saved?'与已保存参数一致':'未保存'}；NVS ${c.nvs_error}`;
+  byId('eye-message').textContent=eyeNotice[i] || (requested?'指令已排队，等待主板执行':(eyeMessages[c.message]||c.message)+(c.capture_kind?`（${number(c.capture_seconds,1)} / 3.0 秒，${c.capture_count} 帧）`:''));
+  for(const b of document.querySelectorAll('[data-eye-action]')) {
+    const a=b.dataset.eyeAction, idle=!c.capture_kind;
+    b.disabled=eyePending||requested||(a!=='cancel'&&!idle);
+    if(['dark','flat','point'].includes(a)) b.disabled ||= !e.fresh;
+    if(['flat','point','save'].includes(a)) b.disabled ||= !c.dark_valid;
+    if(a==='fit') b.disabled ||= c.point_count<5;
+    if(a==='reload') b.disabled ||= !c.saved;
+    if(a==='cancel') b.disabled=eyePending||!c.capture_kind;
+  }
+}
+async function eyeAction(action) {
+  const eye=Number(byId('eye-select').value), command={eye,action};
+  if(eyePending) return;
+  if(action==='point') {
+    if(!byId('eye-x').checkValidity()||!byId('eye-y').checkValidity()||!byId('eye-x').value||!byId('eye-y').value) {eyeNotice[eye]='填写 -60° 至 +60° 的已知角度';renderEye();return;}
+    command.x_deg=Number(byId('eye-x').value);command.y_deg=Number(byId('eye-y').value);
+  }
+  eyePending=true;eyeNotice[eye]='';renderEye();
+  try {
+    const response=await fetch('/api/eyes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(command),signal:AbortSignal.timeout(3000)});
+    if(!response.ok) throw new Error(`设备拒绝操作（${response.status}），请停止舵机测试、惯导记录/校正或 OTA 后重试`);
+    const reply=await response.json();eyeRequested[eye]=reply.command_id;
+  } catch(error) {eyeNotice[eye]=`请求失败：${error.message}`;}
+  finally {eyePending=false;renderEye();}
+}
+for(const button of document.querySelectorAll('[data-eye-action]')) {button.disabled=true;button.addEventListener('click',()=>eyeAction(button.dataset.eyeAction));}
+byId('eye-select').addEventListener('change',renderEye);
+byId('eye-export').addEventListener('click',()=>{
+  if(!eyeState) return;
+  const blob=new Blob([JSON.stringify(eyeState,null,2)],{type:'application/json'}), url=URL.createObjectURL(blob), a=document.createElement('a');
+  a.href=url;a.download=`optical-eyes-${new Date().toISOString().replace(/[:.]/g,'-')}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+});
+async function refreshEyes() {
+  try {
+    const state=await (await read('/api/eyes')).json();
+    if(eyeState && eyeState.boot_id!==state.boot_id) {eyeRequested=[0,0];eyeNotice=['设备已重启，重新加载保存参数','设备已重启，重新加载保存参数'];}
+    eyeState=state;renderEye();
+  } catch(error) {
+    byId('eye-online').textContent='连接中断，正在重试…';
+    byId('eye-reading').textContent='读数失效，等待重新连接';paintEye(null);
+    for(let q=0;q<4;q++) {byId(`eye-v${q}`).textContent='—';byId(`eye-s${q}`).textContent='—';}
+    for(const b of document.querySelectorAll('[data-eye-action]')) b.disabled=true;
+  }
+  setTimeout(refreshEyes,400);
+}
+refreshEyes();
 </script>
 </html>

@@ -12,6 +12,7 @@
 #include "navigation.h"
 #include "servo_test.h"
 #include "ota_update.h"
+#include "optical_eye.h"
 #include "driver/usb_serial_jtag.h"
 #include "driver/usb_serial_jtag_vfs.h"
 #include "cJSON.h"
@@ -854,7 +855,7 @@ esp_err_t debug_console_start(void)
 
     httpd_config_t server = HTTPD_DEFAULT_CONFIG();
     server.max_open_sockets = 5;
-    server.max_uri_handlers = 12;
+    server.max_uri_handlers = 16;
     server.open_fn = low_latency_socket;
     server.lru_purge_enable = true;
     server.recv_wait_timeout = 3;
@@ -876,6 +877,7 @@ esp_err_t debug_console_start(void)
         ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_server, &routes[i]), TAG, "Web route");
     }
     ESP_RETURN_ON_ERROR(ota_update_register(s_server), TAG, "OTA routes");
+    ESP_RETURN_ON_ERROR(optical_eye_http_register(s_server), TAG, "Optical eye routes");
     ESP_LOGI(TAG, "Joining configured 2.4 GHz hotspot; control does not wait for Wi-Fi");
     return esp_wifi_start();
 }

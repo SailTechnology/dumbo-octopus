@@ -1,5 +1,7 @@
 # 小飞象章鱼主控开发
 
+2026-10-22：源码版本 `0.6.0-n8r8` 已加入光学眼 I²C 采集、主板网页校准与 NVS 保存，见 [光学眼接线与校准](OPTICAL_EYE.md)。本轮完成编译及模拟测试，尚未升级实板；下面 `0.5.1-n8r8` 为此前已上板基线。主板日常升级继续使用 Wi-Fi OTA。
+
 当前实物为微雪 ESP32-S3-Zero-N8R8：2026-10-20 从 COM9 读取到 ESP32-S3-PICO-1 v0.2、8 MB Flash / 8 MB Octal PSRAM，USB VID:PID 为 303A:1001，序列号为 AC:27:6E:D3:0A:BC。采用 C + ESP-IDF + FreeRTOS，固定 PlatformIO Espressif32 6.13.0 / ESP-IDF 5.5.3。早期设计记录中的普通 FH4R2（4 MB / 2 MB）配置仍保留，但不是本次连接的模块。
 
 当前固件 `0.5.1-n8r8`：ICM-45686 设置 800 Hz FIFO/INT1 采样、两路 LN 低噪声模式、名义 100 Hz UI 低通及两路片内抗混叠 FIR。主位置使用独立双精度四元数进行陀螺捷联传播和 coning 补偿，VQF 提供因果零偏估计，保留固定零偏捷联、直接倾角约束积分两条对照。每轮记录前人工固定静置，最近 30–31 秒的校准参考持续刷新至开始记录；同一段加速度均值同时确定重力大小和初始倾角，运动期间冻结启动参考。支持六面加速度标定、60 秒记录和 CSV 导出；纯惯性连续运动 30 秒 / 10 cm 尚未通过验收。
@@ -32,6 +34,8 @@ VS Code 打开 `controller.code-workspace`，按 **Ctrl+Shift+B** 编译；其�
 `tools/dev.ps1` 每次运行会把当前源码同步到实体英文目录 `C:\Users\Sail\esp-projects\dumbo-controller-build` 后编译。请始终编辑本项目内的源码，不要修改该构建副本；Windows 编译器会解析目录联接，所以仅创建英文联接仍不能避开中文路径。SDK 和编译器位于已有的 `C:\Users\Sail\.platformio`。默认 N8R8 编译输出在 `C:\Users\Sail\.cache\dumbo-controller\build-ascii\esp32s3_zero_n8r8`，避免 OneDrive 同步大量中间文件。环境变量只在脚本运行期间设置；不修改系统 PATH 或 PowerShell 全局策略。使用普通 FH4R2 板时显式增加 `-BoardEnv esp32s3_zero`。
 
 ## 基础程序
+
+- `main/board_i2c.c`、`main/optical_eye.c`、`main/optical_calibration.c`、`main/optical_eye_http.c`：共享 I²C 总线、双 ADS122C04 采集、遮光/增益/方向标定、独立 NVS 参数；提供 `GET/POST /api/eyes`、`GET /api/eyes/frames`，原始记录工具为 `tools/capture_optical_eyes.py`。当前使用常亮光源调试，未启用调制解调或导航融合。
 
 - `main/app_main.c`：启动信息、复位原因、Flash / PSRAM 检测、1 Hz 心跳日志。
 - `main/board.c`：上电初始将五路舵机 GPIO4–8 拉低、IMU CS 拉高、外接灯珠 GPIO38 拉低；运行中 GPIO38 由状态灯任务接管。
