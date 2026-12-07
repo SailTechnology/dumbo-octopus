@@ -1,0 +1,58 @@
+[
+  {
+    "path": "CMakeLists.txt",
+    "sha256": "4b65a959f7f41710ff9e008ec0e787ab8ab014ff004685ff065861f3e87a2460"
+  },
+  {
+    "path": "include\\status_led.h",
+    "sha256": "a99097f05299ce5c8257e8d4344027d50dd61092d79f68375527a9fc9ac35a1e"
+  },
+  {
+    "path": "main\\status_led.c",
+    "sha256": "cfd1a2658199db7d0f4fa7bce549ce12f7882a211a2b216e826a6680e76c7ba6"
+  },
+  {
+    "path": "main\\status_led_test_http.c",
+    "sha256": "d890525520e835907ecfdb23b6cdc2247b350128344e0b56ab0adc11e13cde43"
+  },
+  {
+    "path": "main\\optical_eye.c",
+    "sha256": "7dccda10339cabff2dad637e494ea9bbc6d2c2421a951c9d351e2109a9757a97"
+  },
+  {
+    "path": "main\\debug_console.c",
+    "sha256": "89a4de30f8409184db870f4605c23c18b022dec5368be9b8d240c0cbcd36959e"
+  },
+  {
+    "path": "tests\\test_status_led_policy.c",
+    "sha256": "5f9a8cdd17ae111d284e5c1c6a9e1cf5f6783a5ea1476136e013f06bec2e9e64"
+  },
+  {
+    "path": "tests\\test_status_led_runtime.c",
+    "sha256": "5dc2268fbd2dc549f072e3fb36a72b1918c6b98554e14aac619d3f63486dcf81"
+  },
+  {
+    "path": "tests\\test_optical_runtime.c",
+    "sha256": "67a4f77fb089c4967c8d22bd066705cd1bfa67c3771ce7b465fc5c20ba6ae415"
+  },
+  {
+    "path": "include\\optical_eye.h",
+    "sha256": "d89210c5fbaf5423501ee03c2574701c1d6a0ce2e4ebde0768b2d6e7554ddc39"
+  },
+  {
+    "path": "main\\optical_eye_http.c",
+    "sha256": "adeb75d1a23079e5d5fb21cfa718bb12e358bd5e962494ecb90638ebc566f38c"
+  },
+  {
+    "path": "include\\power_monitor.h",
+    "sha256": "8f227953fa5f2147efd8edd555bd36c51e9058eaf2c8b52a84efaffb1c02e76f"
+  },
+  {
+    "path": "main\\power_monitor.c",
+    "sha256": "dd5e316b56b551de966d41df1499a5511118bc32a99ddd03314c215dff417d02"
+  },
+  {
+    "path": "main\\servo_test.c",
+    "sha256": "aad7e8e383006a173581819ceebb948ecae1f657342f2fc525007558fb0f610b"
+  }
+]
