@@ -8255,6 +8255,31 @@
           "sha256": "448d225e29d6d1a0bc5e60aaab06e6db29a3b28f2e5c54fbc8aae1608a74e2fb"
         }
       ]
+    },
+    {
+      "component": "controller",
+      "version": "0.7.5",
+      "source": "project/outputs/servo_save_fix_20261103/before/firmware/controller",
+      "destination": "history/partial/controller/v0.7.5-1b7399ca",
+      "scope": "partial_backup_not_buildable",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 300,
+          "sha256": "7bc0d88e4501463fa9dbe7cba21e4ab874d39c5d51ee5899b9adc04db217aaae"
+        },
+        {
+          "path": "main/ptk_readonly.c",
+          "bytes": 35642,
+          "sha256": "ef2d4792df0893b452d778fa45e1d4d372c34197a8dbb28c27df9fa320cff208"
+        },
+        {
+          "path": "tests/test_ptk_readonly_runtime.c",
+          "bytes": 29941,
+          "sha256": "b1550a1fe668e63fe71397a0770644743b8c6be96f5c6ffd270d04639958fa34"
+        }
+      ]
     }
   ]
 }
