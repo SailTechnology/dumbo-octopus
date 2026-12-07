@@ -10725,6 +10725,75 @@
           "sha256": "e6de661adc7974cebec8cf81625424f71fff2c6da48bd5f85751990c4751f73b"
         }
       ]
+    },
+    {
+      "component": "pressure_test",
+      "version": "1.1.0",
+      "source": "project/firmware/pressure_test_s3_n8r8",
+      "scope": "source_snapshot",
+      "destination": "firmware/pressure_test_s3_n8r8",
+      "files": [
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 145,
+          "sha256": "df0e3e2bf857dd8ab114580cc706bb27b7fe5eb6fea0a26e4f39c7c170295b4f"
+        },
+        {
+          "path": "README.md",
+          "bytes": 15413,
+          "sha256": "437aa155235ef2b0d0d3e70a9cef2654953a3891094bacb8dcd20d91f2b6b5dd"
+        },
+        {
+          "path": "main/CMakeLists.txt",
+          "bytes": 359,
+          "sha256": "60f3987e26c718c6156cd5b8fdd111f96182403d1804688e12e156a0fc9b4bfc"
+        },
+        {
+          "path": "main/main.c",
+          "bytes": 27230,
+          "sha256": "4f3a4e4bf3e67ca9c2a3f7c945ef6dbc726d5691b8cc779f48f953abda377e44"
+        },
+        {
+          "path": "partitions.csv",
+          "bytes": 189,
+          "sha256": "a23e05e38c1bd3e0ce8cb91921fadafeef47f5afba5b8aef561945019f78cfe6"
+        },
+        {
+          "path": "platformio.ini",
+          "bytes": 431,
+          "sha256": "58fd8a7672e1750688f2c27904f09ca9f31b4fe2e644f644cc627d83d1d09dbf"
+        },
+        {
+          "path": "sdkconfig.defaults",
+          "bytes": 947,
+          "sha256": "97d8ce5fe782e2d35e793f6f37377291da116963cd1031170412ec3985e1a8c6"
+        },
+        {
+          "path": "tests/test_clock.py",
+          "bytes": 2310,
+          "sha256": "ad172649b1b5392e9ce697888ed880c34f23ce579d015e7eb8c3d7a3dc80aff5"
+        },
+        {
+          "path": "tests/test_log.py",
+          "bytes": 2857,
+          "sha256": "1ea9069dc62deaaa1110dfd852213b89015f446d1d6498b0dc68e4dc75e1ce82"
+        },
+        {
+          "path": "tools/build.ps1",
+          "bytes": 1241,
+          "sha256": "fbb831fee9958114c9fe035e8c4233df24d7dd388c07997f9e0abd732ad56ea7"
+        },
+        {
+          "path": "tools/read_log.py",
+          "bytes": 11137,
+          "sha256": "693ac1a530f12a7833da627d24bb867418b29adbe39295ebe26f23e00c6dffe9"
+        },
+        {
+          "path": "tools/wifi_log.py",
+          "bytes": 8097,
+          "sha256": "b5b853da6cb8a83a750e38c2e9ff4c3085fb88567b042540877351e86fa05216"
+        }
+      ]
     }
   ]
 }

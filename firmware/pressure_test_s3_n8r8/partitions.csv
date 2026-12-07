@@ -1,0 +1,6 @@
+# Name, Type, SubType, Offset, Size
+nvs, data, nvs, 0x9000, 0x6000
+factory, app, factory, 0x10000, 0x2F0000
+scratch, data, 0x40, 0x300000, 0x100000
+testlog, data, 0x41, 0x400000, 0x400000
+
