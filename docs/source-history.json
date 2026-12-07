@@ -8735,6 +8735,51 @@
           "sha256": "f738827159849f59a1ea41167d15d2d9c8d597c9c1c916f333159a9080404129"
         }
       ]
+    },
+    {
+      "component": "controller",
+      "version": "0.8.3",
+      "source": "project/outputs/servo_jitter_20261117/before/firmware/controller",
+      "destination": "history/partial/controller/v0.8.3-5391a036",
+      "scope": "partial_backup_not_buildable",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 300,
+          "sha256": "a479870dc551b7186ef3e401afef8266b0984340f95dc7755c5407ec0462e5dc"
+        },
+        {
+          "path": "include/servo_test.h",
+          "bytes": 3329,
+          "sha256": "050d0e2a3d64d7f0dd1e4756879bf46be022c1119e2cc702e1479f3607c41eb6"
+        },
+        {
+          "path": "main/CMakeLists.txt",
+          "bytes": 812,
+          "sha256": "c67137473bd3b83c987af78087966e5b37f4e39c2c70a53bf09eb23f41e93587"
+        },
+        {
+          "path": "main/debug_console.c",
+          "bytes": 64589,
+          "sha256": "0485b8bc45313403f9dae424427bf9c5c1da96303575dfb5e4a01f2898424e0f"
+        },
+        {
+          "path": "main/motion_http.c",
+          "bytes": 14726,
+          "sha256": "571d1a5e42e6d1e57f8a416648734fc8113e40c265a9c43f39f312be4a2d0de7"
+        },
+        {
+          "path": "main/servo_test.c",
+          "bytes": 29789,
+          "sha256": "0a699748b11976a905245aef38248331c8aefe9d097388352bd0d7857963136f"
+        },
+        {
+          "path": "tools/optical_eye_viewer/viewer.py",
+          "bytes": 40170,
+          "sha256": "a286942351af074d398cec654cf53bf90b1d1d8c24aa5051bc375e3b9944dc5d"
+        }
+      ]
     }
   ]
 }
