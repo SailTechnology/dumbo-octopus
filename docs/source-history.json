@@ -10120,6 +10120,46 @@
           "sha256": "74515b3f5783aa6edda78d7233808a69cdcba908166e4d411fe7c1d1fb2c8a4d"
         }
       ]
+    },
+    {
+      "component": "controller",
+      "version": "1.1.1",
+      "source": "local-evidence/小飞象章鱼仿生/steady_led_purple_20261201/before/firmware/controller",
+      "destination": "history/partial/controller/v1.1.1-0175f774",
+      "scope": "partial_backup_not_buildable",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 630,
+          "sha256": "ed4d0c7226578758fb6adb663a38d46c8360ea3030b5a9334a902800f93734cf"
+        },
+        {
+          "path": "docs/状态灯_常亮.md",
+          "bytes": 2900,
+          "sha256": "84c3850f706caa9465faeccab73531b45ede21d3e1b25d6116b4fb18aac1f976"
+        },
+        {
+          "path": "include/status_led_policy.h",
+          "bytes": 3687,
+          "sha256": "b0fe4078a9c4a1e8b0024185df6ef43fb2138412d1c40c5394a9b66efa00590a"
+        },
+        {
+          "path": "tests/test_pool_sample_runtime.c",
+          "bytes": 12469,
+          "sha256": "b3d0142e34470043f602461f37b791072a3d3b0287ee6c68a07b9d7b6ace6db3"
+        },
+        {
+          "path": "tests/test_pool_sample_state.c",
+          "bytes": 4758,
+          "sha256": "7f699272d07d78ca3a6a41ede6b7c9ef64c69ef2919c618cf18c20dd5d0dec1a"
+        },
+        {
+          "path": "tests/test_status_led_runtime.c",
+          "bytes": 16774,
+          "sha256": "0a7c3944488e26b1984403d1f2741d78b2f78cd66f916e51898ef45c3142de4e"
+        }
+      ]
     }
   ]
 }
