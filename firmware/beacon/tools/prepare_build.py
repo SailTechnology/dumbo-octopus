@@ -9,7 +9,7 @@ import sys
 def main():
     source = Path(__file__).resolve().parents[1]
     stage = Path(sys.argv[1]).absolute()
-    expected = Path.home() / 'esp-projects/dumbo-beacon-build'
+    expected = Path('H:/Temp/Codex/dumbo-beacon-mocap/source')
     if stage != expected or stage.resolve() != stage:
         raise RuntimeError('Use the dedicated real ASCII beacon build directory')
     stage.mkdir(parents=True, exist_ok=True)

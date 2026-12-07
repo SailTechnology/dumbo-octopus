@@ -87,10 +87,10 @@ static esp_err_t beacons_get(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "applied_command_id", s.applied_command_id);
     cJSON_AddNumberToObject(root, "completed_command_id", s.completed_command_id);
     cJSON_AddStringToObject(root, "last_command_result", beacon_result_name(s.last_result));
-    cJSON_AddBoolToObject(root, "active", s.core.running || s.core.identifying);
+    cJSON_AddBoolToObject(root, "active", s.core.running || s.core.identifying || s.core.optical_active);
     cJSON_AddBoolToObject(root, "running", s.core.running);
     cJSON_AddBoolToObject(root, "identifying", s.core.identifying);
-    cJSON_AddStringToObject(root, "mode", s.core.identifying ? "identify" : s.core.running ? "modulation" : "off");
+    cJSON_AddStringToObject(root, "mode", s.core.optical_active ? "optical_link" : s.core.identifying ? "identify" : s.core.running ? "modulation" : "off");
     cJSON_AddNumberToObject(root, "lease_remaining_ms", remaining_ms(s.core.run_deadline_us, now));
     cJSON_AddNumberToObject(root, "identify_remaining_ms", remaining_ms(s.core.identify_deadline_us, now));
     cJSON_AddBoolToObject(root, "outputs_locked", s.locked);
@@ -116,7 +116,7 @@ static esp_err_t beacons_get(httpd_req_t *req)
     for (unsigned i = 0; i < BEACON_CHANNELS; ++i) {
         const beacon_channel_t *cfg = &s.core.channels[i];
         bool selected = s.core.identifying && s.core.identify_channel == i;
-        bool enabled = s.core.identifying ? selected : s.core.running && cfg->enabled;
+        bool enabled = s.core.optical_active ? (s.core.optical_channel == i) : s.core.identifying ? selected : s.core.running && cfg->enabled;
         cJSON *channel = cJSON_CreateObject();
         cJSON_AddNumberToObject(channel, "channel", i + 1);
         cJSON_AddNumberToObject(channel, "gpio", i + 4);
@@ -188,6 +188,54 @@ static esp_err_t beacons_post(httpd_req_t *req)
     return json_send(req, root);
 }
 
+static esp_err_t optical_get(httpd_req_t *req)
+{
+    beacon_snapshot_t s; beacon_control_snapshot(&s); beacon_core_t *c=&s.core;
+    uint64_t now=esp_timer_get_time(); cJSON *root=identity(); if(!root) return json_send(req,NULL);
+    cJSON_AddStringToObject(root,"protocol","optical_xy_v1");
+    cJSON_AddBoolToObject(root,"active",c->optical_active);
+    cJSON_AddStringToObject(root,"mode",c->optical_test?"test":"live");
+    cJSON_AddBoolToObject(root,"offline",c->optical_offline);
+    cJSON_AddNumberToObject(root,"channel",c->optical_channel+1);
+    cJSON_AddNumberToObject(root,"bitrate",c->optical_bitrate);
+    cJSON_AddNumberToObject(root,"period_ms",c->optical_period_ms);
+    cJSON_AddNumberToObject(root,"expiry_ms",c->optical_expiry_ms);
+    cJSON_AddNumberToObject(root,"lease_remaining_ms",remaining_ms(c->run_deadline_us,now));
+    cJSON_AddNumberToObject(root,"next_sequence",c->optical_seq);
+    cJSON_AddNumberToObject(root,"sent_count",c->optical_sent);
+    cJSON_AddBoolToObject(root,"frame_active",c->optical_frame);
+    cJSON_AddBoolToObject(root,"update_pending",c->optical_pending);
+    cJSON_AddBoolToObject(root,"data_expired",!c->optical_test && (!c->optical_valid || now-c->optical_updated_us >= (uint64_t)c->optical_expiry_ms*1000));
+    cJSON_AddBoolToObject(root,"timing_fault",c->timing_fault);
+    cJSON_AddStringToObject(root,"last_stop",beacon_stop_name(c->last_stop));
+    cJSON_AddNumberToObject(root,"applied_command_id",s.applied_command_id);
+    cJSON_AddNumberToObject(root,"completed_command_id",s.completed_command_id);
+    cJSON_AddStringToObject(root,"last_command_result",beacon_result_name(s.last_result));
+    return json_send(req,root);
+}
+
+static esp_err_t optical_post(httpd_req_t *req)
+{
+    char type[64];
+    if (!same_origin(req)) return httpd_resp_send_err(req,HTTPD_403_FORBIDDEN,"Same origin required");
+    if (httpd_req_get_hdr_value_str(req,"Content-Type",type,sizeof(type)) != ESP_OK ||
+        (strcmp(type,"application/json") && strcmp(type,"application/json; charset=utf-8")))
+        return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"JSON required");
+    if (req->content_len<2 || req->content_len>1024) return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Invalid body length");
+    char body[1025]; size_t used=0;
+    while(used<req->content_len) { int n=httpd_req_recv(req,body+used,req->content_len-used); if(n<=0) return httpd_resp_send_err(req,HTTPD_408_REQ_TIMEOUT,"Incomplete body"); used+=n; }
+    body[used]=0; char id[13]; beacon_device_id(id); beacon_command_t cmd; const char *error;
+    if (!beacon_parse_optical(body,used,id,&cmd,&error)) return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,error);
+    if (cmd.action==BEACON_OPT_START && (!beacon_network_ready() || !ota_update_boot_confirmed() || ota_update_is_busy())) {
+        httpd_resp_set_status(req,"409 Conflict"); return httpd_resp_sendstr(req,"Wait for healthy boot/network and OTA idle");
+    }
+    beacon_result_t result; esp_err_t sent=beacon_control_command(&cmd,&result);
+    if(sent!=ESP_OK) return httpd_resp_send_err(req,HTTPD_500_INTERNAL_SERVER_ERROR,"Command not acknowledged; outputs stopped");
+    if(result!=BEACON_OK) { httpd_resp_set_status(req,"409 Conflict"); return httpd_resp_sendstr(req,beacon_result_name(result)); }
+    cJSON *root=identity(); if(root) { cJSON_AddTrueToObject(root,"accepted"); cJSON_AddNumberToObject(root,"command_id",cmd.command_id); }
+    return json_send(req,root);
+}
+
 static esp_err_t index_get(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "text/html; charset=utf-8");
@@ -202,6 +250,8 @@ esp_err_t beacon_http_register(httpd_handle_t server)
         {.uri = "/api/status", .method = HTTP_GET, .handler = status_get},
         {.uri = "/api/beacons", .method = HTTP_GET, .handler = beacons_get},
         {.uri = "/api/beacons", .method = HTTP_POST, .handler = beacons_post},
+        {.uri = "/api/optical-link", .method = HTTP_GET, .handler = optical_get},
+        {.uri = "/api/optical-link", .method = HTTP_POST, .handler = optical_post},
     };
     for (unsigned i = 0; i < sizeof(routes) / sizeof(routes[0]); ++i) {
         esp_err_t result = httpd_register_uri_handler(server, &routes[i]);

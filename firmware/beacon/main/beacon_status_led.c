@@ -82,6 +82,11 @@ static void status_task(void *argument)
             state = "timer_fault";
             unsigned phase = now % 1500;
             red = phase < 150 || (phase >= 300 && phase < 450) ? peak : 0;
+        } else if (outputs.core.optical_active) {
+            state = outputs.core.optical_test ? "optical_test" : "optical_live";
+            /* Offline transmission remains visible even without Wi-Fi. This
+             * indicates the transmitter mode, never successful reception. */
+            green = blue = now % 500 < 250 ? peak : 0;
         } else if (!connected) {
             state = ever_connected ? "wifi_lost" : "connecting";
             unsigned phase = now % 2000;

@@ -40,12 +40,12 @@ static void network_event(void *argument, esp_event_base_t base, int32_t id, voi
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) reconnect(NULL);
     else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         atomic_store(&s_ready, false);
-        /* 用户 2026-11-27 明确要求：断线保持输出，避免热点抖动导致实验中灯灭。
-         * 仅明确关闭、OTA、租约到期或重启时停灯。 */
+        beacon_control_wifi_disconnected();
         esp_timer_stop(s_reconnect);
         esp_timer_start_once(s_reconnect, 3000000);
-        ESP_LOGW("beacon", "Wi-Fi disconnected; outputs kept, reconnecting");
+        ESP_LOGW("beacon", "Wi-Fi disconnected; reconnecting");
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        beacon_control_wifi_connected();
         atomic_store(&s_ready, true);
         esp_timer_stop(s_reconnect);
         const ip_event_got_ip_t *event = data;

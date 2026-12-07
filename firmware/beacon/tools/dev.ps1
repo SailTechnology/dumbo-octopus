@@ -11,8 +11,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $pio = Join-Path $env:USERPROFILE '.platformio\penv\Scripts\platformio.exe'
 $python = Join-Path $env:USERPROFILE '.platformio\penv\Scripts\python.exe'
-$stage = Join-Path $env:USERPROFILE 'esp-projects\dumbo-beacon-build'
-$cache = Join-Path $env:USERPROFILE '.cache\dumbo-beacon'
+$stage = 'H:\Temp\Codex\dumbo-beacon-mocap\source'
+$cache = 'H:\Cache\dumbo-beacon-mocap'
 if (-not (Test-Path -LiteralPath $pio)) { throw 'PlatformIO Core is required.' }
 $oldEncoding = $env:PYTHONIOENCODING
 $oldUtf8 = $env:PYTHONUTF8

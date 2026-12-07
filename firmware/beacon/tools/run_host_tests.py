@@ -20,7 +20,7 @@ def main():
     args = parser.parse_args()
     source = Path(__file__).resolve().parents[1]
     project = source.parents[1]
-    output = (args.output or project / 'outputs/beacon_control_20261024/host_tests').resolve()
+    output = (args.output or Path('H:/Temp/Codex/dumbo-beacon-mocap/host-tests')).resolve()
     output.mkdir(parents=True, exist_ok=True)
     cjson = Path.home() / '.platformio/packages/framework-espidf/components/json/cJSON'
     executable = output / 'core_tests'
@@ -32,7 +32,7 @@ def main():
         linux(source / 'main/beacon_core.c'), linux(source / 'main/beacon_protocol.c'),
         linux(cjson / 'cJSON.c'), linux(source / 'tests/test_core.c'), '-lm', '-o', linux(executable)]
     subprocess.run(build, check=True)
-    result = subprocess.run(base + [linux(executable), linux(wave)], capture_output=True, text=True)
+    result = subprocess.run(base + [linux(executable), linux(wave)], capture_output=True, text=True, encoding='utf-8', errors='replace')
     (output / 'c_tests.log').write_text(result.stdout + result.stderr, encoding='utf-8')
     print(result.stdout, end='')
     if result.returncode:

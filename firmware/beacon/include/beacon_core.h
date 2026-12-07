@@ -1,6 +1,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include "optical_link_wire.h"
 #ifdef ESP_PLATFORM
 #include "esp_attr.h"
 #define BEACON_IRAM IRAM_ATTR
@@ -21,7 +22,7 @@ typedef struct {
     bool enabled;
 } beacon_channel_t;
 
-typedef enum { BEACON_OFF, BEACON_CONFIGURE, BEACON_START, BEACON_IDENTIFY } beacon_action_t;
+typedef enum { BEACON_OFF, BEACON_CONFIGURE, BEACON_START, BEACON_IDENTIFY, BEACON_OPT_START, BEACON_OPT_UPDATE, BEACON_OPT_STOP } beacon_action_t;
 typedef enum {
     BEACON_OK, BEACON_INVALID, BEACON_RUNNING, BEACON_NO_CHANNELS,
     BEACON_TIMING_FAULT, BEACON_LOCKED
@@ -36,6 +37,9 @@ typedef struct {
     uint32_t command_id, lease_ms;
     uint8_t identify_channel; /* zero based */
     beacon_channel_t channels[BEACON_CHANNELS];
+    uint16_t bitrate, source_ms16, x_mm, y_mm, expiry_ms;
+    uint8_t optical_channel;
+    bool optical_test, offline;
 } beacon_command_t;
 
 typedef struct {
@@ -49,6 +53,12 @@ typedef struct {
     uint8_t identify_channel;
     bool running, identifying, timing_fault;
     beacon_stop_t last_stop;
+    bool optical_active, optical_test, optical_offline, optical_frame, optical_valid, optical_pending;
+    uint8_t optical_channel, optical_seq, optical_bit, optical_frame_data[OL_FRAME_BYTES];
+    uint16_t optical_bitrate, optical_expiry_ms, optical_source_ms, optical_x, optical_y;
+    uint16_t optical_pending_source, optical_pending_x, optical_pending_y;
+    uint32_t optical_period_ms, optical_bit_period_us, optical_sent;
+    uint64_t optical_next_us, optical_bit_us, optical_updated_us, optical_pending_us;
 } beacon_core_t;
 
 void beacon_core_init(beacon_core_t *core);
@@ -56,6 +66,7 @@ beacon_result_t beacon_validate_channels(const beacon_channel_t channels[BEACON_
 void beacon_core_tick(beacon_core_t *core, uint64_t now_us);
 beacon_result_t beacon_core_apply(beacon_core_t *core, const beacon_command_t *cmd);
 void beacon_core_stop(beacon_core_t *core, beacon_stop_t reason);
+void beacon_core_wifi_disconnected(beacon_core_t *core);
 uint32_t beacon_gpio_high_mask(uint16_t light_mask);
 const char *beacon_result_name(beacon_result_t result);
 const char *beacon_stop_name(beacon_stop_t reason);

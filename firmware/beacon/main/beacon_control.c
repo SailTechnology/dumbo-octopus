@@ -12,7 +12,7 @@
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static beacon_core_t s_core;
 static beacon_command_t s_pending;
-static bool s_pending_valid, s_locked;
+static bool s_pending_valid, s_locked, s_wifi_ready;
 static uint32_t s_next_id, s_applied_id, s_completed_id, s_interrupts;
 static beacon_result_t s_result;
 
@@ -32,7 +32,8 @@ static bool IRAM_ATTR on_tick(gptimer_handle_t timer, const gptimer_alarm_event_
     beacon_core_tick(&s_core, now);
     bool applied = false;
     if (s_pending_valid) {
-        s_result = s_locked && s_pending.action != BEACON_OFF ? BEACON_LOCKED : beacon_core_apply(&s_core, &s_pending);
+        bool starts = s_pending.action == BEACON_START || s_pending.action == BEACON_IDENTIFY || s_pending.action == BEACON_OPT_START;
+        s_result = ((s_locked && s_pending.action != BEACON_OFF && s_pending.action != BEACON_OPT_STOP) || (starts && !s_wifi_ready)) ? BEACON_LOCKED : beacon_core_apply(&s_core, &s_pending);
         applied = s_result == BEACON_OK;
     }
     write_outputs();
@@ -70,6 +71,22 @@ void beacon_control_stop(beacon_stop_t reason)
     }
     beacon_core_stop(&s_core, reason);
     write_outputs();
+    portEXIT_CRITICAL(&s_mux);
+}
+
+void beacon_control_wifi_connected(void)
+{
+    portENTER_CRITICAL(&s_mux); s_wifi_ready=true; portEXIT_CRITICAL(&s_mux);
+}
+
+void beacon_control_wifi_disconnected(void)
+{
+    portENTER_CRITICAL(&s_mux);
+    s_wifi_ready=false;
+    if (!(s_core.optical_active && s_core.optical_offline)) {
+        if (s_pending_valid) { s_completed_id=s_pending.command_id; s_result=BEACON_LOCKED; s_pending_valid=false; }
+        beacon_core_wifi_disconnected(&s_core); write_outputs();
+    }
     portEXIT_CRITICAL(&s_mux);
 }
 
@@ -119,6 +136,19 @@ bool beacon_control_healthy(void)
            (uint64_t)esp_timer_get_time() - s.core.now_us < 10000;
 }
 
+static void timer_watchdog(void *arg)
+{
+    (void)arg;
+    uint64_t now=esp_timer_get_time();
+    portENTER_CRITICAL(&s_mux);
+    if ((s_core.running || s_core.identifying || s_core.optical_active) && now>s_core.now_us && now-s_core.now_us>5000) {
+        s_core.timing_fault=true; ++s_core.timing_faults;
+        beacon_core_stop(&s_core, BEACON_STOP_TIMING); write_outputs();
+        if (s_pending_valid) { s_completed_id=s_pending.command_id; s_result=BEACON_TIMING_FAULT; s_pending_valid=false; }
+    }
+    portEXIT_CRITICAL(&s_mux);
+}
+
 static void shutdown_outputs(void) { beacon_control_stop(BEACON_STOP_COMMAND); }
 
 esp_err_t beacon_control_init(void)
@@ -142,5 +172,9 @@ esp_err_t beacon_control_init(void)
         .flags.auto_reload_on_alarm = true};
     ESP_RETURN_ON_ERROR(gptimer_set_alarm_action(timer, &alarm), "beacon", "Timer alarm");
     ESP_RETURN_ON_ERROR(gptimer_enable(timer), "beacon", "Timer enable");
-    return gptimer_start(timer);
+    ESP_RETURN_ON_ERROR(gptimer_start(timer), "beacon", "Timer start");
+    esp_timer_handle_t watchdog;
+    const esp_timer_create_args_t watchdog_args={.callback=timer_watchdog,.name="beacon_guard"};
+    ESP_RETURN_ON_ERROR(esp_timer_create(&watchdog_args,&watchdog), "beacon", "Watchdog create");
+    return esp_timer_start_periodic(watchdog,2000);
 }

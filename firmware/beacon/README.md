@@ -136,3 +136,19 @@ C测试使用已有WSL `ArduPilot-4.6.2`的GCC，编译运行真实控制核心�
 十路是物理控制容量，尚不能据此认定十频同时可识别；方波谐波、接收带宽、混叠和动态窗口需要逐路实测。先单灯20 Hz，再试8/13 Hz，按实测扩展。2026-10-29的GPIO空载检查与成功OTA不替代实物波形、断网、功率、温升、水下、灌封或压力测试。
 
 实现参照[ESP-IDF GPTimer](https://docs.espressif.com/projects/esp-idf/en/v5.5.3/esp32s3/api-reference/peripherals/gptimer.html)、[ESP-IDF OTA](https://docs.espressif.com/projects/esp-idf/en/v5.5.3/esp32s3/api-reference/system/ota.html)和[AL8860原厂数据手册](https://www.diodes.com/datasheet/download/AL8860.pdf)。此项是既有硬件控制实现，不据此提出新的光学定位方法或创新性结论。
+
+
+## 动捕光回传（N8R8）
+
+光回传模式下板载状态灯青色快闪（断网脱机仍显示），只表示发射模式已启动，不代表接收成功；是否有正在发送的帧和数据是否过期以接口状态为准。
+
+`GET /api/optical-link` 返回当前租约、速率、实际周期、序号、完成包数、数据过期及故障状态。
+`POST /api/optical-link` 使用 JSON，所有命令必须携带与 `/api/status` 一致的 `device_id`。例如：
+
+```json
+{"action":"start","device_id":"替换为设备ID","channel":1,"bitrate":500,"mode":"test","offline":true,"lease_ms":120000,"expiry_ms":1000}
+```
+
+`mode` 为 `test` 或 `live`；支持 25、50、100、125、250、500 bit/s。`offline` 必须显式指定；true 才允许断网继续至租约到期。租约默认 120000 ms，上限 3600000 ms；live 的 `expiry_ms` 为 500–5000，默认 1000。低速包可能比过期时间长，live 数据过期会中止未完成包，需选择合适的过期时间和更新频率。发送周期为 max(200, 88000/bitrate+24) ms。
+
+向 live 模式发送 `{"action":"update","device_id":"设备ID","source_ms16":123,"x_mm":1000,"y_mm":2000}`；接收确认表示更新已排入，实际坐标在包边界切换，`update_pending` 可回读。测量时间是源端 16 位毫秒，不是同步时间。停止使用 `{"action":"stop","device_id":"设备ID"}`；原 `/api/beacons` 的 `off` 也会停止光链路。上电不自动发射，test 包使用 D2 且数值为板上自测数据。此功能未经过硬件或水下验证。

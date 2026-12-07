@@ -14,4 +14,6 @@ esp_err_t beacon_control_command(beacon_command_t *cmd, beacon_result_t *result)
 void beacon_control_snapshot(beacon_snapshot_t *snapshot);
 void beacon_control_stop(beacon_stop_t reason);
 void beacon_control_lock(bool locked);
+void beacon_control_wifi_disconnected(void);
+void beacon_control_wifi_connected(void);
 bool beacon_control_healthy(void);

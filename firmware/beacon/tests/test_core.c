@@ -181,6 +181,64 @@ static void test_long_uptime(void)
     advance(&c, 1000000); assert(c.running);
     pass("64bit_uptime_and_one_hour_lease_do_not_overflow");
 }
+static void test_optical(void)
+{
+    const unsigned rates[]={25,50,100,125,250,500};
+    for(unsigned r=0;r<6;r++) {
+        beacon_core_t c=fresh(); beacon_command_t cmd={.action=BEACON_OPT_START,.optical_channel=2,.bitrate=rates[r],.lease_ms=120000,.expiry_ms=1000,.optical_test=true,.offline=true};
+        assert(beacon_core_apply(&c,&cmd)==BEACON_OK);
+        advance(&c,500); unsigned bit_us=1000000/rates[r]; unsigned on=0; uint8_t wire[OL_FRAME_BYTES]={0};
+        for(unsigned bit=0;bit<OL_FRAME_BITS;bit++) {
+            if(c.light_mask) { wire[bit/8] |= 0x80u>>(bit%8); ++on; assert(c.light_mask==4); }
+            advance(&c,bit_us);
+        }
+        ol_packet_t p; assert(ol_decode(wire,&p) && p.test && p.sequence==0 && p.x_mm==1000 && p.y_mm==2000);
+        assert(on<=44 && c.optical_sent==1 && !c.light_mask);
+        assert(c.optical_period_ms>=88000/rates[r]+24);
+        beacon_core_stop(&c,BEACON_STOP_OTA); assert(!c.optical_active && !c.light_mask);
+    }
+    beacon_core_t c=fresh(); beacon_command_t cmd={.action=BEACON_OPT_START,.optical_channel=0,.bitrate=500,.lease_ms=3000,.expiry_ms=500};
+    assert(beacon_core_apply(&c,&cmd)==BEACON_OK); advance(&c,300000); assert(c.optical_sent==0 && !c.light_mask);
+    cmd=(beacon_command_t){.action=BEACON_OPT_UPDATE,.source_ms16=42,.x_mm=123,.y_mm=456};
+    assert(beacon_core_apply(&c,&cmd)==BEACON_OK); advance(&c,500); assert(c.optical_frame);
+    cmd.x_mm=999; assert(beacon_core_apply(&c,&cmd)==BEACON_OK); assert(c.optical_pending && c.optical_x==123);
+    advance(&c,176000); assert(!c.optical_pending && c.optical_x==999);
+    advance(&c,1000000); unsigned n=c.optical_sent; advance(&c,500000); assert(c.optical_sent==n && !c.light_mask);
+    beacon_core_tick(&c,c.now_us+3000); assert(c.timing_fault && !c.optical_active && !c.light_mask);
+    pass("optical_six_rates_wire_balance_boundary_expiry_and_fault");
+    const char *error; beacon_command_t parsed;
+    const char *good="{\"action\":\"start\",\"device_id\":\"abc\",\"channel\":1,\"bitrate\":500,\"mode\":\"test\",\"offline\":true}";
+    assert(beacon_parse_optical(good,strlen(good),"abc",&parsed,&error) && parsed.lease_ms==120000);
+    assert(!beacon_parse_optical(good,strlen(good),"wrong",&parsed,&error));
+    const char *bad[]={
+      "{\"action\":\"start\",\"device_id\":\"abc\",\"channel\":1,\"bitrate\":500,\"mode\":\"test\"}",
+      "{\"action\":\"start\",\"device_id\":\"abc\",\"channel\":1,\"bitrate\":200,\"mode\":\"test\",\"offline\":true}",
+      "{\"action\":\"update\",\"device_id\":\"abc\",\"source_ms16\":0,\"x_mm\":65536,\"y_mm\":0}",
+      "{\"action\":\"stop\",\"device_id\":\"abc\",\"device_id\":\"abc\"}"};
+    for(unsigned i=0;i<sizeof(bad)/sizeof(bad[0]);i++) assert(!beacon_parse_optical(bad[i],strlen(bad[i]),"abc",&parsed,&error));
+    c=fresh(); cmd=(beacon_command_t){.action=BEACON_OPT_START,.bitrate=25,.lease_ms=10000,.expiry_ms=500};
+    assert(beacon_core_apply(&c,&cmd)==BEACON_OK);
+    cmd=(beacon_command_t){.action=BEACON_OPT_UPDATE,.x_mm=1}; assert(beacon_core_apply(&c,&cmd)==BEACON_OK);
+    advance(&c,500000); assert(!c.optical_frame && !c.light_mask && !c.optical_sent);
+    cmd=(beacon_command_t){.action=BEACON_OFF}; assert(beacon_core_apply(&c,&cmd)==BEACON_OK && !c.optical_active);
+    c=fresh(); cmd=(beacon_command_t){.action=BEACON_OPT_START,.bitrate=500,.lease_ms=100,.expiry_ms=1000,.optical_test=true};
+    assert(beacon_core_apply(&c,&cmd)==BEACON_OK); advance(&c,100000); assert(!c.optical_active && !c.light_mask && c.last_stop==BEACON_STOP_LEASE);
+    c=fresh(); cmd=(beacon_command_t){.action=BEACON_OPT_START,.bitrate=500,.lease_ms=2000,.expiry_ms=1000,.optical_test=true,.offline=true};
+    assert(beacon_core_apply(&c,&cmd)==BEACON_OK); advance(&c,500); beacon_core_wifi_disconnected(&c);
+    assert(c.optical_active); advance(&c,200000); assert(c.optical_sent==1);
+    cmd=(beacon_command_t){.action=BEACON_OFF}; assert(beacon_core_apply(&c,&cmd)==BEACON_OK);
+    cmd=(beacon_command_t){.action=BEACON_OPT_START,.bitrate=500,.lease_ms=2000,.expiry_ms=1000,.optical_test=true};
+    assert(beacon_core_apply(&c,&cmd)==BEACON_OK); advance(&c,500); beacon_core_wifi_disconnected(&c);
+    assert(!c.optical_active && !c.light_mask && c.last_stop==BEACON_STOP_WIFI);
+    cmd.offline=true; assert(beacon_core_apply(&c,&cmd)==BEACON_OK); advance(&c,500);
+    c.optical_bit_us=c.now_us-c.optical_bit_period_us; advance(&c,500);
+    assert(c.timing_fault && !c.optical_active && !c.light_mask && c.last_stop==BEACON_STOP_TIMING);
+    assert(beacon_core_apply(&c,&cmd)==BEACON_TIMING_FAULT);
+    beacon_command_t off={.action=BEACON_OFF}; assert(beacon_core_apply(&c,&off)==BEACON_OK);
+    assert(beacon_core_apply(&c,&cmd)==BEACON_OK); beacon_core_stop(&c,BEACON_STOP_OTA);
+    assert(!c.optical_active && !c.light_mask);
+    pass("optical_parser_identity_defaults_lease_wifi_late_and_truncated_stale_frame");
+}
 static void trace(const char *path)
 {
     FILE *f = fopen(path, "w"); assert(f);
@@ -196,7 +254,7 @@ static void trace(const char *path)
 int main(int argc, char **argv)
 {
     test_boot_and_polarity(); test_parser(); test_config_atomicity(); test_waveform();
-    test_leases_and_restore(); test_stop_and_fault(); test_long_uptime();
+    test_leases_and_restore(); test_stop_and_fault(); test_long_uptime(); test_optical();
     if (argc == 2) trace(argv[1]);
     printf("%u C test groups passed\n", tests);
     return 0;
