@@ -8670,6 +8670,71 @@
           "sha256": "0bd3ca64b36892737e01d3cb98183e4492aace42614c46e733d2e18ba93f4d03"
         }
       ]
+    },
+    {
+      "component": "controller",
+      "version": "0.7.16",
+      "source": "project/outputs/optical_simplify_20261104/before",
+      "destination": "history/partial/controller/v0.7.16-72adec4a",
+      "scope": "partial_backup_not_buildable",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 302,
+          "sha256": "3a4b06432c4ebad6bed8c6ea490e0a2947605da7ac5029a9df205887870251d9"
+        },
+        {
+          "path": "OPTICAL_EYE.md",
+          "bytes": 17612,
+          "sha256": "108abdc50c343e57373d230db321816880216733c76e99e6fa958b71b4313995"
+        },
+        {
+          "path": "include/board_i2c.h",
+          "bytes": 1109,
+          "sha256": "c41c3e8fed02acca1c30e5d020d6cd963c80f13029ec810408243d05a9fdc9e8"
+        },
+        {
+          "path": "include/optical_eye.h",
+          "bytes": 2378,
+          "sha256": "c29dc8dd9776ba4d4fd521a95d21cd192bf33a7520d4560d598d109dfa76c25d"
+        },
+        {
+          "path": "main/board_i2c.c",
+          "bytes": 4524,
+          "sha256": "844bd9960f2e8705fa7418a1b3a1ab9e6deaf7aeb3095c20073fe41e1c9de028"
+        },
+        {
+          "path": "main/optical_eye.c",
+          "bytes": 23265,
+          "sha256": "ac6a2fb4838c6a996db29fd2c04f3975ab60ab5336cb0eeccbdb0b730afa02f3"
+        },
+        {
+          "path": "main/optical_eye_http.c",
+          "bytes": 14654,
+          "sha256": "3cad043553567ca0a2d8e8ee12e34e9c35f1c4d779853c0253e73d7505ec192d"
+        },
+        {
+          "path": "main/power_monitor.c",
+          "bytes": 8679,
+          "sha256": "4810a25e15710886e843902df05bc52d31fc88f8539e7f5215b78edd081bc11a"
+        },
+        {
+          "path": "tests/test_board_i2c.c",
+          "bytes": 4172,
+          "sha256": "b5a6a7f306ae0879e2cab36a748e579755b93dbdb82a40e804fa610738dd7910"
+        },
+        {
+          "path": "tests/test_optical_runtime.c",
+          "bytes": 12818,
+          "sha256": "743c527b7a61d60b9e2770535573c2c63e67bf3203c5f0cb113f906a1af94148"
+        },
+        {
+          "path": "tests/test_power_schedule.c",
+          "bytes": 6376,
+          "sha256": "f738827159849f59a1ea41167d15d2d9c8d597c9c1c916f333159a9080404129"
+        }
+      ]
     }
   ]
 }
