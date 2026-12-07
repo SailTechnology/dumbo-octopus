@@ -1,0 +1,107 @@
+# R8水下光学信标固件
+
+独立ESP-IDF工程，控制R8主板十路AL8860灯头。默认板型为Waveshare ESP32-S3-Zero **FH4R2 / 4 MB**，另有N8R8 / 8 MB配置。固件项目名`dumbo_beacon`，与机器人主控`dumbo_controller`分开。当前完成代码和离线验证，未烧录或实测灯头。
+
+## 功能和操作
+
+- 上电全部关闭，不自动恢复亮灯。网页加载、刷新或填表不点灯。
+- 同一个2 kHz GPTimer计算十路方波，用一次GPIO寄存器写入同步更新；按实际微秒间隔积累相位。边沿以500 µs节拍更新，实机抖动尚未测量。
+- 每通道1～100 Hz，频率配置分辨率0.001 Hz，亮灯占空比5～50%。配置仅保存在RAM。
+- 网页提供单灯20 Hz、双灯8/13 Hz填表，以及十路自定义配置。点击“按表配置并运行”才关闭旧输出、配置和启动。
+- 编码运行默认60秒，最多3600秒设备端租约；关闭网页不会自动续时，到期关灯。
+- 辨认仅使所选灯头按2 Hz、25%占空比闪烁，最多5秒；到期恢复原运行配置与相位。原来关闭或原运行租约已到期，则恢复关闭。
+- 全局关闭、Wi-Fi断线、OTA和正常重启会关闭输出。重新联网不自动续亮。运行中定时中断间隔超过2 ms会锁定关灯，需明确发`off`后才能再启动；只能在中断恢复时执行，不能替代硬件看门狗。
+
+首次启动从串口日志取得IP和12位`device_id`，浏览器打开`http://实际信标IP/`。页面显示已应用配置和GPIO瞬态，参数表是待运行草稿。
+
+现有双眼地面站入口仍为`firmware/controller/tools/optical_eye_viewer/start_station.cmd`。“设备与信标”中保存独立信标IP并核对身份后，可执行5秒辨认和全局关闭；正常编码运行在信标自身网页操作。接收端也要填写相同的频率方案。
+
+## 接线和极性
+
+已逐路核对R8母版网表，并确认当前`E:/lceda-pro/Project/水下光学信标.eprj2`的SHA256与此前地面站检查相同；未修改EDA工程。
+
+| 通道 / 主板口 | GPIO | 模块26P焊盘 |
+|---|---:|---:|
+| 1 / H1 | 4 | 7 |
+| 2 / H2 | 5 | 8 |
+| 3 / H3 | 6 | 9 |
+| 4 / H4 | 7 | 10 |
+| 5 / H5 | 8 | 11 |
+| 6 / H6 | 9 | 12 |
+| 7 / H7 | 10 | 13 |
+| 8 / H8 | 11 | 14 |
+| 9 / H9 | 12 | 15 |
+| 10 / H10 | 13 | 16 |
+
+主板H1～H10与灯头H12均为**1=+12 V、2=GND、3=CTRL**，1对1、2对2、3对3。按实际PCB标签和引脚号连接，不按观察方向猜左右。GPIO→1 kΩ→AO3400A栅极，栅极100 kΩ上拉3V3；MOS源极接地，漏极接CTRL。**GPIO高→MOS导通→CTRL低→灯灭；GPIO低→MOS截止→灯亮。** 初始化先装载十路高电平，再使能输出。
+
+灯头R21=0.30 Ω，名义导通电流约333 mA；占空比只改变导通时间，不改变峰值。没有电流、电压或温度传感器，`output_on`/`gpio_high_mask`只表示软件和GPIO锁存器状态。CTRL断线可能常亮，软件停灯不等于切断12 V。USB供电跳线遵循R8硬件要求，不能将USB 5 V与底板降压直接并供。
+
+## 编译和维护
+
+在本目录执行，使用现有PlatformIO Core和ESP-IDF 5.5.3：
+
+```powershell
+.\tools\dev.ps1 -Action build
+.\tools\dev.ps1 -Action build -BoardEnv esp32s3_zero_n8r8
+```
+
+源文件只修改本目录。脚本同步至`C:/Users/Sail/esp-projects/dumbo-beacon-build`，产物在`C:/Users/Sail/.cache/dumbo-beacon/build-ascii/对应环境/`，包括`firmware.bin`、`firmware.elf`、`bootloader.bin`和`partitions.bin`。
+
+Wi-Fi/OTA头文件仅保存在`C:/Users/Sail/.cache/dumbo-beacon/private/`及英文构建副本。首次构建若信标尚无Wi-Fi头文件，复制工作区外已有机器人网络配置，并生成独立信标OTA令牌。换网络时改外部`wifi_credentials.local.h`中的`DUMBO_WIFI_SSID`/`DUMBO_WIFI_PASSWORD`，不改机器人原配置。编译镜像包含联网凭据，按设备维护文件管理。
+
+首次USB安装先核对独立信标端口、MAC和Flash容量；脚本要求显式`-Port`和`-DeviceId`，并通过esptool读回MAC与容量。以下COM、IP、MAC为占位符：
+
+```powershell
+.\tools\dev.ps1 -Action ports
+.\tools\dev.ps1 -Action upload -Port COM实际端口号 -DeviceId 12位实际MAC
+.\tools\dev.ps1 -Action monitor -Port COM实际端口号
+.\tools\dev.ps1 -Action ota -Url http://实际信标IP -DeviceId 12位实际MAC
+```
+
+N8R8需加`-BoardEnv esp32s3_zero_n8r8`。USB首次安装写入bootloader、分区表、初始otadata和应用，先按需要备份原内容；日常OTA只写非当前应用槽，不改NVS、bootloader或分区表。
+
+两板型均保留`/api/ota`、Bearer凭据、设备ID、芯片/项目/板型、长度、SHA256和ESP镜像校验，升级期间锁定关灯。新镜像需定时器健康、HTTP已启动并联网后确认有效，60秒内不通过则尝试回滚。上传工具只有核对**同一设备、目标应用槽、版本、ELF哈希、有效镜像状态和启动确认**后才报告成功。目前尚无实机OTA或回滚验收记录。
+
+## HTTP接口
+
+GET `/api/status`返回稳定MAC身份、版本、项目、板型和启动状态。GET `/api/beacons`返回`dumbo_beacons_v1`能力、已应用命令ID、十路状态/配置、相位起点、剩余租约及定时故障。GET `/api/ota`返回升级能力和当前槽。
+
+POST `/api/beacons`使用`application/json`，最多4096字节。配置必须先停灯，支持部分通道更新；启用通道频率不可重复。未知字段、重复JSON键/通道、非法类型、越界和尾随内容均拒绝，不会部分应用配置。
+
+```json
+{"action":"configure","channels":[{"channel":1,"frequency_hz":8,"duty":0.5,"enabled":true},{"channel":2,"frequency_hz":13,"duty":0.5,"enabled":true}]}
+```
+
+```json
+{"action":"start","lease_ms":60000}
+```
+
+```json
+{"action":"identify","channel":1,"lease_ms":5000}
+```
+
+```json
+{"action":"off"}
+```
+
+`off`关闭整机全部通道，兼容旧地面站附带`channel`字段的请求。成功响应包含`accepted:true`、`command_id`及`applied_command_id`，在ISR写入GPIO后返回，随后GET可核对。非法或状态冲突返回400/409；ISR确认超时会取消待执行命令并关灯，返回500。
+
+频率/占空比是已量化的生成参数，不是仪器读数；`phase_start_us`是信标本地时钟，未与接收机或其他ESP32同步。
+
+## 验证与边界
+
+```powershell
+python .\tools\verify_hardware.py
+python .\tools\run_host_tests.py
+node .\tests\test_web.cjs
+python -m unittest discover -s .\tests -p test_*.py -v
+```
+
+C测试使用已有WSL `ArduPilot-4.6.2`的GCC，编译运行真实控制核心、JSON解析和cJSON，启用AddressSanitizer/UndefinedBehaviorSanitizer。可用`--distro`选择其他已有GCC的WSL。C生成的8/13 Hz波形经示例线性低通/交错采样模型送入现有解调器，验证数值兼容性；模型不作为实物传递函数或精度结论。
+
+另有网页四组控制流程测试、OTA上传器四项校验测试，以及现有地面站16项协议/HTTP回归。日志、波形、解调结果和映射在项目`outputs/beacon_control_20261024/`。链接检查确认定时ISR和控制函数在IRAM、共享状态在内部DRAM，并启用GPTimer缓存关闭期间运行配置。
+
+十路是物理控制容量，尚不能据此认定十频同时可识别；方波谐波、接收带宽、混叠和动态窗口需要逐路实测。先单灯20 Hz，再试8/13 Hz，按实测扩展。未进行实物波形、断网、功率、温升、水下、灌封或压力测试。
+
+实现参照[ESP-IDF GPTimer](https://docs.espressif.com/projects/esp-idf/en/v5.5.3/esp32s3/api-reference/peripherals/gptimer.html)、[ESP-IDF OTA](https://docs.espressif.com/projects/esp-idf/en/v5.5.3/esp32s3/api-reference/system/ota.html)和[AL8860原厂数据手册](https://www.diodes.com/datasheet/download/AL8860.pdf)。此项是既有硬件控制实现，不据此提出新的光学定位方法或创新性结论。

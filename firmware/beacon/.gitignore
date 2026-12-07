@@ -1,0 +1,6 @@
+.pio/
+build/
+sdkconfig.esp32s3_zero*
+include/*.local.h
+__pycache__/
+dist/

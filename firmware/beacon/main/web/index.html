@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>光学信标控制</title>
+<style>
+:root{font:16px/1.55 system-ui,sans-serif;color:#1f3340;background:#edf3f5}*{box-sizing:border-box}body{max-width:1000px;margin:24px auto;padding:0 16px}h1{font-size:26px;margin-bottom:4px}section{background:#fff;border-radius:12px;padding:20px;margin:18px 0;box-shadow:0 3px 15px #2341}button,input,select{font:inherit;padding:8px;border:1px solid #bccbd2;border-radius:6px}button{cursor:pointer;background:#e9f3f6;color:#173d4f;margin:5px 6px 5px 0}button.primary{background:#12677c;color:#fff}button.stop{background:#b62932;color:white;font-weight:700}button:disabled{opacity:.5;cursor:wait}input[type=number]{width:100px}table{width:100%;border-collapse:collapse;text-align:left}td,th{padding:7px;border-bottom:1px solid #e4ecef}.scroll{overflow:auto}.muted{color:#536b78}#message{min-height:1.5em;white-space:pre-wrap}.on{color:#078451;font-weight:bold}#state{font-size:20px;font-weight:650}small{display:block}.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+</style>
+<h1>光学信标控制</h1><div class="muted">R8 · 10路独立灯头</div>
+<section><div id="identity">正在读取设备…</div><div id="state">输出状态待确认</div><div id="detail" class="muted"></div>
+<button class="stop" id="off">关闭全部灯</button><div id="message" role="status" aria-live="polite"></div></section>
+<section><h2>编码运行</h2><p class="muted">填入频率和占空比后，明确点击运行。关闭网页后，设备仍按剩余运行时间执行，到期关灯；Wi-Fi断开也会停止。</p>
+<button id="single">填入单灯20 Hz</button><button id="dual">填入双灯8 / 13 Hz</button>
+<div class="scroll"><table><thead><tr><th>通道</th><th>参与运行</th><th>频率 / Hz</th><th>亮灯占空比 / %</th><th>已应用 / Hz</th><th>输出瞬态</th></tr></thead><tbody id="channels"></tbody></table></div>
+<div class="row"><label>运行秒数 <input id="duration" type="number" min="1" max="3600" value="60"></label><button class="primary" id="run">按表配置并运行</button></div>
+<small class="muted">可设1～100 Hz、5～50%占空比。占空比只改变平均亮度，灯头导通电流由硬件设定。频率配置需与接收端一致；十路输出能力不代表十灯同时可识别。</small></section>
+<section><h2>查找灯头</h2><label>通道 <select id="identifyChannel"></select></label><button id="identify">辨认5秒</button><p class="muted">仅所选灯头按2 Hz闪烁。5秒后恢复此前仍在有效运行期内的编码；若原来关闭，到期恢复关闭。</p></section>
+<script>
+'use strict';
+const el=id=>document.getElementById(id); let busy=false,stopping=false,initialized=false,generation=0,currentWork=null;
+for(let i=1;i<=10;i++){
+  const row=document.createElement('tr');
+  row.innerHTML=`<td>${i} / GPIO${i+3}</td><td><input type="checkbox" id="e${i}" aria-label="启用通道${i}"></td><td><input type="number" min="1" max="100" step="0.001" value="20" id="f${i}" aria-label="通道${i}频率"></td><td><input type="number" min="5" max="50" step="0.1" value="50" id="d${i}" aria-label="通道${i}占空比"></td><td id="a${i}">—</td><td id="o${i}">—</td>`;
+  el('channels').appendChild(row); el('identifyChannel').add(new Option(String(i),String(i)));
+}
+async function request(path,payload){
+  const response=await fetch(path,{method:payload?'POST':'GET',cache:'no-store',headers:payload?{'Content-Type':'application/json'}:{},body:payload?JSON.stringify(payload):undefined,signal:AbortSignal.timeout(5000)});
+  const text=await response.text(); if(!response.ok)throw Error(`HTTP ${response.status}: ${text}`);return JSON.parse(text);
+}
+async function refresh(){
+  const [identity,state]=await Promise.all([request('/api/status'),request('/api/beacons')]);
+  el('identity').textContent=`设备 ${identity.device_id} · ${identity.version}`;
+  el('state').textContent=state.identifying?'正在辨认单灯':state.active?'正在编码运行':'全部输出关闭';
+  el('detail').textContent=`运行剩余 ${(state.lease_remaining_ms/1000).toFixed(1)} 秒 · 辨认剩余 ${(state.identify_remaining_ms/1000).toFixed(1)} 秒${state.timing_fault?' · 定时故障，先关闭再重启':''}${identity.boot_confirmed?'':' · 正在启动检查'}`;
+  for(const c of state.channels){
+    el(`a${c.channel}`).textContent=c.enabled?`${c.frequency_hz} / ${Math.round(c.duty*100)}%`:'关闭';
+    el(`o${c.channel}`).textContent=c.output_on?'亮':'灭';el(`o${c.channel}`).className=c.output_on?'on':'';
+    if(!initialized){el(`e${c.channel}`).checked=c.configured_enabled;el(`f${c.channel}`).value=c.configured_frequency_hz;el(`d${c.channel}`).value=c.configured_duty*100;}
+  } initialized=true;
+}
+async function command(payload,ticket){
+  if(ticket!==undefined&&ticket!==generation)throw Error('操作已取消');
+  const ack=await request('/api/beacons',payload);const state=await request('/api/beacons');
+  if(!ack.accepted||ack.device_id!==state.device_id||ack.command_id!==state.applied_command_id)throw Error('命令应用状态未确认，请回读设备');
+  if(ticket!==undefined&&ticket!==generation)throw Error('操作已取消');
+  return state;
+}
+async function act(work){
+  if(busy||stopping)return;busy=true;const ticket=++generation;document.querySelectorAll('button:not(#off)').forEach(x=>x.disabled=true);
+  currentWork=(async()=>{try{await work(ticket);el('message').textContent='设备已确认应用';await refresh();}
+    catch(error){if(!stopping)el('message').textContent=error.message;}
+    finally{busy=false;if(!stopping)document.querySelectorAll('button').forEach(x=>x.disabled=false);}})();
+  await currentWork;currentWork=null;
+}
+el('off').onclick=async()=>{
+  if(stopping)return;stopping=true;++generation;const pending=currentWork;
+  document.querySelectorAll('button:not(#off)').forEach(x=>x.disabled=true);
+  try{await command({action:'off'});if(pending){await pending;await command({action:'off'});}el('message').textContent='全部输出已关闭';await refresh();}
+  catch(e){el('message').textContent=e.message;}
+  finally{stopping=false;document.querySelectorAll('button').forEach(x=>x.disabled=false);}
+};
+el('single').onclick=()=>{for(let i=1;i<=10;i++){el(`e${i}`).checked=i===1;el(`f${i}`).value=20;el(`d${i}`).value=50;}};
+el('dual').onclick=()=>{for(let i=1;i<=10;i++){el(`e${i}`).checked=i<=2;el(`f${i}`).value=i===1?8:i===2?13:20;el(`d${i}`).value=50;}};
+el('identify').onclick=()=>act(ticket=>command({action:'identify',channel:Number(el('identifyChannel').value),lease_ms:5000},ticket));
+el('run').onclick=()=>act(async ticket=>{
+  const seconds=Number(el('duration').value);if(!Number.isInteger(seconds)||seconds<1||seconds>3600)throw Error('运行时间应为1～3600整秒');
+  const channels=Array.from({length:10},(_,i)=>({channel:i+1,enabled:el(`e${i+1}`).checked,frequency_hz:Number(el(`f${i+1}`).value),duty:Number(el(`d${i+1}`).value)/100}));
+  if(!channels.some(c=>c.enabled))throw Error('请至少启用一个通道');
+  if(channels.some(c=>!Number.isFinite(c.frequency_hz)||c.frequency_hz<1||c.frequency_hz>100||!Number.isFinite(c.duty)||c.duty<.05||c.duty>.5))throw Error('请检查频率和占空比');
+  await command({action:'off'},ticket);await command({action:'configure',channels},ticket);await command({action:'start',lease_ms:seconds*1000},ticket);
+});
+async function poll(){try{if(!busy&&!stopping)await refresh();}catch(e){el('state').textContent='连接中断，输出状态未知';el('message').textContent=e.message;}finally{setTimeout(poll,1000);}}
+poll();
+</script></html>
