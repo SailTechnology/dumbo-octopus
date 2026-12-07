@@ -10015,6 +10015,46 @@
           "sha256": "42dc79551dda11716b17f6a2953bd76627d03093fc2a88309e119105afffe4d9"
         }
       ]
+    },
+    {
+      "component": "controller",
+      "version": "1.1.0",
+      "source": "local-evidence/小飞象章鱼仿生/merge_mac_20261201/local-before/firmware/controller",
+      "destination": "history/partial/controller/v1.1.0-6602f3a9",
+      "scope": "partial_backup_not_buildable",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 634,
+          "sha256": "9becac36a840697bdf759d7f11522e41529f89f22101891a04b534ca0d45fcfa"
+        },
+        {
+          "path": "include/servo_test.h",
+          "bytes": 4527,
+          "sha256": "e3d6e0fdb4f81c0e078154c55d202afe73c90926ded1ef9f552b90c1de23b2bb"
+        },
+        {
+          "path": "main/CMakeLists.txt",
+          "bytes": 2679,
+          "sha256": "a6681b40232d16d439ac7d0628335e352b24d236bf3b102e30936da3ae0f89fa"
+        },
+        {
+          "path": "main/debug_console.c",
+          "bytes": 63634,
+          "sha256": "09d78b46c1bc7766f4fedc44d00bf0cef5ac45f34055ab20fb73053721d7e272"
+        },
+        {
+          "path": "main/servo_test.c",
+          "bytes": 39538,
+          "sha256": "619a3a9ab2ac583d9e50eb8d702b59af02d59873538de8ba2815076a3f769b23"
+        },
+        {
+          "path": "tools/optical_eye_viewer/ground_station.py",
+          "bytes": 51374,
+          "sha256": "9df31898ec4a1a48e1ff7b9cd9d05e9186659574e4f9e64312b9570f82c89673"
+        }
+      ]
     }
   ]
 }
