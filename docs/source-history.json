@@ -1495,6 +1495,41 @@
           "sha256": "89eb18076dde22282e1c3ac63bbf5022e12c75e21b4cf68d9a2a5eea0168ef21"
         }
       ]
+    },
+    {
+      "component": "controller",
+      "version": "0.6.5",
+      "source": "project/outputs/optical_imu_fusion_20261023/throughput_fix_before",
+      "destination": "history/partial/controller/v0.6.5-beb9055b",
+      "scope": "partial_backup_not_buildable",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 292,
+          "sha256": "fcda02d891e11f5a8c8f4c27a9e2df234108723ab8800a020d85418143555da9"
+        },
+        {
+          "path": "joint_capture.py",
+          "bytes": 16461,
+          "sha256": "4b2e245648632ce643a1df2ba3c4f1ab75b67c0783eb2e2fe420efff659758af"
+        },
+        {
+          "path": "navigation.h",
+          "bytes": 6014,
+          "sha256": "18b237d020bd53ae012eb105cb7ce89a0999b42a809ba4641529f89fefd11d99"
+        },
+        {
+          "path": "navigation_http.c",
+          "bytes": 4759,
+          "sha256": "b2e016a56bc6f0e5503ee37cd1fae3bacb6ea153173fc4f6fce1f116605b54bd"
+        },
+        {
+          "path": "test_joint_capture.py",
+          "bytes": 6447,
+          "sha256": "3007823db992fcaa0e0017d187d813ceaceaab54d820487b9c94d043fd682ccc"
+        }
+      ]
     }
   ]
 }
