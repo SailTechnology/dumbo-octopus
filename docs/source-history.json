@@ -6655,6 +6655,51 @@
           }
         ]
       }
+    },
+    {
+      "component": "controller",
+      "version": "0.7.2",
+      "source": "local-evidence/小飞象章鱼仿生/led_state_release_20261102/backup/firmware/controller",
+      "destination": "history/partial/controller/v0.7.2-5c87d79d",
+      "scope": "partial_backup_not_buildable",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "bytes": 2909,
+          "sha256": "54036a11bc444879a3c424ae23d40d155b8eafa160ba47414d9f58e4e07b24e8"
+        },
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 300,
+          "sha256": "33d2eb252822ff840956b3b212d5b0bddd5a4bad78f71c3bb208f78a58e9163b"
+        },
+        {
+          "path": "include/status_led_policy.h",
+          "bytes": 1335,
+          "sha256": "200104d0592b2f07ea0e66e73344252d46db2697f6428a44ee7909dce0dcbb44"
+        },
+        {
+          "path": "main/debug_console.c",
+          "bytes": 60629,
+          "sha256": "2611f8242d1fc70e574cf7d8033033f7d0049fd2c00a6c0422dedef2687e1c35"
+        },
+        {
+          "path": "main/status_led.c",
+          "bytes": 14584,
+          "sha256": "fa34d43f166b1b534c8b1d7490fdabb6ce0837acec74d1a7bf0c3ec2df99adc4"
+        },
+        {
+          "path": "tests/test_status_led_policy.c",
+          "bytes": 7755,
+          "sha256": "74525bc1e93d6809b4c04472714376a4989644637db6800eb40989050bdc6878"
+        },
+        {
+          "path": "tests/test_status_led_runtime.c",
+          "bytes": 10488,
+          "sha256": "16959837617f39a9b187dd7086736aa1d68b417145782794e138f5c08afac8bc"
+        }
+      ]
     }
   ]
 }
