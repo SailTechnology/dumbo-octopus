@@ -1670,6 +1670,141 @@
           "sha256": "b0b0b87432c67c76010a4e14377ecd8538c43d723a8db7de367f85d965bac603"
         }
       ]
+    },
+    {
+      "component": "controller",
+      "version": "0.6.14",
+      "source": "project/outputs/ptk_gcs_bridge_20261029/staged_firmware/controller",
+      "destination": "history/partial/controller/v0.6.14-d0e18b07",
+      "scope": "partial_backup_not_buildable",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 302,
+          "sha256": "2c6022d9d338b787dc54307add916d255eac012928b5c392b3506bac6d32fca2"
+        },
+        {
+          "path": "include/ptk_formal_parameters.h",
+          "bytes": 3232,
+          "sha256": "94f7ee108062816bdfe5b8ed3aa6a427abaced44c69e3d4989a3ce3c517c4d9e"
+        },
+        {
+          "path": "include/ptk_readonly.h",
+          "bytes": 235,
+          "sha256": "7dbf30a7b38df1e8cce67ef30ac4fd1bdff70f138a73b0328865f904c1daf5d6"
+        },
+        {
+          "path": "include/ptk_readonly_codec.h",
+          "bytes": 3773,
+          "sha256": "e2a0f629653c955a5e545bfd3b88084a28c3a978b13c050677f47f7dffc6113a"
+        },
+        {
+          "path": "include/ptk_readonly_plan.h",
+          "bytes": 1981,
+          "sha256": "0c3de9fb59005a7458f11a68b2d0838a6384696ba925b7fbe5ed41f3c05b8595"
+        },
+        {
+          "path": "include/ptk_write_codec.h",
+          "bytes": 3078,
+          "sha256": "796947fbdf8ac9705ca045633b454f5bff39b459396ec93fdbb8ffd91f587582"
+        },
+        {
+          "path": "main/ptk_readonly.c",
+          "bytes": 34319,
+          "sha256": "7478a1c38c0c7c64c2f74e51674677e162346fb7fc4022f09e446a51b500876e"
+        },
+        {
+          "path": "tests/ptk_sdk/board_config.h",
+          "bytes": 35,
+          "sha256": "54f25a7dd5ebba64c39eb0cd706e5354a900e695945cf7eb0f9b663b868092d3"
+        },
+        {
+          "path": "tests/ptk_sdk/driver/uart.h",
+          "bytes": 35,
+          "sha256": "54f25a7dd5ebba64c39eb0cd706e5354a900e695945cf7eb0f9b663b868092d3"
+        },
+        {
+          "path": "tests/ptk_sdk/esp_http_server.h",
+          "bytes": 35,
+          "sha256": "54f25a7dd5ebba64c39eb0cd706e5354a900e695945cf7eb0f9b663b868092d3"
+        },
+        {
+          "path": "tests/ptk_sdk/esp_rom_sys.h",
+          "bytes": 35,
+          "sha256": "54f25a7dd5ebba64c39eb0cd706e5354a900e695945cf7eb0f9b663b868092d3"
+        },
+        {
+          "path": "tests/ptk_sdk/esp_timer.h",
+          "bytes": 35,
+          "sha256": "54f25a7dd5ebba64c39eb0cd706e5354a900e695945cf7eb0f9b663b868092d3"
+        },
+        {
+          "path": "tests/ptk_sdk/freertos/FreeRTOS.h",
+          "bytes": 35,
+          "sha256": "54f25a7dd5ebba64c39eb0cd706e5354a900e695945cf7eb0f9b663b868092d3"
+        },
+        {
+          "path": "tests/ptk_sdk/freertos/queue.h",
+          "bytes": 35,
+          "sha256": "54f25a7dd5ebba64c39eb0cd706e5354a900e695945cf7eb0f9b663b868092d3"
+        },
+        {
+          "path": "tests/ptk_sdk/freertos/semphr.h",
+          "bytes": 35,
+          "sha256": "54f25a7dd5ebba64c39eb0cd706e5354a900e695945cf7eb0f9b663b868092d3"
+        },
+        {
+          "path": "tests/ptk_sdk/freertos/task.h",
+          "bytes": 35,
+          "sha256": "54f25a7dd5ebba64c39eb0cd706e5354a900e695945cf7eb0f9b663b868092d3"
+        },
+        {
+          "path": "tests/ptk_sdk/hal/gpio_ll.h",
+          "bytes": 35,
+          "sha256": "54f25a7dd5ebba64c39eb0cd706e5354a900e695945cf7eb0f9b663b868092d3"
+        },
+        {
+          "path": "tests/ptk_sdk/hal/uart_ll.h",
+          "bytes": 35,
+          "sha256": "54f25a7dd5ebba64c39eb0cd706e5354a900e695945cf7eb0f9b663b868092d3"
+        },
+        {
+          "path": "tests/ptk_sdk/navigation.h",
+          "bytes": 35,
+          "sha256": "54f25a7dd5ebba64c39eb0cd706e5354a900e695945cf7eb0f9b663b868092d3"
+        },
+        {
+          "path": "tests/ptk_sdk/ota_update.h",
+          "bytes": 35,
+          "sha256": "54f25a7dd5ebba64c39eb0cd706e5354a900e695945cf7eb0f9b663b868092d3"
+        },
+        {
+          "path": "tests/ptk_sdk/power_monitor.h",
+          "bytes": 35,
+          "sha256": "54f25a7dd5ebba64c39eb0cd706e5354a900e695945cf7eb0f9b663b868092d3"
+        },
+        {
+          "path": "tests/ptk_sdk/servo_test.h",
+          "bytes": 35,
+          "sha256": "54f25a7dd5ebba64c39eb0cd706e5354a900e695945cf7eb0f9b663b868092d3"
+        },
+        {
+          "path": "tests/ptk_sdk/soc/gpio_struct.h",
+          "bytes": 35,
+          "sha256": "54f25a7dd5ebba64c39eb0cd706e5354a900e695945cf7eb0f9b663b868092d3"
+        },
+        {
+          "path": "tests/ptk_sdk/test_sdk.h",
+          "bytes": 4631,
+          "sha256": "2cfc2290e25da418f97944de0cc3eebf367a8469a9a541770c468eb97abca85b"
+        },
+        {
+          "path": "tests/test_ptk_readonly_runtime.c",
+          "bytes": 26842,
+          "sha256": "9a4ef25c5f560b4d3932e6348c80d74b601f0b829ae4ea3c35b66a78a764a398"
+        }
+      ]
     }
   ]
 }
