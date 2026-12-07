@@ -8210,6 +8210,51 @@
           "sha256": "62301fef657c5c0e17503ce53a541b6d2b6c7bd5d5a791b10e5b83fc847deb09"
         }
       ]
+    },
+    {
+      "component": "controller",
+      "version": "0.7.5",
+      "source": "project/outputs/hardware_bringup_20261103/final_source/firmware/controller",
+      "destination": "history/partial/controller/v0.7.5-afac1b77",
+      "scope": "partial_backup_not_buildable",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 300,
+          "sha256": "7bc0d88e4501463fa9dbe7cba21e4ab874d39c5d51ee5899b9adc04db217aaae"
+        },
+        {
+          "path": "main/power_monitor.c",
+          "bytes": 8238,
+          "sha256": "b3c055946de964b336fe7ea943ce3cfc1f92d37bbd8e32c6b954267239422a68"
+        },
+        {
+          "path": "main/ptk_readonly.c",
+          "bytes": 35642,
+          "sha256": "ef2d4792df0893b452d778fa45e1d4d372c34197a8dbb28c27df9fa320cff208"
+        },
+        {
+          "path": "tests/test_ptk_readonly_runtime.c",
+          "bytes": 29941,
+          "sha256": "b1550a1fe668e63fe71397a0770644743b8c6be96f5c6ffd270d04639958fa34"
+        },
+        {
+          "path": "tools/optical_eye_viewer/fusion_runtime.py",
+          "bytes": 21727,
+          "sha256": "36684d7c08a497b0f664504a11b88f1e587a9655acc00c003d0e29c960cd917c"
+        },
+        {
+          "path": "tools/optical_eye_viewer/test_fusion_runtime.py",
+          "bytes": 17765,
+          "sha256": "0cbf681b07852f6191c4dc568b9ac81d1523c4bfda89cbff7f2da4e3d993c5a2"
+        },
+        {
+          "path": "tools/test_servo_group.py",
+          "bytes": 4712,
+          "sha256": "448d225e29d6d1a0bc5e60aaab06e6db29a3b28f2e5c54fbc8aae1608a74e2fb"
+        }
+      ]
     }
   ]
 }
