@@ -1,0 +1,72 @@
+#pragma once
+#include "esp_err.h"
+#include "esp_http_server.h"
+#include "optical_calibration.h"
+#include <stddef.h>
+
+#define OPTICAL_EYE_COUNT 2
+#define OPTICAL_FRAME_CAPACITY 512
+#define OPTICAL_FRAME_BATCH 64
+#define OPTICAL_EYE_I2C_FAST_HZ 400000
+#define OPTICAL_EYE_I2C_SAFE_HZ 100000
+
+typedef enum {
+    EYE_DARK = 1, EYE_FLAT, EYE_POINT, EYE_FIT, EYE_POINTS_CLEAR,
+    EYE_SAVE, EYE_RELOAD, EYE_RESET, EYE_CANCEL, EYE_RESCAN
+} optical_command_kind_t;
+typedef struct {
+    optical_command_kind_t kind;
+    unsigned eye;
+    double x_deg, y_deg;
+    uint32_t id;
+} optical_command_t;
+
+typedef struct {
+    uint32_t seq;
+    uint8_t eye;
+    uint8_t counter[4];
+    int32_t raw[4]; /* ADC CH0..CH3; converted only by optical_measure. */
+    int64_t read_us[4]; /* host completion times, NOT simultaneous exposure times */
+} optical_frame_t;
+
+typedef struct {
+    uint8_t address, registers[4];
+    bool online, saved, dirty;
+    esp_err_t last_error, nvs_error;
+    uint32_t frames, io_errors, crc_errors, sequence_errors, timeouts, reconnects;
+    uint32_t i2c_timeouts, conversion_timeouts;
+    uint32_t bus_wait_timeouts, dropped_sweeps;
+    uint32_t i2c_hz, i2c_target_hz, i2c_fallbacks;
+    uint32_t io_calls, io_success_over_10ms;
+    int64_t io_success_max_us, last_io_duration_us;
+    const char *io_slowest_stage;
+    int io_slowest_channel;
+    int64_t last_fault_us;
+    esp_err_t last_fault_error;
+    const char *last_fault_stage;
+    int last_fault_channel, last_fault_register;
+    int64_t updated_us;
+    double frame_hz, channel_skew_ms;
+    optical_frame_t frame;
+    optical_measurement_t measurement;
+    optical_calibration_t calibration;
+    unsigned point_count, capture_count;
+    double capture_seconds;
+    optical_command_kind_t capture_kind;
+    uint32_t command_id;
+    const char *message;
+} optical_eye_status_t;
+
+typedef struct {
+    bool started;
+    uint32_t boot_id;
+    optical_eye_status_t eyes[OPTICAL_EYE_COUNT];
+} optical_snapshot_t;
+
+esp_err_t optical_eye_start(void);
+void optical_eye_get(optical_snapshot_t *out);
+esp_err_t optical_eye_command(optical_command_t *command);
+/* Snapshot the oldest available frames after cursor. lost reports overwritten frames. */
+size_t optical_eye_frames(uint32_t after, optical_frame_t *out, size_t limit,
+                          uint32_t *oldest, uint32_t *latest, uint32_t *lost);
+esp_err_t optical_eye_http_register(httpd_handle_t server);
