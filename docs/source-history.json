@@ -9085,6 +9085,261 @@
           "sha256": "229e9ddfda37583a82f261f28039a286a0ba7b7cf1b932ed0f2450cd6bc9f06e"
         }
       ]
+    },
+    {
+      "component": "controller",
+      "version": "1.0.4",
+      "source": "local-evidence/小飞象章鱼仿生/refactor_20261201/before-mac/firmware/controller",
+      "destination": "history/partial/controller/v1.0.4-593ce3b2",
+      "scope": "partial_backup_not_buildable",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 307,
+          "sha256": "bcbeb29883551a0a66418f8dc1797e1e5d231aace4666910a70a16878c2a6e4a"
+        },
+        {
+          "path": "OPTICAL_EYE.md",
+          "bytes": 21560,
+          "sha256": "8491083494613992b56da4e9bb7e2cd4389366552a4279b0f49903e833065fb5"
+        },
+        {
+          "path": "docs/深度传感器接口.md",
+          "bytes": 6111,
+          "sha256": "b9226c5232bd97f00e4b408ac0d0aa5a5f4ac12aa385adc64e1a3d7809409522"
+        },
+        {
+          "path": "include/board_i2c.h",
+          "bytes": 1568,
+          "sha256": "06cda3f136e01a7d0980be3d494e675c72f98f44aee103d8a077efc148fe0c8e"
+        },
+        {
+          "path": "include/depth_sensor.h",
+          "bytes": 1676,
+          "sha256": "50affceb05e7144c065c6563616720701514767765c5c8b3b0fa65df2b186a92"
+        },
+        {
+          "path": "include/optical_eye.h",
+          "bytes": 2920,
+          "sha256": "f6c3e6212f6f9753ae449934b1751a7d82f76eb70c76a5b4c8feba96da3915ba"
+        },
+        {
+          "path": "include/pool_sample.h",
+          "bytes": 657,
+          "sha256": "e443c4b07727976cf41954c453a430221ba7eed440b291ff05bbe6e580c050c5"
+        },
+        {
+          "path": "include/pool_sample_state.h",
+          "bytes": 3423,
+          "sha256": "856fe7630a29fadfc4ffceb721043d3d35c87d5889b8fbf723d6914c1d5c8f23"
+        },
+        {
+          "path": "include/power_monitor.h",
+          "bytes": 2568,
+          "sha256": "4a9a3efad9f43a84ca2104951a0286e49bbacf443db06c70271f26133e842439"
+        },
+        {
+          "path": "include/servo_current_guard.h",
+          "bytes": 4597,
+          "sha256": "6ecceed6f33ad5450c956a9f76a451b16d30716f8c0e91b135c394f28fd33365"
+        },
+        {
+          "path": "main/CMakeLists.txt",
+          "bytes": 1023,
+          "sha256": "b4d485616bce6662f5c6c4228928e9d18832aab03b08c0f4c54fb4f6bf95cbf9"
+        },
+        {
+          "path": "main/board_i2c.c",
+          "bytes": 5630,
+          "sha256": "f1781e3c61810caf5d324599b38b201f9358b0d5970cbe58fb91b3faf4f17d28"
+        },
+        {
+          "path": "main/debug_console.c",
+          "bytes": 63034,
+          "sha256": "ac25c0618ef7026b036082c1b14f43864b49fb3689c6926498a2446038bb9dab"
+        },
+        {
+          "path": "main/depth_http.c",
+          "bytes": 10223,
+          "sha256": "e223c4af60e68c10190b3e15d911f61e65888cb1f64b00d2634f5b7ee0b34d47"
+        },
+        {
+          "path": "main/depth_sensor.c",
+          "bytes": 15375,
+          "sha256": "304e0bcc5fc12a655b89562a10b080210235bfe004a21969b081dcf4b08d255a"
+        },
+        {
+          "path": "main/navigation.cpp",
+          "bytes": 58281,
+          "sha256": "a21404402d237353c0ee22d28271594a160a44aed4b0b1810311a5bfe0af8c4b"
+        },
+        {
+          "path": "main/navigation_http.c",
+          "bytes": 6797,
+          "sha256": "7cdd14e32e114c19e8487cfd5bedf44a608bd0f0e133595a24d5b8efd76d7fd8"
+        },
+        {
+          "path": "main/optical_eye.c",
+          "bytes": 32327,
+          "sha256": "fa734ede0eab72639d4876fa6c9c6cbd59ac25b25c404b6e98e555c31613c532"
+        },
+        {
+          "path": "main/optical_eye_http.c",
+          "bytes": 17476,
+          "sha256": "b12542a016a3b8ab6b8b6ddcb23b4a8bbf77de64536a3ff58a044944efc33beb"
+        },
+        {
+          "path": "main/ota_update.c",
+          "bytes": 16283,
+          "sha256": "5fed0a04dbb6b1e715a879b60304f9a6b4cd13a402564a3442481ba219d67167"
+        },
+        {
+          "path": "main/pool_sample.c",
+          "bytes": 26221,
+          "sha256": "28f16f9471a37951c6df9e7061d53e20cadb148fb07a4dacefe5bfabf3fa1812"
+        },
+        {
+          "path": "main/power_monitor.c",
+          "bytes": 14361,
+          "sha256": "818c5db7e193abe7f69ad30702e83a19bb9264a17d51e5194ea30685b56d5627"
+        },
+        {
+          "path": "main/servo_test.c",
+          "bytes": 39162,
+          "sha256": "e731dc39d942eda1d221ad11d1d2f16b9ef3acfe43507a940491c638066d5f65"
+        },
+        {
+          "path": "sdkconfig.defaults",
+          "bytes": 618,
+          "sha256": "ad42ec2d75cd252c0da388d921bf88d7210118125a93e3da96b6bf246ec01968"
+        },
+        {
+          "path": "sdkconfig.n8r8.defaults",
+          "bytes": 702,
+          "sha256": "c49e84de6d6cc0333fcc2195beec53f034ca0b3edc501d1191a69eccdb355afe"
+        },
+        {
+          "path": "tests/optical_sdk/test_sdk.h",
+          "bytes": 4446,
+          "sha256": "bf84178336b215a02317e65df72dc7152174bd2f9abf4b91d26e1a29fdd51d80"
+        },
+        {
+          "path": "tests/test_board_i2c.c",
+          "bytes": 5760,
+          "sha256": "2dbea00c4d2aa02f8b401a5311789e56599a72907cb8af3df4dd22860042af94"
+        },
+        {
+          "path": "tests/test_depth_http.c",
+          "bytes": 4530,
+          "sha256": "2073131e4e7bc4ec270ad6da5c09903b4103362e852b048857f522353c26ce45"
+        },
+        {
+          "path": "tests/test_depth_sdk.h",
+          "bytes": 2426,
+          "sha256": "ba1e09af7849419679988b55d162ad262181b60865141648db738aff9288ed84"
+        },
+        {
+          "path": "tests/test_depth_state.c",
+          "bytes": 7057,
+          "sha256": "d6630deb8e550f6fc201de323e9aa90865e9b560812792bae0465e8ae12c383f"
+        },
+        {
+          "path": "tests/test_optical_runtime.c",
+          "bytes": 30403,
+          "sha256": "470cc69f445aabb4d64f90a189633fa1d147e53bc80bf93999e773ae004db07f"
+        },
+        {
+          "path": "tests/test_ota_runtime.c",
+          "bytes": 8679,
+          "sha256": "b28e9bdbba23593220e7339aed07426c1053c49bf68d4f99cf3fbd4867e835ae"
+        },
+        {
+          "path": "tests/test_pool_sample_runtime.c",
+          "bytes": 10865,
+          "sha256": "d8194f2ff73701ba81eb653ab79a8e9d4968b7383a69b8067f1bd4042f9ebbff"
+        },
+        {
+          "path": "tests/test_pool_sample_state.c",
+          "bytes": 4129,
+          "sha256": "e63594c364de0a16405d3c62323aa8ea98a3b9cc6345babc33a55c95b7b23ce0"
+        },
+        {
+          "path": "tests/test_power_schedule.c",
+          "bytes": 10086,
+          "sha256": "5799651444ac477ec7052c498250077b7af4b9cd22e37e719cb28d88744e38d8"
+        },
+        {
+          "path": "tests/test_servo_group_runtime.c",
+          "bytes": 31952,
+          "sha256": "7ec909b2d61033ae63e495367121fa516f5a5dee19304ee659e74743f1c24ae2"
+        },
+        {
+          "path": "tools/optical_eye_viewer/fusion_runtime.py",
+          "bytes": 21899,
+          "sha256": "b481844cfcde853248548e714fba6830f38a46be2e78445030170b655301c2cd"
+        },
+        {
+          "path": "tools/optical_eye_viewer/joint_capture.py",
+          "bytes": 19168,
+          "sha256": "0bc1b3600df086677d5b43eff71475bd46e26b9a8e5d618d8a20d5978c46f09f"
+        },
+        {
+          "path": "tools/optical_eye_viewer/test_joint_capture.py",
+          "bytes": 8543,
+          "sha256": "722d315dbea27c9e5dfcfa1e3995f244b01dd11b563e7f2815ef97bd6ae373b0"
+        },
+        {
+          "path": "tools/optical_eye_viewer/viewer.py",
+          "bytes": 40451,
+          "sha256": "434649dfb597952f1bf3e33fafcf3ab567613f677404acce59a9c018004a5e6c"
+        },
+        {
+          "path": "tools/ota_upload.py",
+          "bytes": 4069,
+          "sha256": "b1117779991ceeddc64c1814951ee7e15a58c00696b186834d1e4778cc734f85"
+        },
+        {
+          "path": "tools/simulate_eye250.py",
+          "bytes": 4520,
+          "sha256": "b77fa0f819a715566b58c71fbe7f694e9d9aa010d23a956abf69d15aaa71615e"
+        },
+        {
+          "path": "tools/test_board_i2c.py",
+          "bytes": 1127,
+          "sha256": "14b7860d7bfc4538f4c10c63cc6d5d32ed74df4fcf2b8973e6874ae1000f0f7e"
+        },
+        {
+          "path": "tools/test_depth_state.py",
+          "bytes": 982,
+          "sha256": "6ec8dee468fc64d8e4b0dd028abf6a27f61171170ef2ae63c5baf15ea6729c8b"
+        },
+        {
+          "path": "tools/test_optical.py",
+          "bytes": 2318,
+          "sha256": "37b84f55f0f129b1c575d1a222710d77d9a6241efed4244d4cfa1b9f73433813"
+        },
+        {
+          "path": "tools/test_ota_upload.py",
+          "bytes": 3444,
+          "sha256": "efd9104a216300538a332ac52f8491e57e7931276e43cb7633c0126338367f4f"
+        },
+        {
+          "path": "tools/test_pool_sample_offline.py",
+          "bytes": 3479,
+          "sha256": "4bd1c7e7a723bdfadb4d237d5e281b68edd85d3b5d3ec247c8b94dfce4caced3"
+        },
+        {
+          "path": "tools/test_power.py",
+          "bytes": 1973,
+          "sha256": "a8a1560dafd50f2d93cbec5909df7aeafce02b04a40713a165cabaec9d4b64a6"
+        },
+        {
+          "path": "tools/verify_eye250.py",
+          "bytes": 8900,
+          "sha256": "2316cb1d39ec1a5bd9a1bddae4168624228975121a5e3520bdf710c9e0a6cf18"
+        }
+      ]
     }
   ]
 }
