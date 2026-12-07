@@ -7,6 +7,7 @@
 typedef struct cJSON {struct cJSON *next,*prev,*child;int type;char *valuestring;int valueint;double valuedouble;char *string;} cJSON;
 cJSON *cJSON_ParseWithOpts(const char *,const char **,int);void cJSON_Delete(cJSON *);
 cJSON *cJSON_CreateObject(void);cJSON *cJSON_AddObjectToObject(cJSON *,const char *);
+cJSON *cJSON_AddArrayToObject(cJSON *,const char *);int cJSON_AddItemToArray(cJSON *,cJSON *);
 cJSON *cJSON_AddNumberToObject(cJSON *,const char *,double);cJSON *cJSON_AddStringToObject(cJSON *,const char *,const char *);
 cJSON *cJSON_AddBoolToObject(cJSON *,const char *,int);char *cJSON_PrintUnformatted(const cJSON *);
 cJSON *cJSON_GetObjectItemCaseSensitive(const cJSON *,const char *);
@@ -38,6 +39,108 @@ void optical_eye_get(optical_snapshot_t *out){memset(out,0,sizeof(*out));out->st
 static httpd_req_t call_post(const char *body){httpd_req_t r={.body=body,.content_len=strlen(body)};post(&r);return r;}
 static httpd_req_t call_get(const char *query){httpd_req_t r={.query=query};get(&r);return r;}
 static void save_fixture(const char *dir,const char *name,const void *data,size_t len){char path[1024];snprintf(path,sizeof(path),"%s/%s",dir,name);FILE *f=fopen(path,"wb");assert(f);assert(fwrite(data,1,len,f)==len);assert(!fclose(f));}
+static httpd_req_t action(const char *verb,const char *parameters) {
+    char body[512];snprintf(body,sizeof(body),"{\"action\":\"%s\",\"device_id\":\"001122334455\",\"boot_id\":17,\"session_id\":%u%s}",verb,s.id,parameters?parameters:"");
+    return call_post(body);
+}
+static void release_run(void) {
+    optical_link_abort("test_stop");optical_link_sampler_ready(s.generation,false,"standard_restored");
+    httpd_req_t r=action("release",NULL);assert(!r.status&&!leased);
+}
+/* An independent optical source and RC response, with arbitrary phase relative
+ * to route changes. No decoder state or expected frame is handed to selection. */
+static void illuminate(uint32_t gen,uint64_t end,int dc,int amplitude,int kind) {
+    uint64_t period=packet_period_us(s.rate),bit_us=1000000/s.rate;
+    double first=dc,last=dc;uint8_t counter=0;
+    for(;clock_us<end;clock_us+=500) {
+        uint64_t t=clock_us+13751,frame_no=t/period,within=t%period;
+        ol_packet_t packet={.sequence=(uint8_t)frame_no,.source_ms=(uint16_t)(frame_no*period/1000),.x_mm=3456,.y_mm=7890,.test=true};
+        uint8_t wire[OL_FRAME_BYTES];ol_encode(&packet,wire);ol_balance(wire);
+        unsigned b=(unsigned)(within/bit_us);
+        bool on=b<OL_FRAME_BITS && ((wire[b/8]>>(7-b%8))&1);
+        if(kind==1)on=(t/bit_us)%2; /* Bright flicker with no target preamble/CRC. */
+        double input=dc+(on?amplitude:-amplitude);
+        first=input+(first-input)*exp(-.0005/.001034);
+        last=first+(last-first)*exp(-.0005/.0033);
+        int32_t raw=(int32_t)last;uint8_t flags=(raw<=-8300000||raw>=8300000)?4:0;
+        optical_link_raw(gen,clock_us,raw,counter++,flags);
+    }
+}
+static void scan_all(bool missing_first_eye,bool signal,unsigned rate) {
+    httpd_req_t r=action("start",rate==50?",\"delay_s\":1,\"duration_s\":15":",\"bitrate\":500,\"equalize\":true,\"delay_s\":0,\"duration_s\":1");
+    assert(!r.status&&s.phase==SCANNING&&s.auto_select&&!s.begin);
+    for(unsigned route=0;route<8;route++) {
+        uint32_t gen;uint8_t eye,ch;
+        assert(optical_link_sampling_request(&gen,&eye,&ch)&&eye==route/4&&ch==route%4);
+        if(missing_first_eye && route<4)optical_link_sampler_ready(gen,false,"continuous_setup_failed");
+        else {
+            clock_us+=700;optical_link_sampler_ready(gen,true,"continuous_ready");
+            static const int gains[]={50000,300000,500,12000,60000,40000,0,30000};
+            int dc=route==0?6000000:route==1?8200000:1000000;
+            illuminate(gen,s.scan_deadline,dc,signal?gains[route]:0,route==0?1:0);
+            optical_link_tick(clock_us);
+        }
+        assert(s.phase==SCANNING&&s.switch_pending&&!optical_link_sampling_request(NULL,NULL,NULL));
+        assert(!s.nr&&!s.np&&!s.ni&&!s.nd);
+        optical_link_sampler_ready(gen+99,false,"standard_restored");assert(s.switch_pending);
+        optical_link_sampler_ready(gen,false,"standard_restored");
+        if(route<7) {
+            assert(s.scanned==route+1&&s.generation!=gen&&!s.ready&&s.restored);
+            optical_link_sampler_ready(gen,true,"continuous_ready");
+            optical_link_raw(gen,clock_us,123,0,0);assert(!s.ready&&!s.scan[route+1].samples);
+        }
+    }
+    assert(s.scanned==8);
+    if(!signal){assert(s.phase==FROZEN&&!s.locked&&!strcmp(s.reason,"no_qualified_channel"));return;}
+    assert(s.phase==LOCKING&&s.eye==1&&s.channel==0&&!s.locked&&!s.begin);
+    assert(!s.scan[0].qualified&&!s.scan[1].qualified);
+    if(!missing_first_eye)assert(s.scan[1].rails>0&&!strcmp(s.scan[1].result,"saturated"));
+    assert(s.scan[4].qualified&&s.scan[4].packets>=2&&s.scan[5].qualified);
+    uint32_t gen;uint8_t eye,ch;assert(optical_link_sampling_request(&gen,&eye,&ch));
+    clock_us+=500;optical_link_sampler_ready(gen,true,"continuous_ready");
+    assert(s.locked&&s.begin==clock_us+(uint64_t)s.delay*1000000&&s.end-s.begin==(uint64_t)s.duration*1000000);
+}
+static void autolock_tests(const char *dir) {
+    release_run();
+    const char *bad[]={",\"eye\":0",",\"channel\":1",",\"auto_select\":false",",\"auto_select\":1",",\"auto_select\":true,\"eye\":0,\"channel\":0"};
+    for(unsigned i=0;i<sizeof(bad)/sizeof(*bad);i++){httpd_req_t r=action("start",bad[i]);assert(r.status==400&&!leased);}
+    scan_all(false,true,50);
+    uint32_t gen=s.generation;uint64_t begin=s.begin;uint8_t eye,ch;
+    clock_us=begin;illuminate(gen,begin+4000000,1000000,60000,0);assert(s.np>=1&&s.nr>0);
+    illuminate(gen,begin+10000000,6000000,0,0);
+    httpd_req_t r=call_get(NULL);assert(strstr(r.reply,"\"signal_lost\":true"));
+    assert(optical_link_sampling_request(&gen,&eye,&ch)&&gen==s.generation&&eye==1&&ch==0&&s.scanned==8);
+    for(unsigned i=0;i<s.nr;i++)assert(raw_rows[i].eye==1&&raw_rows[i].channel==0);
+    clock_us=s.end;optical_link_tick(clock_us);assert(s.phase==FROZEN&&!strcmp(s.reason,"completed"));
+    optical_link_sampler_ready(gen,false,"standard_restored");
+    if(dir){
+        r=call_get(NULL);save_fixture(dir,"autolock-status.json",r.reply,r.len);
+        const char *parts[]={"raw","packets"};uint32_t counts[]={s.nr,s.np};
+        for(unsigned p=0;p<2;p++)for(uint32_t offset=0;offset<counts[p];offset+=512) {
+            char query[200],name[80];uint32_t limit=counts[p]-offset;if(limit>512)limit=512;
+            snprintf(query,sizeof(query),"part=%s&device_id=001122334455&boot_id=17&session_id=%u&offset=%u&limit=%u",parts[p],s.id,offset,limit);
+            r=call_get(query);assert(!r.status);
+            snprintf(name,sizeof(name),"autolock-%s-%u.bin",parts[p],offset);save_fixture(dir,name,r.reply,r.len);
+            snprintf(name,sizeof(name),"autolock-%s-%u.header",parts[p],offset);save_fixture(dir,name,r.identity,strlen(r.identity));
+        }
+    }
+    release_run();scan_all(true,true,500);release_run();scan_all(false,false,50);release_run();
+    /* Missing callbacks are bounded, restoration is mandatory after a claim. */
+    r=action("start",NULL);assert(!r.status);assert(optical_link_sampling_request(&gen,NULL,NULL));
+    clock_us=s.setup_deadline;optical_link_tick(clock_us);assert(s.switch_pending);
+    clock_us=s.switch_deadline;optical_link_tick(clock_us);assert(s.phase==FROZEN&&!s.restored&&!strcmp(s.reason,"scan_restore_timeout"));
+    r=action("release",NULL);assert(r.status==409);release_run();
+    /* Cancellation before/after claim cannot select or restart a later route. */
+    r=action("start",NULL);assert(!r.status);r=action("stop",NULL);assert(!r.status&&s.restored);release_run();
+    r=action("start",NULL);assert(!r.status);assert(optical_link_sampling_request(&gen,NULL,NULL));
+    optical_link_sampler_ready(gen,true,"continuous_ready");r=action("stop",NULL);assert(!r.status&&!s.restored);
+    optical_link_sampler_ready(gen,false,"standard_restored");assert(s.phase==FROZEN&&!optical_link_sampling_request(NULL,NULL,NULL));release_run();
+    /* Stop while switching cannot start the next route after restoration. */
+    r=action("start",NULL);assert(!r.status);assert(optical_link_sampling_request(&gen,NULL,NULL));
+    optical_link_sampler_ready(gen,false,"continuous_setup_failed");r=action("stop",NULL);assert(!r.status);
+    optical_link_sampler_ready(gen,false,"standard_restored");assert(s.phase==FROZEN&&!s.switch_pending);release_run();
+    puts("PASS autolock: CRC amplitude ranking, bright flicker, saturation, missing eye, 50/500 bit/s, no-signal, timeout, cancellation, stale callbacks, single-channel recording and loss without rescan");
+}
 int main(int argc,char **argv){
     const char *start="{\"action\":\"start\",\"device_id\":\"001122334455\",\"boot_id\":17,\"session_id\":0,\"eye\":1,\"channel\":2,\"delay_s\":1,\"duration_s\":1}";
     httpd_req_t r=call_post("{\"action\":\"start\",\"action\":\"start\",\"device_id\":\"001122334455\",\"boot_id\":17,\"session_id\":0,\"eye\":1,\"channel\":2}");assert(r.status==400&&!leased);
@@ -98,5 +201,6 @@ int main(int argc,char **argv){
             snprintf(name,sizeof(name),"full-%s-%u.header",parts[p],offset);save_fixture(argv[1],name,r.identity,strlen(r.identity));
         }
     }
-    puts("PASS production recorder lifecycle, HTTP, pool and restore");return 0;
+    puts("PASS production recorder lifecycle, HTTP, pool and restore");
+    autolock_tests(argc>1?argv[1]:NULL);return 0;
 }

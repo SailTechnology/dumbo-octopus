@@ -1073,7 +1073,7 @@ static int64_t link_step(void)
 #endif
     if (err!=ESP_OK || read_us<=0) {
         e->status.last_error=err;
-        optical_link_abort("continuous_i2c_fault");
+        optical_link_sampler_ready(s_link_generation,false,"continuous_i2c_fault");
         return esp_timer_get_time();
     }
     const uint8_t delta=(uint8_t)(data[0]-s_link_counter);
@@ -1086,7 +1086,7 @@ static int64_t link_step(void)
         s_link_counter=data[0]; s_link_last_us=read_us;
         optical_link_raw(s_link_generation,read_us,raw,data[0],flags);
     } else if (read_us-s_link_last_us>EYE_READY_TIMEOUT_US) {
-        optical_link_abort("continuous_counter_stalled");
+        optical_link_sampler_ready(s_link_generation,false,"continuous_counter_stalled");
         return esp_timer_get_time();
     }
     /* Keep current/power monitoring alive even when every sample slot is busy.
@@ -1100,7 +1100,7 @@ static int64_t link_step(void)
         uint8_t value=0; unsigned r=s_link_audit;
         err=read_register(e,r,&value);
         if (err!=ESP_OK || (r==2?value&0x7f:value)!=expected[r]) {
-            optical_link_abort("continuous_register_fault");
+            optical_link_sampler_ready(s_link_generation,false,"continuous_register_fault");
             return esp_timer_get_time();
         }
         e->status.registers[r]=value; ++e->status.register_audits;
@@ -1125,7 +1125,7 @@ static int64_t scheduler_step(void)
             (void)power_monitor_bus_step(esp_timer_get_time()+1000,false);
             return esp_timer_get_time()+20000;
         }
-        requested=false;
+        requested=optical_link_sampling_request(&generation,&eye,&channel);
     }
     if (requested && !s_link_generation) {
         if (eye>=OPTICAL_EYE_COUNT || channel>=4 || generation==0) {
@@ -1134,7 +1134,7 @@ static int64_t scheduler_step(void)
         } else {
             s_link_generation=generation; s_link_eye=eye; s_link_channel=channel;
             set_direct_sampler(false); link_discard_sweeps();
-            if (link_configure()!=ESP_OK) optical_link_abort("continuous_setup_failed");
+            if (link_configure()!=ESP_OK) optical_link_sampler_ready(generation,false,"continuous_setup_failed");
             else optical_link_sampler_ready(generation,true,"continuous_ready");
             publish();
             return esp_timer_get_time();

@@ -5,6 +5,9 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
+import contextlib
+import io
 
 root = Path(__file__).resolve().parents[3]
 spec = importlib.util.spec_from_file_location("optical_link", root / "地面站" / "optical_link.py")
@@ -63,6 +66,46 @@ class ArchiveTest(unittest.TestCase):
             self.assertEqual((run / "depth.bin").stat().st_size, 3000 * 32)
             self.assertEqual(meta["packets_count"], 1)
             self.assertIn("65000,123.4,543.2,13,1,", (run / "packets.csv").read_text())
+
+    def test_autolock_selection_and_quality_saved_with_recording(self):
+        meta = json.loads((fixture / "autolock-status.json").read_text())
+        def from_c(base, query=None, body=None):
+            self.assertIsNone(body)
+            if query is None: return json.dumps(meta).encode(), {}
+            stem = f"autolock-{query['part']}-{query['offset']}"
+            return (fixture / (stem + ".bin")).read_bytes(), {"X-Optical-Link-Page": (fixture / (stem + ".header")).read_text()}
+        mod.request = from_c
+        with tempfile.TemporaryDirectory(dir=fixture) as tmp:
+            run = mod.download("http://fake", Path(tmp)); mod.verify_archive(run, meta)
+            saved = json.loads((run / "metadata.json").read_text())
+            self.assertEqual(saved["scan_channels_completed"], 8)
+            self.assertTrue(saved["channel_locked"])
+            self.assertTrue(saved["signal_lost"])
+            self.assertEqual(saved["scan_results"], meta["scan_results"])
+            selected = [r for r in saved["scan_results"] if r["selected"]]
+            self.assertEqual([(r["eye"], r["channel"]) for r in selected], [(1, 0)])
+            self.assertGreaterEqual(selected[0]["packets"], 2)
+            self.assertEqual(saved["scan_results"][1]["result"], "saturated")
+            self.assertEqual(saved["raw_count"], 20000)
+            self.assertEqual(saved["begin_us"] - saved["locked_us"], 1000000)
+
+    def test_cli_defaults_to_auto_and_requires_both_manual_arguments(self):
+        with patch.object(mod, "control", return_value={}) as control, contextlib.redirect_stdout(io.StringIO()):
+            with patch("sys.argv", ["optical_link.py", "--url", "http://fake", "start"]): mod.main()
+            self.assertTrue(control.call_args.kwargs["auto_select"])
+            self.assertNotIn("eye", control.call_args.kwargs)
+            with patch("sys.argv", ["optical_link.py", "--url", "http://fake", "start", "--eye", "1", "--channel", "3"]): mod.main()
+            self.assertNotIn("auto_select", control.call_args.kwargs)  # Compatible with the earlier manual firmware.
+            self.assertEqual(control.call_args.kwargs["channel"], 3)
+            control.reset_mock()
+            with contextlib.redirect_stderr(io.StringIO()), patch("sys.argv", ["optical_link.py", "--url", "http://fake", "start", "--eye", "1"]), self.assertRaises(SystemExit): mod.main()
+            control.assert_not_called()
+
+    def test_auto_rejects_old_firmware_before_post(self):
+        with patch.object(mod, "status", return_value={"protocol": "optical_link_v1"}), patch.object(mod, "request") as request:
+            with self.assertRaisesRegex(ValueError, "1.1.4-optlock"):
+                mod.control("http://fake", "start", auto_select=True)
+            request.assert_not_called()
 
 
 if __name__ == "__main__": unittest.main()

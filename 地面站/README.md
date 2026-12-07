@@ -1,6 +1,6 @@
 # 小飞象章鱼地面站 1.1.4
 
-`codex/mocap-offline` 分支新增 `optical_link.py`（脱机接收与下载）和 `optical_link_beacon.py`（R8 发包控制）。使用步骤见[动捕光回传试验](../docs/动捕光回传试验.md)；本版通过命令行使用，未增加网页按钮。
+`codex/mocap-offline` 分支新增 `optical_link.py`（默认扫描八路、锁定一路脱机接收并下载）和 `optical_link_beacon.py`（R8 发包控制）。先开灯，再启动自动扫描；水上小试验步骤见[动捕光回传试验](../docs/动捕光回传试验.md)。本版通过命令行使用，未增加网页按钮。
 
 当前入口包括**运动与步态、舵机与保护、水池光学采样、实时定位、永久安装参数、日志与维护**。界面使用本地 ES Modules，不依赖外网 CDN。1.1.4 的实时定位已将数值代码和冻结标定整理为独立模块，使用方法与运行依赖见[实时定位说明](realtime_nav/README.md)。
 

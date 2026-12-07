@@ -60,18 +60,28 @@ static uint64_t rom_busy_us;
 static bool link_lease, link_requested, link_ready;
 static uint32_t link_generation=40, link_raw_count, link_restore_acks, link_gap_count;
 static uint8_t link_counter_previous;
+static uint8_t link_eye=1,link_channel=2,link_next_route;
+static bool link_followup;
+static uint32_t link_visits[8];
 static uint64_t link_last_raw_us;
 static const char *link_abort_reason;
 bool optical_link_busy(void) { return link_lease; }
 void optical_link_tick(uint64_t now) { (void)now; }
 bool optical_link_sampling_request(uint32_t *gen,uint8_t *eye,uint8_t *ch)
-{ if(!link_requested)return false;*gen=link_generation;*eye=1;*ch=2;return true; }
+{ if(!link_requested)return false;*gen=link_generation;*eye=link_eye;*ch=link_channel;return true; }
 void optical_link_sampler_ready(uint32_t gen,bool ready,const char *reason)
 {
     assert(gen==link_generation && reason);link_ready=ready;
-    if(!ready) {
-        assert(devices[1].registers[1]==ADS122_REG1);
+    if(ready)++link_visits[link_eye*4+link_channel];
+    else if(!strcmp(reason,"standard_restored")) {
+        assert(devices[link_eye].registers[1]==ADS122_REG1);
         ++link_restore_acks;
+        if(link_followup) {
+            link_followup=false;link_eye=link_next_route/4;link_channel=link_next_route%4;
+            link_generation++;link_raw_count=0;link_requested=true;
+        }
+    } else {
+        link_requested=false;link_abort_reason=reason;
     }
 }
 void optical_link_abort(const char *reason)
@@ -79,7 +89,7 @@ void optical_link_abort(const char *reason)
 void optical_link_raw(uint32_t gen,uint64_t us,int32_t raw,uint8_t counter,uint8_t flags)
 {
     assert(gen==link_generation && link_ready && link_requested);
-    assert(devices[1].registers[1]==ADS122_REG1_CONTINUOUS && raw==devices[1].raw[2]);
+    assert(devices[link_eye].registers[1]==ADS122_REG1_CONTINUOUS && raw==devices[link_eye].raw[link_channel]);
     if(link_raw_count) {
         assert(us>link_last_raw_us);
         if((uint8_t)(counter-link_counter_previous)!=1)assert(flags&1);
@@ -775,5 +785,26 @@ int main(int argc,char **argv)
         run_for(20000);
     }
     puts("PASS: continuous fixed MUX, counter wraps/gaps, no legacy frames, current monitoring, command exclusion, unplugged restore gate, OTA/I2C/stall abort");
+    /* Exercise the production worker's restore/change handshake across all
+     * routes and the final lock. A recording must never rotate the MUX. */
+    normal_pair(false);memset(link_visits,0,sizeof(link_visits));link_eye=link_channel=0;
+    link_lease=link_requested=true;link_generation++;link_raw_count=0;link_abort_reason=NULL;
+    for(unsigned route=0;route<8;route++) {
+        run_for(20000);assert(s_link_running&&link_ready&&link_raw_count>5);
+        assert(link_eye==route/4&&link_channel==route%4&&link_visits[route]==1);
+        link_requested=false;link_followup=true;link_next_route=route<7?route+1:5;
+    }
+    run_for(20000);assert(s_link_running&&link_eye==1&&link_channel==1);
+    uint32_t locked_generation=link_generation,visits[8];memcpy(visits,link_visits,sizeof(visits));
+    run_for(100000);assert(s_link_running&&link_generation==locked_generation&&!memcmp(visits,link_visits,sizeof(visits)));
+    assert(link_visits[5]==2);for(unsigned i=0;i<8;i++)if(i!=5)assert(link_visits[i]==1);
+    link_requested=false;run_for(10000);link_lease=false;
+    /* An absent eye before configure is skipped and does not touch its ADC. */
+    normal_pair(false);devices[0].present=false;s_eyes[0].status.online=false;
+    link_eye=0;link_channel=0;link_requested=link_lease=true;link_generation++;link_raw_count=0;
+    link_followup=true;link_next_route=4;run_for(20000);
+    assert(s_link_running&&link_eye==1&&link_channel==0&&link_raw_count>5);
+    link_requested=false;run_for(10000);link_lease=false;devices[0].present=true;
+    puts("PASS: scan route restoration, each quadrant once, fixed winner without repeated scan, absent eye skip");
     free(s_frames);return 0;
 }

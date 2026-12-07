@@ -41,6 +41,8 @@ def identity(meta):
 
 def control(base, action, expected=None, **parameters):
     before = status(base)
+    if action == "start" and parameters.get("auto_select") and not before.get("auto_select_supported"):
+        raise ValueError("主板固件不支持自动选路，请升级 1.1.4-optlock 版本")
     if expected is not None and identity(before) != identity(expected):
         raise ValueError("session changed before control")
     data, _ = request(base, body={**identity(before), "action": action, **parameters})
@@ -129,8 +131,8 @@ def main():
     sub = p.add_subparsers(dest="action")
     sub.add_parser("status")
     start = sub.add_parser("start")
-    start.add_argument("--eye", type=int, choices=range(2), required=True)
-    start.add_argument("--channel", type=int, choices=range(4), required=True)
+    start.add_argument("--eye", type=int, choices=range(2), help="与 --channel 一起指定时手选，否则自动扫描八路并锁定")
+    start.add_argument("--channel", type=int, choices=range(4))
     start.add_argument("--delay-s", type=int, default=30, choices=range(121))
     start.add_argument("--duration-s", type=int, default=60, choices=range(1, 61))
     start.add_argument("--bitrate", type=int, choices=[25, 50, 100, 125, 250, 500], default=50)
@@ -142,7 +144,9 @@ def main():
     if a.action == "download": print(download(a.url, a.output)); return
     if a.action == "start":
         if not math.isfinite(a.min_amplitude_counts) or a.min_amplitude_counts <= 0: p.error("amplitude must be finite and positive")
-        result = control(a.url, "start", eye=a.eye, channel=a.channel, delay_s=a.delay_s, duration_s=a.duration_s, bitrate=a.bitrate, equalize=a.equalize, min_amplitude_counts=a.min_amplitude_counts)
+        if (a.eye is None) != (a.channel is None): p.error("手选时必须同时提供 --eye 和 --channel")
+        selection = {"auto_select": True} if a.eye is None else {"eye": a.eye, "channel": a.channel}
+        result = control(a.url, "start", **selection, delay_s=a.delay_s, duration_s=a.duration_s, bitrate=a.bitrate, equalize=a.equalize, min_amplitude_counts=a.min_amplitude_counts)
     elif a.action == "release":
         current = status(a.url); verify_archive(a.archive, current)
         result = control(a.url, "release", expected=current)

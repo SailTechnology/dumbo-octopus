@@ -17,6 +17,10 @@ typedef struct {
 } optical_link_raw_record_t;
 
 bool optical_link_busy(void);
+/* Scan routes use distinct generations. A temporary false request asks the
+ * worker to restore the old ADC first; only its standard_restored ack enables
+ * the next route. ready=false with any other reason rejects a scan candidate,
+ * or freezes an already locked/manual session. Never rescan while recording. */
 bool optical_link_sampling_request(uint32_t *generation, uint8_t *eye, uint8_t *channel);
 void optical_link_sampler_ready(uint32_t generation, bool ready, const char *reason);
 void optical_link_raw(uint32_t generation, uint64_t read_us, int32_t raw, uint8_t counter, uint8_t flags);
