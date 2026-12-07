@@ -1,4 +1,80 @@
 {
   "recovered_on": "2026-12-07",
-  "entries": []
+  "entries": [
+    {
+      "component": "controller",
+      "version": "0.4.8",
+      "source": "project/outputs/controller_servo_20261021/source_before",
+      "destination": "history/partial/controller/v0.4.8-6602c2b4",
+      "scope": "partial_backup_not_buildable",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": "BRINGUP_STATUS.md",
+          "bytes": 4318,
+          "sha256": "c42876f42bb0005d8cc98ac26cd9becd23c4f80c23f35e53c434236eb860a3c6"
+        },
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 290,
+          "sha256": "f5a9b1703ca5a7d318fb5b4bb3312d5f773c39f72e5fc31d9a16d4b362ddc13d"
+        },
+        {
+          "path": "README.md",
+          "bytes": 14636,
+          "sha256": "738be0e8fbaad228ecac07d88d14afb97bac6e88649b3e82879f2b51222efa79"
+        },
+        {
+          "path": "WIRELESS_MAINTENANCE.md",
+          "bytes": 6333,
+          "sha256": "1474da8360767b99add2b8c5c5998eeabfc939cb205e7a78639f0f3cda93e804"
+        },
+        {
+          "path": "include/board_config.h",
+          "bytes": 1515,
+          "sha256": "e7f3be25cb03ecb4bef4ee5075135d3770f30650479b8b31ca24184107952cfc"
+        },
+        {
+          "path": "main/CMakeLists.txt",
+          "bytes": 457,
+          "sha256": "8f602eb844c07d0ed051b74acf71150aa66276412cfe61118922518696a98b94"
+        },
+        {
+          "path": "main/app_main.c",
+          "bytes": 2331,
+          "sha256": "3e4379ac5ba334d470c02582464cdb4d2c8d15677fa3405b4edfdeb19250e3ff"
+        },
+        {
+          "path": "main/debug_console.c",
+          "bytes": 44484,
+          "sha256": "d5810eaaa5bc831a2f4e4cf483b52ff2ed7381d12c325a0777b4ba721c07fd2b"
+        },
+        {
+          "path": "main/web/index.html",
+          "bytes": 16442,
+          "sha256": "190bdc9731b5b007bc5076206a538d6f3eeb5d93d37495345b3da4db1fe4035a"
+        },
+        {
+          "path": "sdkconfig.n8r8.defaults",
+          "bytes": 648,
+          "sha256": "f1013b8fef83c4d3fcbaf1f65d1ebc5e5ee32c263413a8797ddd43c4368b0c4d"
+        },
+        {
+          "path": "sha256.json",
+          "bytes": 1033,
+          "sha256": "d04a3cb6a52d8381d52cc29de9a446686c99677c9c03cc4c65230727f9b66d7c"
+        },
+        {
+          "path": "tools/dev.ps1",
+          "bytes": 6360,
+          "sha256": "97e9901ca846830001c3fbc4241fa446b852cdd74c707e2f97fe7c7c4a8b216d"
+        },
+        {
+          "path": "tools/prepare_build.py",
+          "bytes": 2407,
+          "sha256": "21134ad3c70a6ad878f25d535c5b8886adee61ee4a8e383c4c32c4ee7ce02df9"
+        }
+      ]
+    }
+  ]
 }

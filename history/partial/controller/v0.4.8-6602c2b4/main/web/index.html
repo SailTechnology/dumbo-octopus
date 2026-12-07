@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>小飞象 · 主控调试台</title>
+<style>
+:root{color-scheme:dark;font:16px/1.6 system-ui,"Microsoft YaHei",sans-serif;background:#101a25;color:#e7edf4}
+body{max-width:1050px;margin:32px auto;padding:0 20px}h1{font-size:26px;margin-bottom:2px}p{color:#a8bacb;margin-top:0}
+.state{color:#79d8b4}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:24px 0}
+.card{background:#1a2a3a;border:1px solid #304254;border-radius:10px;padding:14px}.label{font-size:13px;color:#a8bacb}.value{font-size:22px;overflow-wrap:anywhere}
+h2{font-size:18px}pre{height:370px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#0c131d;border:1px solid #304254;border-radius:10px;padding:15px;font:12px/1.65 Consolas,monospace}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid #304254}th{color:#a8bacb}td:last-child{overflow-wrap:anywhere}
+button{color:#e7edf4;background:#21394e;border:1px solid #54738b;border-radius:6px;padding:7px 12px;cursor:pointer}footer{color:#a8bacb;font-size:13px;margin:18px 0}
+button:disabled{opacity:.45;cursor:default}.actions{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0}.actions a{color:#79d8b4;padding:7px}.notice{color:#ffcf8b}.table-wrap{overflow-x:auto}
+</style>
+<h1>小飞象 · 主控调试台</h1>
+<p id="connection" class="state" role="status">正在读取设备状态…</p>
+<div class="grid">
+  <div class="card"><div class="label">运行时间</div><div class="value" id="uptime">—</div></div>
+  <div class="card"><div class="label">Wi-Fi 信号</div><div class="value" id="rssi">—</div></div>
+  <div class="card"><div class="label">Flash / PSRAM</div><div class="value" id="memory">—</div></div>
+  <div class="card"><div class="label">内部空闲内存</div><div class="value" id="heap">—</div></div>
+  <div class="card"><div class="label">舵机 PWM</div><div class="value" id="pwm">—</div></div>
+  <div class="card"><div class="label">状态灯</div><div class="value" id="led-state">—</div></div>
+</div>
+<p id="board">正在读取固件信息…</p>
+<h2>外设通信自检（本次启动）</h2>
+<table aria-label="外设通信结果"><thead><tr><th>芯片 / 接口</th><th>结果</th><th>身份回读</th></tr></thead><tbody>
+<tr><td>ICM-45686 / SPI</td><td id="imu-result">待检查</td><td id="imu-id">—</td></tr>
+<tr><td>INA3221 / I²C 0x40</td><td id="ina0-result">待检查</td><td id="ina0-id">—</td></tr>
+<tr><td>INA3221 / I²C 0x41</td><td id="ina1-result">待检查</td><td id="ina1-id">—</td></tr>
+</tbody></table>
+<p id="i2c-summary">等待读取外设状态…</p>
+<p>身份回读确认通信；传感器测量、电源和缓冲器功能需分别验证。</p>
+<h2>电压与五路电流</h2>
+<div class="grid">
+  <div class="card"><div class="label">整包电压</div><div class="value" id="pack-v">—</div></div>
+  <div class="card"><div class="label">下节 / 中点电压</div><div class="value" id="mid-v">—</div></div>
+  <div class="card"><div class="label">上节电压（整包−中点）</div><div class="value" id="upper-v">—</div></div>
+</div>
+<p id="power-note">正在读取采样…</p>
+<table aria-label="五路舵机电流"><thead><tr><th>舵机</th><th>支路电压</th><th>电流</th><th>采样状态</th></tr></thead><tbody id="power-rows"></tbody></table>
+<p>ADC 测点为 VIN，INA 测点为舵机支路；有电压读数不代表已接电池。10 mΩ 下电流步长为 4 mA，保留正负值，未自动扣除零点。ADC 使用芯片出厂校准，整条测量链路仍需万用表和已知负载校准。</p>
+<h2>惯性姿态与位移实验</h2>
+<p class="notice">当前为陀螺捷联积分，VQF 辅助估计零偏；位置与速度没有外部观测，尚未达到或验证“连续 30 秒误差 ≤10 厘米”。航向为相对值；运动时不会自动清零速度。</p>
+<div class="grid">
+  <div class="card"><div class="label">运行状态</div><div class="value" id="nav-state">—</div></div>
+  <div class="card"><div class="label">横滚 / 俯仰 / 相对航向 °</div><div class="value" id="attitude">—</div></div>
+  <div class="card"><div class="label">IMU 温度</div><div class="value" id="imu-temp">—</div></div>
+  <div class="card"><div class="label">实验位移 XYZ / m</div><div class="value" id="position">—</div></div>
+  <div class="card"><div class="label">实验速度 XYZ / m/s</div><div class="value" id="velocity">—</div></div>
+  <div class="card"><div class="label">记录时长 / 样本数</div><div class="value" id="nav-record">—</div></div>
+</div>
+<p id="nav-health">正在读取惯性数据…</p>
+<div class="actions">
+  <button id="nav-calibrate" type="button" disabled>固定静置，校正零偏 30 秒</button>
+  <button id="nav-record-button" type="button" disabled>从静止起步，记录 60 秒</button>
+  <button id="nav-stop" type="button" disabled>停止记录</button>
+  <a id="nav-download" href="/api/nav.csv" download="inertial_record.csv">下载已停止的记录 CSV</a>
+</div>
+<p id="nav-message" role="status">每次记录前固定静置校正 30 秒，完成后继续保持不动，直到点击开始记录，再开始运动。记录保存在 RAM，断电丢失。</p>
+<h2>加速度计六面标定</h2>
+<p>将主板正、反及四个侧面依次朝上，每面放稳约 3 秒。设备会自动识别方向，顺序不限；不要手持晃动。完成后保存零偏与比例修正，再做上方的 30 秒静置校正。</p>
+<div class="actions"><button id="accel-calibrate" type="button" disabled>开始六面标定</button></div>
+<p id="accel-progress" role="status">正在读取标定状态…</p>
+<p id="accel-current">—</p>
+<h2>实时日志 <button id="pause" type="button">暂停刷新</button></h2>
+<pre id="logs" aria-label="设备日志">等待日志…</pre>
+<footer>姿态约每 100 ms 刷新，完整状态与日志每 2 秒刷新。设备独立采样；本页只管理测量与记录，舵机 PWM 未启用。</footer>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+let paused = false;
+const hex = (value, width) => `0x${value.toString(16).toUpperCase().padStart(width, '0')}`;
+const number = (value, digits = 3) => Number.isFinite(value) ? value.toFixed(digits) : '—';
+const vector = values => values ? values.map(value => number(value, 3)).join(' / ') : '—';
+const navLabels = {starting:'初始化',uncalibrated:'待静置校正',calibrating:'静置校正中',accel_calibrating:'六面标定中',accel_calibration_failed:'六面标定失败，请重新摆放采集',ready:'可开始实验',recording:'记录中',complete:'记录完成',stopped:'已停止',fault:'传感器故障',stale:'数据超时',invalid_frame:'记录中断：无效样本',timing_fault:'记录中断：采样缺口',saturated:'记录中断：超量程'};
+async function navAction(action) {
+  try {
+    const response = await fetch('/api/nav', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action}),signal:AbortSignal.timeout(3000)});
+    if (!response.ok) throw new Error('设备尚未就绪，或校正/记录/下载正在进行');
+    byId('nav-message').textContent = action === 'calibrate' ? '请固定不动至少 30 秒，校正完成后继续保持静止直到开始记录；期间晃动会重新计时。' : action === 'record' ? '已从零速度开始记录。现在可以开始运动；请用外部参考测量实际路径误差。' : action === 'accel_calibrate' ? '六面标定已开始：每面放稳约 3 秒，查看下方采集进度。' : '测量已停止，已有记录可以下载。下一轮先重新静置校正。';
+  } catch (error) { byId('nav-message').textContent = `请求失败：${error.message}`; }
+}
+byId('nav-calibrate').addEventListener('click', () => navAction('calibrate'));
+byId('nav-record-button').addEventListener('click', () => navAction('record'));
+byId('nav-stop').addEventListener('click', () => navAction('stop'));
+byId('accel-calibrate').addEventListener('click', () => navAction('accel_calibrate'));
+function showPeripheral(prefix, device, complete, imu) {
+  const result = byId(`${prefix}-result`);
+  result.textContent = !complete ? '检查中' : device.id_verified ? `通过 ${device.matching_reads}/${device.reads_attempted}` : '未通过';
+  result.style.color = !complete ? '#a8bacb' : device.id_verified ? '#79d8b4' : '#ffbd80';
+  byId(`${prefix}-id`).textContent = !complete ? '—' : device.error !== 'ESP_OK' ? device.error : imu ? hex(device.device_id, 2) : `${hex(device.manufacturer_id, 4)} / ${hex(device.device_id, 4)}`;
+}
+byId('pause').addEventListener('click', () => {
+  paused = !paused;
+  byId('pause').textContent = paused ? '继续刷新' : '暂停刷新';
+});
+async function read(path) {
+  const response = await fetch(path, {cache: 'no-store', signal: AbortSignal.timeout(3000)});
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response;
+}
+async function refresh() {
+  if (!paused) {
+    try {
+      const status = await (await read('/api/status')).json();
+      const logs = await (await read('/api/logs')).text();
+      byId('connection').textContent = `已连接 · ${status.ip}`;
+      byId('connection').style.color = '#79d8b4';
+      byId('uptime').textContent = `${Math.floor(status.uptime_ms / 1000)} 秒`;
+      byId('rssi').textContent = status.rssi_dbm === null ? '未连接' : `${status.rssi_dbm} dBm`;
+      byId('memory').textContent = `${status.flash_bytes / 1048576} / ${status.psram_bytes / 1048576} MB`;
+      byId('heap').textContent = `${Math.round(status.internal_heap_bytes / 1024)} KiB`;
+      byId('pwm').textContent = status.servo_pwm_enabled ? '已启用' : '未启用';
+      const ledLabels = {boot:'蓝 · 启动',checking:'黄 · 自检',connecting:'黄 · 连接热点',ready:'绿 · 通信正常',wifi_lost:'黄闪 · Wi-Fi 断开',peripheral_fault:'红闪 · 外设异常'};
+      if (status.status_leds) {
+        const leds = status.status_leds;
+        byId('led-state').textContent = !leds.onboard_driver_ready || !leds.external_driver_ready ? '灯驱动异常' : leds.enabled === false ? '已关闭' : `${ledLabels[leds.state] || leds.state} · ${Math.round(leds.max_brightness / 255 * 100)}%`;
+      }
+      byId('board').textContent = `${status.board} · 固件 ${status.version} · ESP-IDF ${status.idf}`;
+      const peripherals = status.peripherals;
+      if (peripherals) {
+        showPeripheral('imu', peripherals.icm45686, peripherals.complete, true);
+        showPeripheral('ina0', peripherals.ina3221_0x40, peripherals.complete, false);
+        showPeripheral('ina1', peripherals.ina3221_0x41, peripherals.complete, false);
+        byId('i2c-summary').textContent = !peripherals.complete ? '外设检查中…' : `I²C 应答地址：${peripherals.i2c_addresses.map(value => hex(value, 2)).join('、') || '无'}；SDA/SCL 空闲电平 ${peripherals.sda_idle}/${peripherals.scl_idle}`;
+      }
+      const power = status.power;
+      if (power) {
+        byId('pack-v').textContent = power.pack_v === null ? '未接入 / 超出测量范围' : `${number(power.pack_v)} V`;
+        byId('mid-v').textContent = power.midpoint_v === null ? '未接入 / 超出测量范围' : `${number(power.midpoint_v)} V`;
+        byId('upper-v').textContent = power.upper_cell_v === null ? '—' : `${number(power.upper_cell_v)} V`;
+        byId('power-note').textContent = `${power.fresh ? '采样运行' : '采样超时'} · ${power.samples} 次 · 错误 ${power.errors} · ${power.voltage_input_detected ? '检测到 VIN 电压' : 'VIN 未接入或过低'} · ${power.adc_efuse_calibrated ? 'ADC 出厂校准已启用' : 'ADC 出厂校准不可用'} · 尚未完成仪表比对`;
+        const rows = byId('power-rows');
+        rows.replaceChildren();
+        for (const channel of power.channels) {
+          const row = document.createElement('tr');
+          for (const text of [`S${channel.servo}`,`${number(channel.bus_v)} V`,`${number(channel.current_a)} A`,channel.valid ? '寄存器读取正常' : channel.error]) {
+            const cell = document.createElement('td'); cell.textContent = text; row.appendChild(cell);
+          }
+          rows.appendChild(row);
+        }
+      }
+      const nav = status.navigation;
+      if (nav) {
+        byId('nav-state').textContent = nav.calibrating ? (nav.timebase_applied ? `校正 ${number(nav.calibration_seconds, 1)} / 30 s` : '校正准备：测量采样时基') : (navLabels[nav.state] || nav.state);
+        byId('attitude').textContent = nav.fresh ? vector(nav.roll_pitch_yaw_deg) : '数据未就绪';
+        byId('imu-temp').textContent = `${number(nav.temperature_c, 1)} °C`;
+        byId('position').textContent = vector(nav.position_m);
+        byId('velocity').textContent = vector(nav.velocity_mps);
+        byId('nav-record').textContent = `${number(nav.elapsed_seconds, 1)} s / ${nav.record_count}`;
+        byId('nav-health').textContent = `设置 ${nav.odr_hz} Hz · ${nav.timebase_ready ? `实测 ${number(nav.observed_rate_hz, 2)} Hz` : '时基测量中'} · ${nav.bandwidth_hz} Hz 名义带宽 · 片内 FIR ${nav.gyro_aaf_enabled && nav.accel_aaf_enabled ? '已启用' : '未就绪'} · 样本 ${nav.samples} · 换算间隔 ${number(nav.integration_period_us, 2)} μs · 平均处理 ${number(nav.mean_processing_us, 0)} μs · SPI/时间缺口/无效帧 ${nav.spi_errors}/${nav.timing_errors}/${nav.invalid_frames}`;
+        byId('nav-calibrate').disabled = !nav.fresh || nav.recording || nav.calibrating || nav.accel_calibrating;
+        byId('nav-record-button').disabled = !nav.fresh || !nav.timebase_ready || !nav.timebase_applied || !nav.calibrated || nav.calibrating || nav.accel_calibrating || nav.recording;
+        byId('nav-stop').disabled = !nav.recording && !nav.calibrating && !nav.accel_calibrating;
+        byId('accel-calibrate').disabled = !nav.fresh || nav.recording || nav.calibrating || nav.accel_calibrating || nav.intrinsics?.active;
+        const faces = ['X+','X−','Y+','Y−','Z+','Z−'];
+        const mask = nav.accel_face_mask || 0;
+        const done = faces.filter((_, i) => mask & (1 << i));
+        const missing = faces.filter((_, i) => !(mask & (1 << i)));
+        byId('accel-progress').textContent = nav.intrinsics?.active ? '已使用完整标定参数；六面参数保留。重新六面标定前需先停用完整标定。' : nav.accel_calibrating ? `已收集 ${done.length}/6：${done.join('、') || '无'}；还缺 ${missing.join('、')}。当前面保持 ${number(nav.accel_face_seconds, 1)}/2.0 秒` : nav.accelerometer_six_face_calibrated ? `标定已保存并应用。零偏 ${vector(nav.accel_bias_mps2)} m/s²；比例 ${nav.accel_scale.map(v => number(v, 6)).join(' / ')}` : '尚未完成六面标定。';
+        byId('accel-current').textContent = `当前朝上方向：${faces[nav.accel_face_current] || '—'}；原始加速度 XYZ：${vector(nav.raw_accel_mps2)} m/s²`;
+        const canDownload = nav.record_count > 0 && !nav.recording && !nav.calibrating && !nav.accel_calibrating;
+        byId('nav-download').style.pointerEvents = canDownload ? 'auto' : 'none';
+        byId('nav-download').style.opacity = canDownload ? '1' : '.4';
+        byId('nav-download').setAttribute('aria-disabled', String(!canDownload));
+      }
+      const panel = byId('logs');
+      const atEnd = panel.scrollTop + panel.clientHeight >= panel.scrollHeight - 25;
+      panel.textContent = logs.replace(/\x1b\[[0-9;]*m/g, '').replace(/\r/g, '');
+      if (atEnd) panel.scrollTop = panel.scrollHeight;
+    } catch (error) {
+      byId('connection').textContent = '连接中断，正在重试…';
+      byId('connection').style.color = '#ffbd80';
+    }
+  }
+  setTimeout(refresh, 2000);
+}
+refresh();
+async function refreshFast() {
+  const started = performance.now();
+  try {
+    if (!paused) {
+      const n = await (await read('/api/imu')).json();
+      if (n.fresh) {
+        byId('attitude').textContent = vector(n.rpy);
+        byId('position').textContent = vector(n.p);
+        byId('velocity').textContent = vector(n.v);
+      }
+    }
+  } catch (error) { /* Full status loop reports connectivity. */ }
+  setTimeout(refreshFast, Math.max(10, 100 - (performance.now() - started)));
+}
+refreshFast();
+</script>
+</html>

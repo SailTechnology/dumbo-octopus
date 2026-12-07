@@ -1,0 +1,62 @@
+#include <inttypes.h>
+
+#include "board_config.h"
+#include "debug_console.h"
+#include "peripheral_probe.h"
+#include "status_led.h"
+#include "power_monitor.h"
+#include "navigation.h"
+#include "esp_chip_info.h"
+#include "esp_flash.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_psram.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+static const char *TAG = "dumbo";
+
+void app_main(void)
+{
+    ESP_ERROR_CHECK(board_init_safe());
+    debug_console_capture_logs();
+    esp_err_t led_err = status_led_start();
+    if (led_err != ESP_OK) {
+        ESP_LOGW(TAG, "Status LED initialization: %s", esp_err_to_name(led_err));
+    }
+
+    esp_chip_info_t chip;
+    esp_chip_info(&chip);
+    uint32_t flash_bytes = 0;
+    ESP_ERROR_CHECK(esp_flash_get_size(NULL, &flash_bytes));
+    ESP_LOGI(TAG, "%s, IDF %s", BOARD_NAME, esp_get_idf_version());
+    ESP_LOGI(TAG, "cores=%u revision=%u flash=%" PRIu32 " bytes reset_reason=%d",
+             (unsigned int)chip.cores, (unsigned int)chip.revision,
+             flash_bytes, (int)esp_reset_reason());
+    ESP_LOGI(TAG, "PSRAM=%s, size=%u bytes",
+             esp_psram_is_initialized() ? "ready" : "unavailable",
+             (unsigned int)esp_psram_get_size());
+    ESP_LOGW(TAG, "BRINGUP: servo GPIO4..8 held LOW; PWM is disabled");
+    ESP_LOGI(TAG, "IMU CS=10 SPI=11/12/13 INT=9; I2C SDA=17 SCL=18 (0x40,0x41)");
+    ESP_LOGI(TAG, "Battery pack=GPIO1 (x5.99), midpoint=GPIO2 (x3.00); LED=GPIO38");
+
+    esp_err_t network_err = debug_console_start();
+    if (network_err != ESP_OK) {
+        ESP_LOGW(TAG, "Wireless console unavailable: %s; bring-up continues", esp_err_to_name(network_err));
+    }
+
+    peripheral_probe_run();
+    esp_err_t power_err = power_monitor_start();
+    if (power_err != ESP_OK) ESP_LOGW(TAG, "Power monitor initialization: %s", esp_err_to_name(power_err));
+    esp_err_t nav_err = navigation_start();
+    if (nav_err != ESP_OK) ESP_LOGW(TAG, "Navigation initialization: %s", esp_err_to_name(nav_err));
+
+    while (true) {
+        ESP_LOGI(TAG, "heartbeat uptime_ms=%" PRId64 " internal_heap=%u",
+                 esp_timer_get_time() / 1000,
+                 (unsigned int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+}
