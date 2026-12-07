@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>光学眼测试台</title>
+  <link rel="stylesheet" href="/optical_test.css">
+</head>
+<body>
+<main class="shell">
+  <header class="page-header">
+    <div class="brand"><svg class="brand-eye" viewBox="0 0 64 48" aria-hidden="true"><path d="M3 24C17 5 47 5 61 24C47 43 17 43 3 24Z"/><circle cx="32" cy="24" r="10"/><circle class="pupil" cx="32" cy="24" r="4"/></svg><div><div class="eyebrow">DUMBO / LIVE OPTICS</div><h1>光学眼测试台</h1></div></div>
+    <div class="header-right"><span class="connection" id="connection-status"><i></i>正在连接</span><button class="text-button" id="refresh" type="button">刷新状态</button><a href="/diagnostics" class="text-link" target="_blank" rel="noopener">详细诊断 ↗</a></div>
+  </header>
+
+  <section class="trial-panel" aria-label="限时实物测试">
+    <div class="trial-intro"><div class="section-kicker">实物双灯测试</div><h2 id="trial-heading">准备好，就开始</h2><p id="trial-instruction">固定光学眼，让两颗测试灯都照入眼孔，再移动光源主板。</p></div>
+    <div class="trial-actions"><button id="start-trial" class="button primary" type="button" disabled><span aria-hidden="true">▶</span> 开始 75 秒测试</button><button id="stop-trial" class="button stop" type="button" disabled><span aria-hidden="true">■</span> 停止并恢复</button></div>
+    <div class="trial-clock"><div class="clock-caption"><span id="recording-state">尚未录制</span><span id="trial-duration">限时 75 秒</span></div><div class="clock" id="trial-remaining">01:15</div><progress id="trial-progress" max="75" value="0" aria-label="本轮测试进度"></progress></div>
+    <div class="trial-footer"><span id="trial-message" role="status">点击开始才会点亮两灯；结束自动恢复并保存原始数据。</span><div class="download-links"><a id="download-csv" class="text-link disabled" aria-disabled="true">下载本轮原始 CSV ↓</a><a id="download-summary" class="text-link" hidden>本轮记录 ↗</a></div></div>
+  </section>
+  <p class="action-error" id="action-error" role="alert" hidden></p>
+
+  <section class="view-toolbar" aria-label="显示设置">
+    <div><span class="preview-badge">趋势预览 · 未标定</span><span class="frame-description">光学眼固定 · 看光源主板相对眼孔的变化</span></div>
+    <div class="view-settings"><label>显示<select id="display-filter"><option value="raw">原始输出</option><option value="light">轻度去毛刺</option><option value="kalman" id="kalman-option" selected disabled>Kalman（等待后端）</option></select></label><span id="filter-note">等待后端 Kalman · 原始记录不变</span></div>
+  </section>
+
+  <section class="visual-grid">
+    <article class="card front-card">
+      <div class="card-heading"><div><h2>正面：光源方向趋势</h2><p>蓝色灯 1、橙色灯 2 · 左右 / 上下趋势，非角度</p></div><label class="range-control">显示范围<select id="direction-range" aria-label="正面方向视图显示范围"><option value="0.25">±0.25 放大</option><option value="0.5">±0.50 放大</option><option value="1" selected>±1.00 全范围</option></select></label></div>
+      <div class="front-canvas-wrap"><canvas id="front-view" aria-label="两颗灯相对眼孔的正面方向趋势，显示负u和负v，非角度"></canvas><div class="canvas-empty" id="front-empty">等待灯光信号</div></div>
+      <div class="front-footer"><div class="legend"><span><i class="blue"></i><b id="legend-lamp-1">灯 1 · 3 Hz</b></span><span><i class="orange"></i><b id="legend-lamp-2">灯 2 · 7 Hz</b></span></div><span id="direction-state">等待有效数据</span></div><div class="view-limit-note">箭头提示显示边界；缩放不会扩大光学眼的物理视场。</div>
+    </article>
+    <div class="distance-views">
+      <article class="card projection-card"><div class="card-heading"><div><h2>俯视：左右与远近</h2><p>水平 X · 前方 Z / mm</p></div><span class="small-badge">几何估算</span></div><div class="projection-canvas-wrap"><canvas id="top-view" aria-label="双灯相对眼孔的俯视模型位置，X与Z，单位毫米"></canvas><div class="canvas-empty compact" id="top-empty">等待有效位置</div></div></article>
+      <article class="card projection-card"><div class="card-heading"><div><h2>侧视：上下与远近</h2><p>上方 Y · 前方 Z / mm</p></div><label class="range-control">距离范围<select id="distance-range" aria-label="距离图前方范围"><option value="150">0–150 mm</option><option value="300" selected>0–300 mm</option><option value="600">0–600 mm</option><option value="1200">0–1200 mm</option></select></label></div><div class="projection-canvas-wrap"><canvas id="side-view" aria-label="双灯相对眼孔的侧视模型位置，Y与Z，单位毫米"></canvas><div class="canvas-empty compact" id="side-empty">等待有效位置</div></div></article>
+    </div>
+  </section>
+
+  <section class="position-strip card" aria-label="双灯中点模型坐标及参考变化">
+    <div class="position-summary"><span class="section-kicker">双灯中点 · 相对眼孔</span><strong id="position-state">等待几何估算</strong><span id="geometry-detail">中号 D7 × H5.5 罩 · 空气模型</span></div>
+    <div class="coordinates"><div><span>X · 右 / mm</span><strong id="position-x">—</strong><small id="delta-x">ΔX —</small></div><div><span>Y · 上 / mm</span><strong id="position-y">—</strong><small id="delta-y">ΔY —</small></div><div><span>Z · 前 / mm</span><strong id="position-z">—</strong><small id="delta-z">ΔZ —</small></div></div>
+    <div class="reference-controls"><button id="set-reference" class="button secondary" type="button" disabled>以当前为参考</button><button id="clear-reference" class="text-button" type="button" disabled>清除参考</button><span id="reference-state">参考点用于看变化，不是标定</span></div>
+  </section>
+
+  <section class="quality-row" aria-label="信号质量">
+    <div class="signal-card card"><div class="signal-title"><span class="lamp blue">1</span><div><strong id="lamp-title-1">灯 1 · 3 Hz</strong><span id="lamp-state-1">等待</span></div><strong class="signal-amplitude" id="lamp-amplitude-1">—<small>mV</small></strong></div><div class="amplitude-track"><div class="blue" id="lamp-bar-1"></div></div><p id="lamp-detail-1">频率分量幅度 · 四象限合计</p></div>
+    <div class="signal-card card"><div class="signal-title"><span class="lamp orange">2</span><div><strong id="lamp-title-2">灯 2 · 7 Hz</strong><span id="lamp-state-2">等待</span></div><strong class="signal-amplitude" id="lamp-amplitude-2">—<small>mV</small></strong></div><div class="amplitude-track"><div class="orange" id="lamp-bar-2"></div></div><p id="lamp-detail-2">频率分量幅度 · 四象限合计</p></div>
+    <div class="quality-card card"><div class="quality-label"><i id="quality-dot"></i><strong id="quality-title">等待连接</strong></div><p id="quality-detail">页面加载不会启动实物测试。</p><span id="window-detail">最近 4 秒识别窗口 · 约每 0.5 秒更新</span></div>
+  </section>
+
+  <details class="diagnostic-details"><summary>连接与采样详情 <span id="diagnostic-summary">等待主板状态</span></summary><dl><div><dt>设备</dt><dd id="diag-device">—</dd></div><div><dt>实际采样率</dt><dd id="diag-rate">—</dd></div><div><dt>Wi-Fi / 断网</dt><dd id="diag-wifi">—</dd></div><div><dt>I²C / 转换超时</dt><dd id="diag-timeouts">—</dd></div><div><dt>CRC / 计数错误</dt><dd id="diag-errors">—</dd></div><div><dt>主板运行时间</dt><dd id="diag-uptime">—</dd></div></dl></details>
+  <footer class="page-footer"><p>光学眼固定、光源主板移动。正面图把感光面 u/v 反号表示方向趋势；距离图和 XYZ 仍是名义模型，斜射与主板倾斜会影响结果。</p><p>显示范围不等于物理视场；无效或过期点立即清除。显示滤波和参考点不会改动原始记录。<span id="last-update">等待更新</span></p></footer>
+</main>
+<script src="/optical_test.js"></script>
+</body>
+</html>

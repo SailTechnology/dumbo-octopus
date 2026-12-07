@@ -1340,6 +1340,161 @@
           "sha256": "5dc2268fbd2dc549f072e3fb36a72b1918c6b98554e14aac619d3f63486dcf81"
         }
       ]
+    },
+    {
+      "component": "controller",
+      "version": "0.6.4",
+      "source": "project/outputs/optical_imu_fusion_20261023/before",
+      "destination": "history/partial/controller/v0.6.4-26881cb7",
+      "scope": "partial_backup_not_buildable",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 290,
+          "sha256": "555bf0740e74c9e2f1bf1efadcf628992f714ac597555fbe495d817ec584fd24"
+        },
+        {
+          "path": "include/imu_timebase.hpp",
+          "bytes": 5283,
+          "sha256": "7c6182fc2a0ecb84d80cc272cfef00a6486fdd4920f0e1558ca9ecab1b9da6a4"
+        },
+        {
+          "path": "include/navigation.h",
+          "bytes": 4836,
+          "sha256": "c8fccf45eabc7e6a7764f86d3bab0c86c386bcbf4595046963fa414794d9fb46"
+        },
+        {
+          "path": "main/CMakeLists.txt",
+          "bytes": 631,
+          "sha256": "026c3fbdc48aa306d5dff786c2a7dd22606d9d90b19485ac5dd1744cd3460d07"
+        },
+        {
+          "path": "main/debug_console.c",
+          "bytes": 51423,
+          "sha256": "f68baa4cd6d1c8e1d296bd555063c5cc9aaee0f75fe803840d0faa65fc5a8ec3"
+        },
+        {
+          "path": "main/navigation.cpp",
+          "bytes": 49818,
+          "sha256": "faa13b96387f11669d23426d2f36c4e6905ac74a1cc3ce4ee389585f880b839a"
+        },
+        {
+          "path": "main/optical_eye_http.c",
+          "bytes": 13158,
+          "sha256": "1a23e988b9bf859dd51ed44051f2e724fe7408602771771e382d757f48d7b5f0"
+        },
+        {
+          "path": "replay_extension_20261023/REPLAY.md",
+          "bytes": 4931,
+          "sha256": "84f7934670ae4006383617bf3261b62bfccd882e918a2a4c5b77ee3b28a7c609"
+        },
+        {
+          "path": "replay_extension_20261023/fusion_replay.py",
+          "bytes": 30273,
+          "sha256": "ad2e64b88602140679ea4e2d3a4755cad851786ed85ecd78c5ba51b748274541"
+        },
+        {
+          "path": "replay_extension_20261023/test_fusion_replay.py",
+          "bytes": 13637,
+          "sha256": "3db318e0bcb7455c98e8a6894cb22e7f8e1685319265f88d116c17452442c48e"
+        },
+        {
+          "path": "replay_extension_20261023/test_trial_capture_before_compat.py",
+          "bytes": 10387,
+          "sha256": "22040d92f7f68acc19893023a022211aae6728bb494fac2673fbfd0925a3e4f3"
+        },
+        {
+          "path": "runtime_finish/fusion_runtime.before_metadata.py",
+          "bytes": 16261,
+          "sha256": "5957869702a94c92eb1a71b438d683a2b32752789b819055961a2802512da0c8"
+        },
+        {
+          "path": "runtime_finish/fusion_runtime.py",
+          "bytes": 13943,
+          "sha256": "dd7fb75ee866ce9295e0eed23f6f18a58a4ad0330af0fe0ec0ca1938ad2e2d7d"
+        },
+        {
+          "path": "runtime_finish/test_fusion_runtime.before_metadata.py",
+          "bytes": 12108,
+          "sha256": "abb51ca97d40d03b5ca8c048cce1734ae43faf2af9a48109c79a0c58df15fec6"
+        },
+        {
+          "path": "trial_066_20261024/bench_handheld_position.py",
+          "bytes": 14619,
+          "sha256": "de03ad7867616a94bcc67df1de559c2c38e6eff02f6c34411a8c136e80ba325e"
+        },
+        {
+          "path": "trial_066_20261024/bench_led_codes.py",
+          "bytes": 16827,
+          "sha256": "a297c7ded948aa76d1513e4262bdef4f3d16d5905dbabba9b2dd980f1d989780"
+        },
+        {
+          "path": "trial_ui_joint_20261024/FUSION.md",
+          "bytes": 13396,
+          "sha256": "0a2912a7a59d688470b990ec543d1c50a84b485e2667873163322a6b06e3dd37"
+        },
+        {
+          "path": "trial_ui_joint_20261024/README.md",
+          "bytes": 10987,
+          "sha256": "35aae4beb7904cfe8d86f1b96ee04779e0c01d59c9f7771fdc10691d3ebcc70c"
+        },
+        {
+          "path": "trial_ui_joint_20261024/bench_handheld_position.py",
+          "bytes": 14649,
+          "sha256": "7d8a8701f41708d6c226d248968e001251c81cf9bccfb6c5c90388e49eaa0a5e"
+        },
+        {
+          "path": "trial_ui_joint_20261024/fusion_runtime.py",
+          "bytes": 17610,
+          "sha256": "36fc4fc0de73fc260a991665344cfd6ec5f5c4791ff29f0a1a9e60448ebc09f2"
+        },
+        {
+          "path": "trial_ui_joint_20261024/test_trial_capture.py",
+          "bytes": 12642,
+          "sha256": "30201430b64e0c5e495099b2b69a90cb3426bfc0a0b651e7e5d32849a797fecf"
+        },
+        {
+          "path": "trial_ui_joint_20261024/test_trial_manager.py",
+          "bytes": 9761,
+          "sha256": "28536c0dd40ac2184819c931cdd9053e951f62c8b583bbde44a7db9cc7cab881"
+        },
+        {
+          "path": "trial_ui_joint_20261024/trial_manager.py",
+          "bytes": 14085,
+          "sha256": "17aba866406bb51715f79d6f9604b3d5131311bdf2cd8bfc0070b92b85655be4"
+        },
+        {
+          "path": "trial_visible_20261024/optical_test.js",
+          "bytes": 29113,
+          "sha256": "003ec5d040372e3b3455dc9151a487c232e850d810fca3e5a05772aa97da005d"
+        },
+        {
+          "path": "trial_visible_20261024/test.html",
+          "bytes": 8412,
+          "sha256": "e87e411eae27bc23ebfcf0b87f81c02ce1a5d81783461b2beb453c92227902f7"
+        },
+        {
+          "path": "viewer/optical_codes.py",
+          "bytes": 6917,
+          "sha256": "185c6fa763b82797c0b5dd95e498aee6825d3e81fe27bb85fa9cfab3467525d0"
+        },
+        {
+          "path": "viewer/start.cmd",
+          "bytes": 365,
+          "sha256": "b30099e1e40adef42f4e2c4bbafdc5eb998a66c99b61a051208b2592bc20d457"
+        },
+        {
+          "path": "viewer/test.html",
+          "bytes": 8325,
+          "sha256": "561d71593a2aec8305aca4318e6bb6e80a2d1468e521c9a1165cd966d58dad5d"
+        },
+        {
+          "path": "viewer/viewer.py",
+          "bytes": 36055,
+          "sha256": "89eb18076dde22282e1c3ac63bbf5022e12c75e21b4cf68d9a2a5eea0168ef21"
+        }
+      ]
     }
   ]
 }
