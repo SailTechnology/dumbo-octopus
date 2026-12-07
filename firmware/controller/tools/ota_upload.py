@@ -15,7 +15,7 @@ N8R8_BOARD_NAME = "Waveshare ESP32-S3-Zero-N8R8 / dumbo mainboard"
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://172.20.10.11")
-    parser.add_argument("--image", type=Path, default=Path("H:/Cache/dumbo-controller/build-ascii/esp32s3_zero_n8r8/firmware.bin"))
+    parser.add_argument("--image", type=Path, default=Path("H:/Cache/dumbo-controller-bench/build-ascii/esp32s3_zero_n8r8/firmware.bin"))
     parser.add_argument("--token-file", type=Path, default=Path.home() / ".cache/dumbo-controller/private/ota_credentials.local.h")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--check-only", action="store_true", help="verify the target and image without uploading")

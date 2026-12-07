@@ -19,12 +19,12 @@ typedef struct {int method;size_t content_len;} httpd_req_t;
 typedef struct {const char *uri;int method;esp_err_t (*handler)(httpd_req_t*);} httpd_uri_t;
 enum {HTTP_GET,HTTP_POST,HTTPD_400_BAD_REQUEST=400,ESP_ERR_NVS_NOT_FOUND=50,NVS_READWRITE};
 typedef int nvs_handle_t;
-static char blob[4096];static size_t stored;static int nvs_error;
-static int nvs_open(const char *s,int m,int *h){(void)s;(void)m;*h=1;return ESP_OK;}
+static char blob[4096],batch_blob[4096];static size_t stored,batch_stored;static int nvs_error;
+static int nvs_open(const char *s,int m,int *h){(void)m;*h=!strcmp(s,"fin_batch_v1")?2:1;return ESP_OK;}
 static int nvs_set_blob(int h,const char *s,const void *p,size_t n){
-    (void)h;(void)s;if(nvs_error)return ESP_FAIL;assert(n<=sizeof blob);memcpy(blob,p,n);stored=n;return ESP_OK;}
+    (void)s;if(nvs_error)return ESP_FAIL;assert(n<=sizeof blob);memcpy(h==2?batch_blob:blob,p,n);if(h==2)batch_stored=n;else stored=n;return ESP_OK;}
 static int nvs_get_blob(int h,const char *s,void *p,size_t *n){
-    (void)h;(void)s;if(!stored)return ESP_ERR_NVS_NOT_FOUND;assert(*n>=stored);memcpy(p,blob,stored);*n=stored;return ESP_OK;}
+    (void)s;size_t len=h==2?batch_stored:stored;if(!len)return ESP_ERR_NVS_NOT_FOUND;assert(*n>=len);memcpy(p,h==2?batch_blob:blob,len);*n=len;return ESP_OK;}
 static int nvs_commit(int h){(void)h;return ESP_OK;}
 static int xTaskCreate(void (*fn)(void*),const char *s,int n,void *a,int p,void *h){
     return xTaskCreatePinnedToCore(fn,s,n,a,p,h,0);}
@@ -40,8 +40,15 @@ static char *http_response;
 static int httpd_resp_sendstr(httpd_req_t *r,const char *p){(void)r;free(http_response);http_response=malloc(strlen(p)+1);strcpy(http_response,p);return ESP_OK;}
 static int httpd_resp_set_hdr(httpd_req_t *r,const char *k,const char *v){(void)k;return httpd_resp_sendstr(r,v);}
 static int httpd_register_uri_handler(httpd_handle_t s,const httpd_uri_t *r){(void)s;(void)r;return ESP_OK;}
-static int httpd_req_get_url_query_str(httpd_req_t *r,char *b,size_t n){(void)r;snprintf(b,n,"offset=0&count=64");return ESP_OK;}
-static int httpd_query_key_value(const char *q,const char *k,char *b,size_t n){(void)q;snprintf(b,n,"%u",!strcmp(k,"offset")?0:64);return ESP_OK;}
+static const char *http_query="offset=0&count=64";
+static int httpd_req_get_url_query_str(httpd_req_t *r,char *b,size_t n){(void)r;snprintf(b,n,"%s",http_query);return ESP_OK;}
+static int httpd_query_key_value(const char *q,const char *k,char *b,size_t n){
+    size_t keylen=strlen(k);
+    for(const char *p=q;p&&*p;p=strchr(p,'&'),p=p?p+1:NULL)if(!strncmp(p,k,keylen)&&p[keylen]=='='){
+        p+=keylen+1;size_t len=strcspn(p,"&");if(len>=n)return ESP_FAIL;memcpy(b,p,len);b[len]=0;return ESP_OK;
+    }
+    return ESP_FAIL;
+}
 bool ota_update_is_busy(void){return false;}
 bool pool_sample_live(void){return false;}
 uint32_t navigation_board_boot_id(void){return 17;}
@@ -139,7 +146,7 @@ static void test_replay(void){
     upload_wave(25);replay_arm(25);assert(fin_bench_register(NULL)==ESP_OK);run_ms(31000);all_stopped();
     assert(t.state==FAILED&&!replay.data&&!strcmp(t.reason,"reboot_no_resume"));archive(25);
 }
-int main(void){
+int fin_bench_test_main(void){
     uint32_t frame=99;
     assert(fin_bench_replay_index(1000000,1000000,5,4,UINT32_MAX,&frame)==1 && frame==0);
     assert(fin_bench_replay_index(1000000,1004999,5,4,0,&frame)==0);
@@ -179,4 +186,8 @@ int main(void){
     nvs_error=1;cJSON *bad=packet(8);assert(!handle(bad));cJSON_Delete(bad);
     run_ms(31000);all_stopped();assert(!available && !fin_bench_live() && !lock_depth);
     puts("PASS: native and sealed replay, SHA mismatch, allocation failure, duplicate chunks, physical PWM trace, timestamped electrical samples, terminal paging, manual stop, missed frame, LEDC fault, no auto-resume, overcurrent, reboot, charge identity, local stop, sag, stale ADC, LED anchors and NVS failure");
+    return 0;
 }
+#ifndef FIN_BATCH_HOST_TEST
+int main(void){return fin_bench_test_main();}
+#endif

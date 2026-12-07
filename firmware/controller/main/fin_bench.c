@@ -1,5 +1,6 @@
 /* One charge ticket, one finite wet trial. No network dependency after arm. */
 #include "fin_bench.h"
+#include "fin_batch.h"
 #include "control_command.h"
 #include "control_service.h"
 #include "navigation.h"
@@ -86,8 +87,9 @@ static void *replay_alloc(size_t count,size_t size){
 #endif
 }
 static void replay_clear(void){free(replay.data);free(replay.trace);memset(&replay,0,sizeof replay);}
-bool fin_bench_replay_enabled_locked(void){return t.wave_hash[0] && (t.state==DELAY||t.state==RUN);}
+bool fin_bench_replay_enabled_locked(void){return fin_batch_replay_enabled() || (t.wave_hash[0] && (t.state==DELAY||t.state==RUN));}
 bool fin_bench_replay_written_locked(uint32_t index,uint64_t us,const power_snapshot_t *p){
+    if(fin_batch_live())return fin_batch_written(index,us,p);
     if(!fin_bench_replay_enabled_locked()||!replay.sealed||!replay.trace||!p||
        index!=replay.total||index>=replay.count||strcmp(replay.hash,t.wave_hash)||strcmp(replay.charge,t.charge))return false;
     replay_sample_t *s=&replay.trace[index];s->index=index;s->us=us;
@@ -103,10 +105,12 @@ bool fin_bench_replay_written_locked(uint32_t index,uint64_t us,const power_snap
     replay.last_index=index;replay.total++;return true;
 }
 bool fin_bench_replay_started_locked(uint64_t us,const power_snapshot_t *p){
+    if(fin_batch_live())return fin_batch_started(us,p);
     if(!fin_bench_replay_enabled_locked()||t.state!=DELAY||replay.total)return false;
     replay.first_us=us;return fin_bench_replay_written_locked(0,us,p);
 }
 int fin_bench_replay_next_locked(uint64_t us,uint16_t pulses[5],uint32_t *index){
+    if(fin_batch_live())return fin_batch_next(us,pulses,index);
     if(t.state!=RUN||!fin_bench_replay_enabled_locked()||!replay.sealed||!replay.total||!pulses)return -1;
     if(replay.total==replay.count)return 0;
     int next=fin_bench_replay_index(replay.first_us,us,replay.dt_ms,replay.count,replay.last_index,index);
@@ -115,7 +119,7 @@ int fin_bench_replay_next_locked(uint64_t us,uint16_t pulses[5],uint32_t *index)
     return next;
 }
 static bool is_live(unsigned state){return state==DELAY||state==RUN||state==POSTZERO;}
-bool fin_bench_live(void){return __atomic_load_n(&live,__ATOMIC_ACQUIRE);}
+bool fin_bench_live(void){return fin_batch_live() || __atomic_load_n(&live,__ATOMIC_ACQUIRE);}
 static void set_state(unsigned s){t.state=s;__atomic_store_n(&live,is_live(s),__ATOMIC_RELEASE);}
 static esp_err_t persist(void){
     esp_err_t e=nvs_set_blob(nv,"ticket",&t,sizeof t);
@@ -125,7 +129,8 @@ static void terminal(unsigned s,const char *why){
     set_state(s);strlcpy(t.reason,why,sizeof t.reason);dirty=true;
 }
 void fin_bench_stopped_locked(const char *reason,bool ok){
-    if(!fin_bench_live())return;
+    if(fin_batch_live()){fin_batch_stopped(reason,ok);return;}
+    if(!is_live(t.state))return;
     t.stopped=esp_timer_get_time()/1000;
     if(ok && t.state==RUN && !strcmp(reason,"bench_dwell_complete")){
         set_state(POSTZERO);return;
@@ -140,6 +145,7 @@ static bool battery(const power_snapshot_t *p,uint64_t now){
 }
 const char *fin_bench_guard_locked(uint64_t now,const power_snapshot_t *p,
         const servo_group_snapshot_t *g,const motion_snapshot_t *m){
+    if(fin_batch_live())return fin_batch_guard(now,p,g,m);
     if(!fin_bench_live())return NULL;
     if(!battery(p,now)||g->external_supply_mode||!g->protection.enabled||g->protection.latched)
         return "bench_power_or_protection";
@@ -182,6 +188,7 @@ const char *fin_bench_guard_locked(uint64_t now,const power_snapshot_t *p,
 /* Three optically observable edges on the external LED; only the successful
    driver return supplies a clock anchor. The shore logger observes them separately. */
 int fin_bench_light(uint8_t rgb[3],uint8_t peak,char token[33]){
+    if(fin_batch_live())return fin_batch_light(rgb,peak,token);
     if(!fin_bench_live()||!servo_control_enter())return -1;
     int edge=-1;
     if(fin_bench_live()){
@@ -198,11 +205,13 @@ int fin_bench_light(uint8_t rgb[3],uint8_t peak,char token[33]){
     servo_control_leave();return edge;
 }
 void fin_bench_light_sent(int i,const char *token,uint64_t us){
+    if(fin_batch_live()){fin_batch_light_sent(i,token,us);return;}
     if(i<0||i>=3||!servo_control_enter())return;
     if(fin_bench_live() && !strcmp(token,t.charge) && !t.marks[i])t.marks[i]=us;
     servo_control_leave();
 }
 static void bench_step(void){
+        fin_batch_step();
         if(!servo_control_enter())return;
         uint64_t now=esp_timer_get_time()/1000;
         if(t.state==DELAY && now>=t.armed+1000ULL*t.delay_s){
@@ -284,6 +293,7 @@ static bool replay_bounds(const motion_config_t *cfg){
     return true;
 }
 static bool wave_handle(cJSON *o){
+    if(fin_batch_live())return false;
     control_snapshot_t ctrl;control_get(&ctrl);motion_snapshot_t m;servo_motion_get(&m);
     servo_test_snapshot_t servo;servo_test_get(&servo);
     char id[13];navigation_device_id(id);
@@ -332,6 +342,7 @@ static bool wave_handle(cJSON *o){
     return false;
 }
 static bool handle(cJSON *o){
+    if(fin_batch_live())return false;
     char id[13];navigation_device_id(id);
     const char *device=string(o,"device_id"),*op=string(o,"action"),*group=string(o,"group_id"),
         *charge=string(o,"charge_id"),*hash=string(o,"recipe_sha256");
@@ -510,6 +521,7 @@ static esp_err_t trace_http(httpd_req_t *r){
     free(rows);return json_response(r,out,ok);
 }
 esp_err_t fin_bench_register(httpd_handle_t server){
+    esp_err_t batch_err=fin_batch_register(server);if(batch_err!=ESP_OK)return batch_err;
     if(nvs_open("fin_bench_v1",NVS_READWRITE,&nv)!=ESP_OK)return ESP_FAIL;
     replay_clear();size_t n=sizeof t;esp_err_t e=nvs_get_blob(nv,"ticket",&t,&n);
     size_t old_size=(offsetof(ticket_t,wave_hash)+_Alignof(ticket_t)-1)/_Alignof(ticket_t)*_Alignof(ticket_t);

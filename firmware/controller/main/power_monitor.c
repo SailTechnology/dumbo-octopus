@@ -2,6 +2,7 @@
 #include "board_config.h"
 #include "board_i2c.h"
 #include "power_monitor.h"
+#include "fin_batch.h"
 #include "servo_test.h"
 #include "driver/i2c_master.h"
 #include "esp_adc/adc_oneshot.h"
@@ -203,7 +204,7 @@ static void power_battery_step(void)
     power_snapshot_t data={0};
     servo_test_snapshot_t servo;
     servo_test_get(&servo);
-    data.ina_poll_ms=!servo.enabled ? POWER_INA_IDLE_POLL_MS :
+    data.ina_poll_ms=!servo.enabled && !fin_batch_live() ? POWER_INA_IDLE_POLL_MS :
         servo.deadline_ms ? POWER_INA_PROBE_POLL_MS : POWER_INA_ACTIVE_POLL_MS;
     portENTER_CRITICAL(&s_lock);
     s_snapshot.ina_poll_ms=data.ina_poll_ms;

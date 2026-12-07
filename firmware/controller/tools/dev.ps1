@@ -22,9 +22,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Parameter generation failed' }
 if ($LASTEXITCODE -ne 0) { throw 'Command catalog generation failed' }
 
 # Keep authoritative sources in the repository; stage a real ASCII build directory.
-$aliasParent = 'H:\Temp\Codex\dumbo-controller'
+$aliasParent = 'H:\Temp\Codex\dumbo-controller-bench'
 $projectAlias = Join-Path $aliasParent 'source'
-$cacheRoot = 'H:\Cache\dumbo-controller'
+$cacheRoot = 'H:\Cache\dumbo-controller-bench'
 if (-not (Test-Path -LiteralPath 'H:\')) { throw 'AI Workshop H: is unavailable; no C: fallback.' }
 New-Item -ItemType Directory -Path $aliasParent, $cacheRoot -Force | Out-Null
 $aliasItem = Get-Item -LiteralPath $projectAlias -Force -ErrorAction SilentlyContinue

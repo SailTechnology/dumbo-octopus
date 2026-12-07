@@ -1053,7 +1053,7 @@ esp_err_t debug_console_start(void)
     /* Share the network core with Wi-Fi, away from the ADC sampler. */
     server.core_id = 0;
     server.max_open_sockets = 10;
-    server.max_uri_handlers = 69;
+    server.max_uri_handlers = 72;
     server.open_fn = low_latency_socket;
     server.lru_purge_enable = true;
     server.recv_wait_timeout = 3;

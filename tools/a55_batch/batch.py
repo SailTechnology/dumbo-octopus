@@ -1,0 +1,323 @@
+"""A55 四档、83组专用台架工具。默认离线；inspect/upload/arm/collect才联网。"""
+from __future__ import annotations
+import argparse
+import copy
+import csv
+import hashlib
+import json
+import math
+import shutil
+import sys
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+PROJECT = HERE.parents[1]
+LEGACY = PROJECT / '步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架'
+sys.path.insert(0, str(LEGACY))
+from a55_motion import evaluate, REF, FEATHER, JOINTS
+from campaign import digest, filehash, require, read
+from station import Shore
+from measure import close_config
+
+PLAN = HERE / 'plan_four_frequency.json'
+FRAME_COLUMNS = ['frame_index','time_us',*[f's{i}_us' for i in range(5)]]
+POWER_COLUMNS = ['observed_us','adc_sample_ms','pack_v','cell0_v','cell1_v','valid_mask',
+                 *[x for i in range(5) for x in (f's{i}_sample_ms',f's{i}_bus_v',f's{i}_current_a')]]
+EVENT_COLUMNS = ['observed_us','event_type','group','value','nominal_group_us']
+NOTES = {
+ 'C068':'180度侧相位抵消公式侧2的负号，两侧关节指令同号同相；不能仅凭指令推出空间鳍运动或力矩方向。仍保留在圆周相位轴。',
+ 'C069':'270度等价-90度；反号相位对照为C067的90度，不是C066的45度。',
+ 'C052':'顺桨激活1.1576751267605396秒（第2基拍）；有效窗2–5.333333333秒，即第4–8拍。',
+ 'C053':'顺桨激活1.1576751267605396秒（第2基拍）；有效窗2–5.333333333秒，即第4–8拍。'
+}
+
+def save(path, obj):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('x',encoding='utf-8') as f:
+        json.dump(obj,f,ensure_ascii=False,indent=2,allow_nan=False)
+        f.write('\n')
+
+def csv_write(path, columns, rows):
+    with Path(path).open('x',encoding='utf-8-sig',newline='') as f:
+        w=csv.writer(f);w.writerow(columns);w.writerows(rows)
+
+def output_dir(path):
+    path=Path(path).resolve()
+    require(path.drive.upper()=='H:','工作数据只写H盘')
+    path.mkdir(parents=True,exist_ok=False)
+    return path
+
+def default_config():
+    return {p['key']:p['default'] for p in read(PROJECT/'firmware/controller/config/parameters.json')['parameters']}
+
+def release_template():
+    return dict(schema='a55_batch_release_v1',mode='real',device_id=None,board_snapshot=None,
+        dt_ms=None,operator=None,hardware_ready=False,
+        setup=dict(fin_id='A55',wrist_state='entire_wrist_removed',support='H6',body='fixed_inverted',
+                   external_flow_m_s=0,immersion_mm=None,tank_dimensions_mm=None,water_temperature_C=None,
+                   fixture_reinstall_id=None,geometry_inventory_sha256=None),
+        supply=dict(mode='external_regulated',setpoint_v=None,lo_v=None,hi_v=None),
+        calibration={j:dict(channel=None,q_geometry_deg=None,pwm_us=None) for j in JOINTS},
+        actuator_limits=dict(angle_deg=None,speed_deg_s=None,accel_deg_s2=None,pwm_min_us=None,pwm_max_us=None),
+        evidence={k:dict(path=None,sha256=None) for k in ('joint_calibration','full_motion_envelope','supply_and_stop')},
+        sensor=dict(model=None,settings_record=None,same_clock_marker_verified=False))
+
+def synthetic_release(dt=20):
+    r=release_template();cfg=default_config()
+    cfg['channel']=[0,1,2,3];cfg['center_us']=[1500]*5;cfg['trim_us']=[0]*5
+    cfg['min_us']=[500]*5;cfg['max_us']=[2500]*5;cfg['pwm_half_span_us']=[1000]*4
+    cfg.update(stabilize=False,autonomous=False,inertial_assist=False,amplitude_us=0,twist_us=0)
+    r.update(mode='synthetic',device_id='SIMULATED_ONLY',dt_ms=dt,operator='OFFLINE_TEST',config=cfg)
+    r['supply'].update(setpoint_v=8.,lo_v=7.7,hi_v=8.3)
+    r['calibration']={j:dict(channel=i,q_geometry_deg=[-90.,0.,90.],pwm_us=[1000.,1500.,2000.]) for i,j in enumerate(JOINTS)}
+    r['actuator_limits']=dict(angle_deg=[90,60,90,60],speed_deg_s=[600]*4,accel_deg_s2=[8000]*4,pwm_min_us=[500]*5,pwm_max_us=[2500]*5)
+    return r
+
+def conditions(plan):
+    return {x['condition_id']:x for x in [*plan['conditions'],plan['static_control']]}
+
+def verify_plan(plan):
+    require(plan['condition_count']==73 and len(plan['conditions'])==73 and len(plan['sequence'])==83,'不是批准的原四档73/83计划')
+    require(plan['motion_source_sha256']==filehash(LEGACY/'a55_motion.py') and plan['reference_sha256']==filehash(REF),'冻结运动源/参考发生变化')
+    require([plan['sequence'][i]['condition_id'] for i in (81,82)]==['C001','Z000'],'末尾参考/静止基线不符')
+    hz={x['recipe']['law']['frequency_Hz'] for x in plan['conditions']}
+    require(hz=={.75,1.,1.25,1.5},'原四档丢失')
+
+def compile_condition(cond,r,cfg):
+    dt=r['dt_ms'];w=cond['timing'];end=w['stop_ack_earliest_s'];step=dt/1000
+    n=math.ceil(end/step-1e-10)+1;t=np.arange(n)*step
+    q=evaluate(cond['recipe'],t,end)
+    dense_t=np.linspace(0,end,math.ceil(end/.0025)+1);dense=evaluate(cond['recipe'],dense_t,end)
+    vel=np.gradient(dense,dense_t,axis=0);acc=np.gradient(vel,dense_t,axis=0)
+    peaks=[np.max(np.abs(x),axis=0) for x in (dense,vel,acc)]
+    lim=r['actuator_limits']
+    for key,peak in zip(('angle_deg','speed_deg_s','accel_deg_s2'),peaks):
+        limits=np.asarray(lim[key],dtype=float)
+        require(limits.shape==(4,) and np.all(np.isfinite(limits)) and np.all(limits>0) and np.all(peak<=limits+1e-6),f'{cond["condition_id"]}超过{key}，不能裁剪')
+    require(np.all(peaks[0]<=[90.000001,60.000001,90.000001,60.000001]) and max(peaks[1])<=600 and max(peaks[2])<=8000,'超出本批研究域')
+    centers=np.asarray(cfg['center_us'])+np.asarray(cfg['trim_us'])
+    require(centers.shape==(5,) and np.all(centers==np.rint(centers)) and len(set(cfg['channel']))==4,'板上中位/通道无效')
+    rows=np.tile(centers,(n,1)).astype(float)
+    for j,name in enumerate(JOINTS):
+        c=r['calibration'][name];ch=c['channel'];deg=np.asarray(c['q_geometry_deg'],float);pwm=np.asarray(c['pwm_us'],float)
+        require(ch==cfg['channel'][j] and 0<=ch<5 and len(deg)==len(pwm)>=3 and np.all(np.diff(deg)>0) and
+                (np.all(np.diff(pwm)>0) or np.all(np.diff(pwm)<0)),'需要逐轴实测单调标定')
+        require(np.all(np.isfinite(deg)) and np.all(np.isfinite(pwm)) and deg[0]<0<deg[-1],'标定包含非有限值或未覆盖零位')
+        require(abs(np.interp(0,deg,pwm)-centers[ch])<.01,'几何零位与板上中位不符')
+        require(dense[:,j].min()>=deg[0] and dense[:,j].max()<=deg[-1],'标定没有覆盖完整动作，禁止外推')
+        rows[:,ch]=np.interp(q[:,j],deg,pwm)
+    rows=np.rint(rows)
+    for j,ch in enumerate(cfg['channel']):
+        require(np.max(np.abs(rows[:,ch]-centers[ch]))<=cfg['pwm_half_span_us'][j],'超出板上逐轴行程')
+    require(np.all(rows>=np.asarray(lim['pwm_min_us'])) and np.all(rows<=np.asarray(lim['pwm_max_us'])) and
+            np.all(rows>=np.asarray(cfg['min_us'])) and np.all(rows<=np.asarray(cfg['max_us'])) and
+            np.all(rows>=0) and np.all(rows<=4096) and np.all(rows<dt*1000),'PWM越界')
+    require(np.array_equal(rows[0],centers) and np.array_equal(rows[-1],centers),'首末帧不是中位')
+    return rows.astype('<u2'),q,dict(sampled_only=True,wet_qualified=False,dt_s=.0025,
+                                   peaks={k:v.tolist() for k,v in zip(('q_deg','v_deg_s','a_deg_s2'),peaks)})
+
+def compile_batch(out,release,plan_path=PLAN,release_base=None):
+    p=read(plan_path);verify_plan(p);r=copy.deepcopy(release);dt=r['dt_ms']
+    require(dt in (5,10,20),'需要板上实际PWM周期5/10/20ms；不自动改载波')
+    evidence_files=[];snapshot=None
+    if r['mode']=='synthetic':cfg=copy.deepcopy(r['config'])
+    else:
+        require(r['mode']=='real' and release_base is not None,'模式无效')
+        snap=read((Path(release_base)/r['board_snapshot']).resolve());snapshot=snap;cfg=copy.deepcopy(snap['motion']['config'])
+        require(snap['batch']['device_id']==r['device_id'] and snap['batch']['dt_ms']==dt,'读回设备/周期不符')
+        require(snap['ota']['version']=='1.1.4-bench1-n8r8','快照不是专用测试固件')
+        r['board_snapshot']='board_snapshot.json'
+        for key,e in r['evidence'].items():
+            if not e.get('path'):continue
+            src=(Path(release_base)/e['path']).resolve();require(src.is_file() and filehash(src)==e['sha256'],'证据缺失或哈希不符: '+key)
+            name='evidence/'+key+src.suffix;evidence_files.append((src,name));e['path']=name
+    cfg.update(stabilize=False,autonomous=False,inertial_assist=False,amplitude_us=0,twist_us=0)
+    cmap=conditions(p);cache={};compiled=[];wave=[];commands=[];offset=0
+    for seq in p['sequence']:
+        cid=seq['condition_id'];cond=cmap[cid]
+        if cid not in cache:cache[cid]=compile_condition(cond,r,cfg)
+        rows,q,diag=cache[cid];w=cond['timing'];index=seq['run_index']-1
+        activation=1.1576751267605396 if cid in ('C052','C053') else 0.
+        group=dict(index=index,condition=int(cid[1:]),offset=offset,count=len(rows),
+                   begin_us=round(w['effective_start_s']*1e6),end_us=round(w['effective_end_s']*1e6),
+                   period_us=round((w['superperiod_s'] or 0)*1e6),activation_us=round(activation*1e6))
+        compiled.append(dict(**group,condition_id=cid,role=seq['role'],label=seq['label'],category=cond.get('category','Z'),
+                             recipe_sha256=digest(cond['recipe']),wave_sha256=hashlib.sha256(rows.tobytes()).hexdigest(),
+                             timing=w,diagnostic=diag,note=NOTES.get(cid,''),frequency_hz=cond['recipe']['law']['frequency_Hz']))
+        wave.append(rows)
+        commands.extend((offset+i,index+1,i*dt,*q[i]) for i in range(len(rows)))
+        offset+=len(rows)
+    require(offset<=160000,'超过固件波形容量，不能删帧')
+    data=np.concatenate(wave).astype('<u2').tobytes()
+    source_paths=[Path(__file__),HERE/'analysis.py',PLAN,LEGACY/'a55_motion.py',LEGACY/'campaign.py',LEGACY/'station.py',LEGACY/'measure.py',REF,FEATHER]
+    manifest=dict(schema='a55_batch_manifest_v1',mode=r['mode'],created=datetime.now(timezone.utc).isoformat(),
+        run_id=uuid.uuid4().hex,device_id=r['device_id'],firmware='1.1.4-bench1-n8r8',dt_ms=dt,count=offset,groups=compiled,
+        plan_sha256=filehash(plan_path),wave_sha256=hashlib.sha256(data).hexdigest(),calibration_sha256=digest(r['calibration']),
+        reference_sha256=filehash(REF),motion_source_sha256=filehash(LEGACY/'a55_motion.py'),release_sha256=digest(r),config=cfg,
+        geometry_inventory_sha256=r['setup'].get('geometry_inventory_sha256'),source_release_sha256=digest(release),
+        firmware_elf_sha256=snapshot['ota']['app_elf_sha256'] if snapshot else None,
+        sources={str(path.relative_to(PROJECT)):filehash(path) for path in source_paths},
+        command_feedback=False,planned_total_s_10s_prelude=p['planned_total_s'],
+        waveform_active_s=sum((g['count']-1)*dt/1000 for g in compiled),power_snapshot_interval_ms=100,
+        volatile_logs=True,tail='最后组停PWM后10秒仅测力尾段与同步，不再启动下一组')
+    root=output_dir(out);save(root/'manifest.json',manifest);save(root/'release.json',r)
+    if snapshot:save(root/'board_snapshot.json',snapshot)
+    for src,name in evidence_files:
+        target=root/name;target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(src,target)
+    shutil.copy2(plan_path,root/'plan.json');(root/'wave.u16le').write_bytes(data)
+    save(root/'notes.json',dict(claude_corrections=NOTES,reference_at_group=82,
+        five_cycles='同一次运行的连续5周期，不是5次独立重复',phase='指令周期，非实测机械相位',yaw='三轴力不直接给真实yaw力矩'))
+    csv_write(root/'command_angles.csv',['frame_index','group','nominal_ms',*JOINTS],commands)
+    csv_write(root/'execution.csv',['group','condition','role','label','hz','effective_start_s','effective_end_s','cycles','nominal_stop_s','note'],
+        ((g['index']+1,g['condition_id'],g['role'],g['label'],g['frequency_hz'],g['timing']['effective_start_s'],
+          g['timing']['effective_end_s'],g['timing']['cycles'],(g['count']-1)*dt/1000,g['note']) for g in compiled))
+    for path in source_paths:
+        target=root/'sources'/path.relative_to(PROJECT);target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(path,target)
+    return dict(root=str(root),groups=len(compiled),conditions=73,frames=offset,dt_ms=dt,mode=r['mode'],physical_experiment=False)
+
+def bundle(root):
+    root=Path(root);m=read(root/'manifest.json');r=read(root/'release.json')
+    require(m['schema']=='a55_batch_manifest_v1' and digest(r)==m['release_sha256'] and filehash(root/'wave.u16le')==m['wave_sha256'] and
+            filehash(root/'plan.json')==m['plan_sha256'],'封存包哈希不符')
+    return m,r
+
+def inspect(url,out):
+    api=Shore(url);result={k:api.request(path) for k,path in [('batch','/api/fin-batch'),('motion','/api/motion'),('control','/api/control'),('ota','/api/ota')]}
+    require(result['batch']['protocol']=='fin_batch_v1','未安装专用测试固件')
+    save(out,result);return result['batch']
+
+def api_packet(api,m,action,**kw):
+    # No POST retry. A lost ACK is an unknown outcome, not permission to start twice.
+    s=api.request('/api/fin-batch')
+    require(s['device_id']==m['device_id'] and s['protocol']=='fin_batch_v1','设备不符')
+    return api.request('/api/fin-batch',dict(device_id=s['device_id'],boot_id=s['boot_id'],
+        expected_revision=s['control_revision'],run_id=m['run_id'],action=action,**kw))
+
+def verify_ready(s,m,root):
+    require(s['run_id']==m['run_id'] and s['manifest_sha256']==filehash(Path(root)/'manifest.json') and s['wave_sha256']==m['wave_sha256'] and
+            s['sealed'] and s['received']==m['count'] and s['dt_ms']==m['dt_ms'] and s['loaded_groups']==len(m['groups']),'板端批次不符')
+    records=s.get('group_records',[])
+    require(len(records)==len(m['groups']),'未读回完整组表')
+    for row,g in zip(records,m['groups']):
+        require(row[:4]==[g['index']+1,g['condition'],g['offset'],g['count']] and
+                row[7:]==[g[k] for k in ('begin_us','end_us','period_us','activation_us')],'板端组表发生变化')
+    require(close_config(s['config'],m['config']),'板端安装/运动配置发生变化')
+
+def upload(root,url):
+    root=Path(root);m,r=bundle(root);require(m['mode']=='real','合成波形禁止联板')
+    api=Shore(url);s=api.request('/api/fin-batch');motion=api.request('/api/motion')
+    ota=api.request('/api/ota')
+    require(ota['version']==m['firmware'] and ota['app_elf_sha256']==m['firmware_elf_sha256'],'板上固件版本/ELF与编译时快照不符')
+    require(s['state'] in ('empty','archived') and s['device_id']==m['device_id'] and s['dt_ms']==m['dt_ms'],'板端未清账/身份/载波不符')
+    cfg=copy.deepcopy(motion['config']);cfg.update(stabilize=False,autonomous=False,inertial_assist=False,amplitude_us=0,twist_us=0)
+    require(close_config(cfg,m['config']),'板端配置与编译时不同；重新编译')
+    save(root/'upload_intent.json',dict(device_id=m['device_id'],boot_id=s['boot_id'],manifest_sha256=filehash(root/'manifest.json')))
+    api_packet(api,m,'begin',manifest_sha256=filehash(root/'manifest.json'),wave_sha256=m['wave_sha256'],dt_ms=m['dt_ms'],count=m['count'],groups=len(m['groups']))
+    for g in m['groups']:
+        api_packet(api,m,'group',**{k:g[k] for k in ('index','offset','count','condition','begin_us','end_us','period_us','activation_us')})
+    rows=np.frombuffer((root/'wave.u16le').read_bytes(),dtype='<u2').reshape(-1,5)
+    for off in range(0,len(rows),64):api_packet(api,m,'chunk',offset=off,rows=rows[off:off+64].tolist())
+    s=api_packet(api,m,'seal');verify_ready(s,m,root);save(root/'uploaded.json',s)
+    return dict(state=s['state'],allocated_bytes=s['allocated_bytes'],PWM_started=False)
+
+def hardware_check(root,r,m):
+    require(r['mode']=='real' and r['hardware_ready'] is True and r['operator'],'尚未完成实物标定、装夹及供电核对')
+    require(r['supply']['mode']=='external_regulated' and 3<=r['supply']['lo_v']<r['supply']['setpoint_v']<r['supply']['hi_v']<=12,'外部供电窗未确定')
+    require(r['setup']['fin_id']=='A55' and r['setup']['wrist_state']=='entire_wrist_removed' and r['setup']['support']=='H6','本批只限A55整腕拆除/H6')
+    require(r['setup']['geometry_inventory_sha256'] and r['setup']['immersion_mm'] and r['setup']['fixture_reinstall_id'],'装夹和几何身份缺失')
+    for key,e in r['evidence'].items():
+        require(e.get('path') and e.get('sha256'),'缺实物证据 '+key)
+        path=(Path(root)/e['path']).resolve()
+        require(path.is_file() and filehash(path)==e['sha256'],'实物证据哈希不符 '+key)
+
+def arm(root,url,delay):
+    root=Path(root);m,r=bundle(root);hardware_check(root,r,m);api=Shore(url)
+    s=api.request('/api/fin-batch');verify_ready(s,m,root)
+    require(s['state']=='ready' and s['boot_id']==read(root/'uploaded.json')['boot_id'],'板端不在本次上传的ready状态')
+    save(root/'arm_intent.json',dict(run_id=m['run_id'],boot_id=s['boot_id'],delay_s=delay,
+                                   at=datetime.now(timezone.utc).isoformat(),one_attempt_only=True))
+    s=api_packet(api,m,'arm',delay_s=delay,supply_lo_v=r['supply']['lo_v'],supply_hi_v=r['supply']['hi_v'])
+    save(root/'arm_ack.json',s);require(s['state']=='delay' and s['durable'],'没有取得ARM持久回执；禁止重发')
+    return dict(state=s['state'],run_id=m['run_id'],next='水下脱机执行。采集结束后保持供电，出水回收。')
+
+def collect(root,url):
+    root=Path(root);m,r=bundle(root);require(m['mode']=='real','合成包不能读真实设备')
+    api=Shore(url);s=api.request('/api/fin-batch')
+    require(s['device_id']==m['device_id'] and s['run_id']==m['run_id'] and s['wave_sha256']==m['wave_sha256'] and
+            s['state'] in ('complete','failed','archived'),'本批尚未结束或身份不符')
+    dest=root/'collected'
+    if dest.exists():
+        old=read(dest/'board.json')
+        stable=('device_id','boot_id','trial_boot','run_id','wave_sha256','manifest_sha256','frames','power_rows','event_rows','group_records','marker_us')
+        require(all(old[k]==s[k] for k in stable),'回收中板端数据发生变化；保留已有文件')
+    else:
+        dest=output_dir(dest);save(dest/'board.json',s)
+    require(s['trace_available'],'重启/断电使PSRAM数据丢失，保留失败票，不推测补齐')
+    for kind,key,columns in [('frames','frames',FRAME_COLUMNS),('power','power_rows',POWER_COLUMNS),('events','event_rows',EVENT_COLUMNS)]:
+        if (dest/(kind+'.csv')).exists():
+            with (dest/(kind+'.csv')).open(encoding='utf-8-sig',newline='') as f:
+                reader=csv.reader(f);require(next(reader)==columns and sum(1 for _ in reader)==s[key],'已回收文件不完整；保留并更名后再回收')
+            continue
+        rows=[]
+        for off in range(0,s[key],64):
+            page=api.request(f'/api/fin-batch-log?kind={kind}&offset={off}&count=64')
+            require(page['run_id']==m['run_id'] and page['boot_id']==s['boot_id'] and page['wave_sha256']==m['wave_sha256'] and
+                    page['offset']==off and page['total']==s[key] and len(page['rows'])==min(64,s[key]-off),'日志页身份/计数不符')
+            rows.extend(page['rows'])
+        csv_write(dest/(kind+'.csv'),columns,rows)
+    receipt=dict(run_id=m['run_id'],files={p.name:filehash(p) for p in dest.iterdir() if p.is_file() and p.name!='manifest.json'})
+    if (dest/'manifest.json').exists():require(read(dest/'manifest.json')==receipt,'回收文件已变化')
+    else:save(dest/'manifest.json',receipt)
+    return dict(state=s['state'],saved=str(dest),frames=s['frames'],archive='确认回收后用archive命令清账；不要先断电')
+
+def archive(root,url):
+    root=Path(root);m,r=bundle(root);require(m['mode']=='real','合成包不联板')
+    receipt=read(root/'collected/manifest.json')
+    require(receipt['run_id']==m['run_id'] and all(filehash(root/'collected'/name)==h for name,h in receipt['files'].items()),'完整回收文件未验真')
+    result=api_packet(Shore(url),m,'archive');save(root/'archive_ack.json',result);return result['state']
+
+def discard(root,url,reason):
+    root=Path(root);m,r=bundle(root);require(m['mode']=='real' and reason.strip(),'需要明确写下弃用原因')
+    api=Shore(url);s=api.request('/api/fin-batch')
+    require(s['run_id']==m['run_id'] and s['state'] in ('loading','ready','failed'),'只能弃用未开始或失败批次；完整数据先collect')
+    save(root/'discard_intent.json',dict(reason=reason,board=s))
+    result=api_packet(api,m,'archive');save(root/'discard_ack.json',result);return result['state']
+
+def main():
+    ap=argparse.ArgumentParser(description=__doc__);sp=ap.add_subparsers(dest='cmd',required=True)
+    for name in ('template','format-template','compile','demo-compile','inspect','upload','arm','collect','archive','discard','analyze'):
+        a=sp.add_parser(name)
+        if name in ('template','format-template','compile','demo-compile','inspect'):a.add_argument('--out',type=Path,required=True)
+        if name=='compile':a.add_argument('--release',type=Path,required=True)
+        if name=='demo-compile':a.add_argument('--dt-ms',type=int,choices=[5,10,20],default=20)
+        if name in ('upload','arm','collect','archive','discard','analyze'):a.add_argument('--root',type=Path,required=True)
+        if name in ('inspect','upload','arm','collect','archive','discard'):a.add_argument('--board',required=True)
+        if name=='discard':a.add_argument('--reason',required=True)
+        if name=='arm':a.add_argument('--delay',type=int,default=30)
+        if name=='analyze':
+            a.add_argument('--force',type=Path,required=True);a.add_argument('--format',type=Path,required=True);a.add_argument('--anchors',type=Path)
+    a=ap.parse_args()
+    if a.cmd=='template':save(a.out,release_template());return str(a.out)
+    if a.cmd=='format-template':
+        from analysis import format_template
+        save(a.out,format_template());return str(a.out)
+    if a.cmd=='compile':return compile_batch(a.out,read(a.release),release_base=a.release.parent)
+    if a.cmd=='demo-compile':return compile_batch(a.out,synthetic_release(a.dt_ms))
+    if a.cmd=='inspect':return inspect(a.board,a.out)
+    if a.cmd=='upload':return upload(a.root,a.board)
+    if a.cmd=='arm':return arm(a.root,a.board,a.delay)
+    if a.cmd=='collect':return collect(a.root,a.board)
+    if a.cmd=='archive':return archive(a.root,a.board)
+    if a.cmd=='discard':return discard(a.root,a.board,a.reason)
+    if a.cmd=='analyze':
+        from analysis import analyze_batch
+        return analyze_batch(a.root,a.force,a.format,a.anchors)
+
+if __name__=='__main__':
+    try:print(json.dumps(main(),ensure_ascii=False,indent=2,allow_nan=False))
+    except Exception as e:
+        print(f'未完成：{e}。如果已经发送ARM，不可重发；先读取板端状态。',file=sys.stderr);sys.exit(2)
