@@ -1150,6 +1150,76 @@
           "sha256": "397248fad434b953bb3a3c44eca5b35d9fbc05d23f3dfe2b0719c24602df58bd"
         }
       ]
+    },
+    {
+      "component": "controller",
+      "version": "0.6.0",
+      "source": "project/outputs/controller_optical_eye_bench_20261023_01/before_radar_fix",
+      "destination": "history/partial/controller/v0.6.0-8b58dc2f",
+      "scope": "partial_backup_not_buildable",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 290,
+          "sha256": "114f38a64c22944dacf554c30e708e0b18841b27d27043b39d926f58780c7021"
+        },
+        {
+          "path": "OPTICAL_EYE.md",
+          "bytes": 8664,
+          "sha256": "aa4fef1d1bb80bcbb91b6d3ff9e2de7b56dbf37fb08e340a92a419c5740eb6f3"
+        },
+        {
+          "path": "README.md",
+          "bytes": 16023,
+          "sha256": "72c8270b34ed85a535cd4752cdd9abfde0b83a092e7e50c5055f5739e0085175"
+        },
+        {
+          "path": "include/optical_eye.h",
+          "bytes": 1900,
+          "sha256": "550cd64188e306fcedc8623f2b3fd7fbd9bf64d7961e17345187f0504a0cf195"
+        },
+        {
+          "path": "main/debug_console.c",
+          "bytes": 48831,
+          "sha256": "df4fa26b620a0dcb560c45f85d06f984f9c7ee970a4679c6482202223c404174"
+        },
+        {
+          "path": "main/optical_eye.c",
+          "bytes": 18307,
+          "sha256": "7f5f9f611f64a14faad25424cb527c10275cb35f636c1ed03dc969f581d398f5"
+        },
+        {
+          "path": "main/optical_eye_http.c",
+          "bytes": 11636,
+          "sha256": "e0d8e3af931ddc3e88f1f2efb0e98530840677eb0e8ba50c44932f97f2cd4f99"
+        },
+        {
+          "path": "optical_eye_viewer/README.md",
+          "bytes": 2021,
+          "sha256": "3ddf60ed9ba888556d71fb6cb59a3508138bd673969e45f10c9661cae8bd9aee"
+        },
+        {
+          "path": "optical_eye_viewer/index.html",
+          "bytes": 25749,
+          "sha256": "81bcff299b512f55d0788d1c518c4eb68f1b4ed5200ad723c8d459f473b8ebe0"
+        },
+        {
+          "path": "optical_eye_viewer/start.cmd",
+          "bytes": 365,
+          "sha256": "b30099e1e40adef42f4e2c4bbafdc5eb998a66c99b61a051208b2592bc20d457"
+        },
+        {
+          "path": "optical_eye_viewer/viewer.py",
+          "bytes": 15909,
+          "sha256": "51f7eb35b5a2f4b1e4bd9223178331e1ea2c64f37540b38eb105fcdacebb7abc"
+        },
+        {
+          "path": "tests/test_optical_runtime.c",
+          "bytes": 9196,
+          "sha256": "df0601f03ec386c8360c21b7b3f31a25132b9f5e66ef4c1a13a6d09d52c99ef5"
+        }
+      ]
     }
   ]
 }

@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>光学眼 · 实时监视器</title>
+<style>
+:root{color-scheme:light;--ink:#162b3b;--muted:#647886;--line:#dce5e9;--surface:#fff;--bg:#edf2f4;--teal:#087b7c;--a:#d77c28;--b:#247bd1;--c:#0b9984;--d:#8d65c5}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif}button,input,select,a.button{font:inherit}button,select,a.button{border:1px solid #ccd8dd;border-radius:8px;background:#fff;color:var(--ink);padding:8px 12px;cursor:pointer}button:hover,a.button:hover{border-color:#7a9daa;background:#f4fafb}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #66bebc;outline-offset:2px}button.primary{background:var(--teal);border-color:var(--teal);color:white}button:disabled{opacity:.5;cursor:default}a.button{text-decoration:none;display:inline-block}input{border:1px solid #ccd8dd;border-radius:8px;padding:9px 12px;color:var(--ink);background:#fff;min-width:0}.mono,.number{font-family:"Cascadia Code","Consolas",monospace;font-variant-numeric:tabular-nums}.topbar{background:#142c3b;color:white;padding:20px 30px;display:flex;align-items:center;justify-content:space-between;gap:18px}.brand{display:flex;align-items:center;gap:14px}.eye-icon{width:46px;height:46px;flex:none;color:#7ad3c7}.eyebrow{font-size:10px;letter-spacing:2.5px;color:#94b5c2;font-weight:600}.brand h1{font-size:22px;line-height:1.3;letter-spacing:.5px;margin:3px 0 0;font-weight:650}.top-state{text-align:right}.connection{display:flex;align-items:center;justify-content:flex-end;gap:8px;font-weight:600;font-size:15px}.dot{width:8px;height:8px;border-radius:50%;background:#d8ab56}.dot.online{background:#70d5b6;box-shadow:0 0 0 4px #70d5b614}.dot.offline{background:#ec9280}.device{font-size:11px;color:#a7bec9;margin-top:5px}.shell{max-width:1500px;margin:auto;padding:22px 30px 26px}.toolbar{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:18px}.connection-form{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.field-label{font-size:12px;color:var(--muted);margin-right:2px}.connection-form input{width:190px}.actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.card{background:var(--surface);border:1px solid var(--line);border-radius:13px;box-shadow:0 2px 6px #173c4c03}.dashboard{display:grid;grid-template-columns:minmax(330px,.86fr) minmax(520px,1.65fr);gap:18px}.section-head{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:19px 21px 15px}.section-head h2{font-size:16px;margin:0;font-weight:650}.sub{color:var(--muted);font-size:12px;margin-top:4px}.tag{display:inline-flex;align-items:center;gap:6px;border-radius:5px;padding:3px 7px;background:#eef5f5;color:#317c79;font-size:11px;white-space:nowrap}.quadrant-wrap{padding:0 21px 17px}.orientation{display:flex;align-items:center;justify-content:space-between;color:var(--muted);font-size:11px;margin-bottom:10px}.quadrants{display:grid;grid-template-columns:1fr 1fr;gap:9px;position:relative}.quadrant{min-height:159px;border:1px solid var(--qline);background:var(--qbg);border-radius:10px;padding:15px 16px;position:relative;overflow:hidden}.quad-top{display:flex;align-items:center;justify-content:space-between;gap:8px}.quad-name{font-size:19px;font-weight:750;color:var(--qcolor)}.quad-channel{font-size:11px;color:#69808a}.quad-value{font-family:"Cascadia Code","Consolas",monospace;font-size:31px;font-weight:600;letter-spacing:-1.2px;margin:13px 0 1px;color:var(--ink);white-space:nowrap}.quad-unit{font-size:12px;letter-spacing:0;font-weight:400;color:var(--muted);margin-left:5px}.raw{font-size:11px;color:var(--muted)}.quad-bar{height:3px;background:var(--qcolor);opacity:.7;position:absolute;bottom:0;left:0;right:0}.qc{--qcolor:var(--c);--qbg:#f1faf7;--qline:#d1e9df}.qb{--qcolor:var(--b);--qbg:#f1f7fd;--qline:#d7e5f4}.qd{--qcolor:var(--d);--qbg:#f8f4fc;--qline:#e5dbf2}.qa{--qcolor:var(--a);--qbg:#fcf6ee;--qline:#eedec7}.pin-note{text-align:right;font-size:11px;color:#8a7967;margin:8px 2px 0}.pin-dot{display:inline-block;width:5px;height:5px;background:var(--a);border-radius:50%;margin:0 4px 2px 0}.notice{margin:0 21px 20px;padding:12px 13px;border-radius:8px;background:#fff7e9;border:1px solid #f0dfb9;color:#805e21;min-height:70px}.notice.good{background:#eff9f4;border-color:#cce7d8;color:#286f52}.notice.bad{background:#fff0ed;border-color:#f0d0c7;color:#8c4e3d}.notice strong{display:block;font-size:12px;margin-bottom:3px}.notice span{display:block;font-size:12px;line-height:1.6}.plot-card{display:flex;flex-direction:column;min-width:0}.plot-options{display:flex;align-items:center;gap:7px}.plot-options select{font-size:12px;padding:5px 8px}.legend{display:flex;align-items:center;gap:19px;padding:0 22px 5px;flex-wrap:wrap}.legend span{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}.legend i{display:inline-block;width:18px;height:3px;border-radius:2px;background:var(--color)}.plot-area{position:relative;min-height:290px;flex:1;margin:0 14px}#plot{width:100%;height:100%;display:block;min-height:290px}.plot-label{position:absolute;inset:35px 20px 45px 65px;display:flex;justify-content:center;align-items:center;text-align:center;pointer-events:none;color:#7b8f98;font-size:13px}.plot-label.hidden{display:none}.plot-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--muted);font-size:11px;padding:10px 22px 17px}.scale-note{color:#597789}.metric-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-top:18px}.metric{padding:15px 18px;min-width:0}.metric-name{font-size:12px;color:var(--muted)}.metric-value{font-family:"Cascadia Code","Consolas",monospace;font-size:23px;letter-spacing:-.6px;margin-top:5px;white-space:nowrap}.metric-value small{font:11px "Segoe UI","Microsoft YaHei",sans-serif;color:var(--muted);letter-spacing:0;margin-left:5px}.metric-detail{font-size:10px;color:var(--muted);margin-top:4px}.bottom{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;padding:15px 1px 0;color:var(--muted);font-size:11px}.bottom p{margin:2px 0}.bottom-right{text-align:right;flex:none}.pause-note{display:none;font-size:11px;color:#946a28;background:#fff0cc;border-radius:5px;padding:3px 7px}.paused .pause-note{display:inline-block}.paused .quad-value{opacity:.65}.form-error{color:#b04d35;font-size:12px;min-height:0;margin:-8px 0 10px}.form-error:empty{display:none}.status-error{color:#b2593e}.read-only{color:#8ed0c1;font-size:10px;letter-spacing:1px}.small-link{color:#467788;text-underline-offset:3px}.controls-note{margin:0 0 0 9px;color:var(--muted);font-size:11px}.export-count{display:none}@media(min-width:1500px){.shell{padding-top:28px}.plot-area,#plot{min-height:345px}.quadrant{min-height:180px}.quad-value{font-size:36px;margin-top:18px}}@media(max-width:1050px){.shell{padding:18px}.topbar{padding:18px}.dashboard{grid-template-columns:minmax(290px,.85fr) minmax(360px,1.15fr)}.section-head{padding:17px 16px 13px}.quadrant-wrap{padding:0 15px 15px}.notice{margin:0 15px 16px}.quad-value{font-size:26px}.quadrant{padding:12px;min-height:147px}.plot-options{gap:3px}.plot-options select{max-width:125px}.metric{padding:13px}.metric-value{font-size:20px}.actions{gap:5px}.toolbar{gap:10px}.field-label{display:none}}@media(max-width:800px){.toolbar{align-items:stretch;flex-direction:column;gap:12px}.actions{justify-content:space-between}.connection-form input{flex:1;width:140px}.connection-form select{max-width:140px}.dashboard{grid-template-columns:1fr}.metric-grid{grid-template-columns:repeat(3,1fr)}.quadrants{gap:10px}.quadrant{min-height:140px}.quad-value{font-size:32px}.plot-area,#plot{min-height:300px}.bottom{flex-direction:column;gap:8px}.bottom-right{text-align:left}.topbar{gap:9px}.brand h1{font-size:19px}.eye-icon{width:36px;height:36px}.device{font-size:10px}.eyebrow{font-size:9px;letter-spacing:1.2px}.connection{font-size:12px}.top-state{max-width:155px}}@media(max-width:450px){.shell{padding:12px}.topbar{padding:15px 12px}.brand{gap:8px}.brand h1{font-size:18px}.top-state .device{display:none}.metric-grid{grid-template-columns:repeat(2,1fr)}.plot-options select{max-width:110px}.plot-footer{flex-direction:column;align-items:flex-start}.connection-form{gap:5px}.connection-form input{width:120px}.section-head{gap:6px}.section-head h2{font-size:15px}.quad-value{font-size:29px}}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <svg class="eye-icon" viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M3 24s7-13 21-13 21 13 21 13-7 13-21 13S3 24 3 24Z" stroke="currentColor" stroke-width="1.8"/><circle cx="24" cy="24" r="9" stroke="currentColor" stroke-width="1.5"/><path d="M24 15v18M15 24h18" stroke="currentColor" stroke-width="1.2"/><circle cx="24" cy="24" r="2.3" fill="currentColor"/></svg>
+    <div><div class="eyebrow">DUMBO · OPTICAL EYE</div><h1>光学眼实时监视器</h1></div>
+  </div>
+  <div class="top-state"><div class="connection"><i class="dot" id="connection-dot"></i><span id="connection-label">正在连接</span></div><div class="device" id="device-info">PDA5927 · 四象限光电传感器</div></div>
+</header>
+<main class="shell">
+  <div class="toolbar">
+    <form class="connection-form" id="connect-form">
+      <label class="field-label" for="board-url">主板地址</label><input id="board-url" aria-label="主板 IP 地址" value="172.20.10.11" spellcheck="false" autocomplete="off">
+      <button class="primary" id="connect-button" type="submit">连接</button>
+      <select id="eye-select" aria-label="选择光学眼"><option value="0">眼板 0x44</option><option value="1">眼板 0x45</option></select>
+    </form>
+    <div class="actions"><span class="pause-note">画面暂停 · 后台继续采集</span><button id="pause" type="button">暂停画面</button><button id="clear" type="button">清空曲线</button><a class="button" id="export" href="/api/export.csv" download>保存 CSV ↓</a></div>
+  </div>
+  <div class="form-error" id="form-error" role="status"></div>
+  <div class="dashboard">
+    <section class="card">
+      <div class="section-head"><div><h2>四象限电压</h2><div class="sub">感光面朝向你，1 脚位于右下</div></div><select id="unit" aria-label="显示电压单位"><option value="mV">mV</option><option value="V">V</option></select></div>
+      <div class="quadrant-wrap">
+        <div class="orientation"><span>← 感光面左侧</span><span>感光面右侧 →</span></div>
+        <div class="quadrants">
+          <div class="quadrant qc" data-q="2"><div class="quad-top"><span class="quad-name">C</span><span class="quad-channel">CH3</span></div><div class="quad-value"><span id="value-2">—</span><span class="quad-unit">mV</span></div><div class="raw">ADC <span class="mono" id="raw-2">—</span></div><div class="quad-bar"></div></div>
+          <div class="quadrant qb" data-q="1"><div class="quad-top"><span class="quad-name">B</span><span class="quad-channel">CH0</span></div><div class="quad-value"><span id="value-1">—</span><span class="quad-unit">mV</span></div><div class="raw">ADC <span class="mono" id="raw-1">—</span></div><div class="quad-bar"></div></div>
+          <div class="quadrant qd" data-q="3"><div class="quad-top"><span class="quad-name">D</span><span class="quad-channel">CH2</span></div><div class="quad-value"><span id="value-3">—</span><span class="quad-unit">mV</span></div><div class="raw">ADC <span class="mono" id="raw-3">—</span></div><div class="quad-bar"></div></div>
+          <div class="quadrant qa" data-q="0"><div class="quad-top"><span class="quad-name">A</span><span class="quad-channel">CH1</span></div><div class="quad-value"><span id="value-0">—</span><span class="quad-unit">mV</span></div><div class="raw">ADC <span class="mono" id="raw-0">—</span></div><div class="quad-bar"></div></div>
+        </div><div class="pin-note"><i class="pin-dot"></i>PD1 · 1 脚参考</div>
+      </div>
+      <div class="notice" id="notice"><strong id="notice-title">等待实物数据</strong><span id="notice-body">请确认电脑和主板连接同一 Wi-Fi。</span></div>
+    </section>
+    <section class="card plot-card">
+      <div class="section-head"><div><h2>四路实时曲线</h2><div class="sub" id="chart-sub">保留主板的每一组完整采样</div></div><div class="plot-options"><select id="range" aria-label="曲线时间窗口"><option value="15">15 秒</option><option value="30" selected>30 秒</option><option value="60">60 秒</option></select><select id="scale" aria-label="纵轴范围"><option value="auto">自动纵轴</option><option value="fixed">固定 0–2.8 V</option></select></div></div>
+      <div class="legend"><span><i style="--color:var(--a)"></i>A · 右下</span><span><i style="--color:var(--b)"></i>B · 右上</span><span><i style="--color:var(--c)"></i>C · 左上</span><span><i style="--color:var(--d)"></i>D · 左下</span></div>
+      <div class="plot-area"><canvas id="plot" aria-label="四象限电压随时间变化的实时折线图"></canvas><div class="plot-label" id="plot-label">连接后显示实测曲线</div></div>
+      <div class="plot-footer"><span class="scale-note" id="scale-note">自动纵轴 · 微小变化会被放大</span><span id="plot-points">0 帧</span></div>
+    </section>
+  </div>
+  <div class="metric-grid">
+    <div class="card metric"><div class="metric-name">实际采样率</div><div class="metric-value"><span id="rate">—</span><small>帧/秒</small></div><div class="metric-detail">一帧包含 A / B / C / D</div></div>
+    <div class="card metric"><div class="metric-name">四路读取时间差</div><div class="metric-value"><span id="skew">—</span><small>ms</small></div><div class="metric-detail">依次采集，非同时曝光</div></div>
+    <div class="card metric"><div class="metric-name">CRC / I²C 错误</div><div class="metric-value" id="errors">— / —</div><div class="metric-detail" id="extra-errors">计数错误 — · 超时 —</div></div>
+    <div class="card metric"><div class="metric-name">电脑已接收</div><div class="metric-value"><span id="received">0</span><small>帧</small></div><div class="metric-detail" id="loss">缓存丢帧 0</div></div>
+    <div class="card metric"><div class="metric-name">可导出数据</div><div class="metric-value"><span id="cached-seconds">0.0</span><small>秒</small></div><div class="metric-detail" id="cached-frames">最近最多 10 分钟 · 0 帧</div></div>
+  </div>
+  <footer class="bottom"><div><p>遮住整个感光面，再移开或用弱光照亮，观察四路电压及曲线的变化。光照增强时，本板设计的输出电压下降。</p><p>电压使用名义 AVDD = <span id="avdd">2.8</span> V 换算；感光强度与角度需要进一步标定。<a class="small-link" id="board-link" href="http://172.20.10.11/" target="_blank" rel="noopener">打开主板校准页面 ↗</a></p></div><div class="bottom-right"><p>本机只读监视 · <span id="display-refresh">等待采样</span></p><p id="last-time">—</p></div></footer>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const colors = ['#d77c28','#247bd1','#0b9984','#8d65c5'];
+const channels = [1,0,3,2];
+let generation = 0, cursor = 0, live = null, rows = [[],[]], selected = 0;
+let paused = false, frozen = null, frozenRows = null, latestHost = performance.now(), lastFrameSeq = 0;
+let pollFailed = '', lastFetchAt = 0, initializedUrl = false;
+const canvas = $('plot'), ctx = canvas.getContext('2d');
+
+function fmt(value, digits=1){return Number.isFinite(value) ? value.toFixed(digits) : '—';}
+function eyeData(){return live?.eyes?.eyes?.[selected];}
+function currentFrame(){const list=rows[selected];return list.length?list[list.length-1]:null;}
+function isFresh(){const e=eyeData();return Boolean(live?.connected && e?.fresh && live.state_age_ms<2500 && live.frame_age_ms<2500 && !pollFailed && performance.now()-lastFetchAt<2500);}
+function setNotice(title,body,kind=''){ $('notice').className='notice '+kind;$('notice-title').textContent=title;$('notice-body').textContent=body; }
+
+function renderStatus(){
+  const e=eyeData(), connected=Boolean(live?.connected && !pollFailed && performance.now()-lastFetchAt<2500);
+  $('connection-dot').className='dot '+(connected?'online':'offline');
+  $('connection-label').textContent=connected?'主板已连接':live?'连接中断 · 自动重试':'正在连接';
+  $('device-info').textContent=live?.board?`${live.board.device_id} · ${live.board.version}`:'PDA5927 · 四象限光电传感器';
+  $('rate').textContent=isFresh()?fmt(e.frame_hz):'—';
+  $('skew').textContent=isFresh()?fmt(e.channel_skew_ms,2):'—';
+  $('errors').textContent=e?`${e.crc_errors} / ${e.io_errors}`:'— / —';
+  $('extra-errors').textContent=e?`计数错误 ${e.sequence_errors} · 超时 ${e.timeouts}`:'计数错误 — · 超时 —';
+  $('received').textContent=(live?.received||0).toLocaleString();
+  $('loss').textContent=`缓存丢帧 ${live?.lost||0}`+(live?.restarts?` · 重启 ${live.restarts}`:'');
+  $('loss').classList.toggle('status-error',Boolean(live?.lost));
+  $('cached-seconds').textContent=fmt(live?.cache_seconds||0);
+  $('cached-frames').textContent=`最近最多 10 分钟 · ${(live?.cached||0).toLocaleString()} 帧`;
+  $('avdd').textContent=fmt(live?.eyes?.nominal_avdd_v||2.8,1);
+  $('display-refresh').textContent=paused?'画面暂停，采集继续':isFresh()?'实时刷新':'等待有效数据';
+  if(!connected){setNotice('主板连接中断',pollFailed||live?.error||'正在尝试重新连接。检查主板供电、Wi-Fi 和地址。','bad');}
+  else if(!e?.online){setNotice('当前地址未连接眼板',`未识别到 0x${(0x44+selected).toString(16)}。只接一只眼板时，另一个地址离线属于正常情况。`);}
+  else if(!isFresh()){setNotice('眼板数据暂未更新','等待新的四象限采样，旧读数已隐藏。','bad');}
+  else {
+    const f=currentFrame();
+    const volts=f?.volts||e.voltage_abcd;
+    const low=volts.filter(v=>v<.05).length, high=volts.filter(v=>v>2.75).length;
+    if(low===4){setNotice('四路贴近 0 V · 需要遮光对比','请完全遮住感光面，观察电压能否回升；若遮光后仍贴近零点，需要检查模拟供电、参考电压和焊接。');}
+    else if(low||high){setNotice('部分通道接近电源轨',`${low} 路偏低、${high} 路偏高。调整光照并比较各通道；贴轨读数不能直接用于方向判断。`);}
+    else if(!e.calibration.dark_valid){setNotice('四路正在采样 · 暗态尚未标定','可以先观察遮光与照亮响应。完成接线检查后，在主板页面采集暗态零点。','good');}
+    else{setNotice('四路正在采样',e.angle_valid?'主板已输出标定方向，当前页面显示原始电压。':'暗态已标定，可继续检查光照响应与方向标定。','good');}
+  }
+}
+
+function renderValues(){
+  const f=paused?frozen:currentFrame();
+  const usable=paused?Boolean(f):isFresh()&&Boolean(f);
+  const unit=$('unit').value, factor=unit==='mV'?1000:1, digits=unit==='mV'?3:6;
+  for(let q=0;q<4;q++){$(`value-${q}`).textContent=usable?fmt(f.volts[q]*factor,digits):'—';$(`raw-${q}`).textContent=usable?f.raw[channels[q]].toLocaleString():'—';}
+  for(const node of document.querySelectorAll('.quad-unit'))node.textContent=unit;
+  $('last-time').textContent=usable?`主板采样时刻 ${(f.t_us/1e6).toFixed(3)} s · 帧 ${f.seq}`:'—';
+}
+
+function tickLabel(v,range){const a=Math.abs(range);return a<.01?v.toFixed(4):a<.1?v.toFixed(3):a<2?v.toFixed(2):a<20?v.toFixed(1):v.toFixed(0);}
+function draw(){
+  const box=canvas.getBoundingClientRect(), ratio=window.devicePixelRatio||1;
+  if(box.width<1||box.height<1)return;
+  const w=box.width,h=box.height;
+  if(canvas.width!==Math.round(w*ratio)||canvas.height!==Math.round(h*ratio)){canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio);}
+  ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,w,h);
+  const left=65,right=18,top=30,bottom=36,pw=w-left-right,ph=h-top-bottom;
+  const list=paused?(frozenRows||[]):rows[selected], windowS=Number($('range').value);
+  const last=list.length?list[list.length-1].t_us/1e6:0;
+  const displayDelay=paused?0:Math.min(2.6,(performance.now()-latestHost)/1000);
+  const end=last+displayDelay,begin=end-windowS;
+  const shown=list.filter(r=>r.t_us/1e6>=begin&&r.t_us/1e6<=end);
+  const factor=$('unit').value==='mV'?1000:1;
+  let ymin=0,ymax=(live?.eyes?.nominal_avdd_v||2.8)*factor;
+  if($('scale').value==='auto'&&shown.length){
+    ymin=Infinity;ymax=-Infinity;
+    for(const f of shown)for(const v of f.volts){ymin=Math.min(ymin,v*factor);ymax=Math.max(ymax,v*factor);}
+    const spread=Math.max(ymax-ymin,.0002*factor),middle=(ymin+ymax)/2;
+    ymin=middle-spread*.65;ymax=middle+spread*.65;
+  }
+  const span=ymax-ymin;
+  ctx.font='11px "Segoe UI", "Microsoft YaHei", sans-serif';ctx.lineWidth=1;
+  ctx.fillStyle='#6e8390';ctx.textAlign='left';ctx.fillText($('unit').value,left,15);
+  for(let i=0;i<=4;i++){
+    const y=top+ph*i/4;ctx.strokeStyle='#e9eff2';ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(w-right,y);ctx.stroke();
+    ctx.textAlign='right';ctx.fillStyle='#718592';ctx.fillText(tickLabel(ymax-span*i/4,span),left-10,y+4);
+  }
+  for(let i=0;i<=6;i++){
+    const x=left+pw*i/6;ctx.strokeStyle='#eff3f5';ctx.beginPath();ctx.moveTo(x,top);ctx.lineTo(x,h-bottom);ctx.stroke();
+    ctx.textAlign=i===0?'left':i===6?'right':'center';ctx.fillStyle='#718592';ctx.fillText(i===6?'现在':`${Math.round(-windowS+windowS*i/6)} s`,x,h-13);
+  }
+  ctx.save();ctx.beginPath();ctx.rect(left,top,pw,ph);ctx.clip();ctx.lineWidth=1.4;
+  if(!isFresh()&&!paused)ctx.globalAlpha=.35;
+  for(let q=0;q<4;q++){
+    ctx.strokeStyle=colors[q];ctx.beginPath();let previous=null;
+    for(const f of shown){const x=left+(f.t_us/1e6-begin)/windowS*pw,y=top+(ymax-f.volts[q]*factor)/span*ph;
+      if(previous===null||f.t_us-previous>300000)ctx.moveTo(x,y);else ctx.lineTo(x,y);previous=f.t_us;
+    }ctx.stroke();
+  }
+  ctx.restore();
+  $('plot-points').textContent=`${windowS} 秒窗口 · ${shown.length.toLocaleString()} 帧`;
+  $('scale-note').textContent=$('scale').value==='auto'?'自动纵轴 · 微小变化会被放大':`固定量程 · 0–${fmt(live?.eyes?.nominal_avdd_v||2.8,1)} V`;
+  const label=$('plot-label');label.classList.toggle('hidden',Boolean(shown.length&& (isFresh()||paused)));
+  label.textContent=paused?'画面已暂停':!live?.connected?'连接中断，等待新的实测数据':!eyeData()?.online?'此地址未连接眼板':shown.length?'采样暂停，旧曲线已淡化':'等待新的实测数据';
+}
+
+function ingest(data){
+  if(data.generation!==generation){generation=data.generation;rows=[[],[]];cursor=0;lastFrameSeq=0;paused=false;frozen=null;frozenRows=null;document.body.classList.remove('paused');$('pause').textContent='暂停画面';}
+  live=data;cursor=data.cursor;
+  for(const f of data.frames){const list=rows[f.eye];if(!list.length||f.seq>list[list.length-1].seq)list.push(f);}
+  for(const list of rows){if(list.length){const cutoff=list[list.length-1].t_us-65000000;while(list.length&&list[0].t_us<cutoff)list.shift();}}
+  const f=currentFrame();if(f&&f.seq!==lastFrameSeq){lastFrameSeq=f.seq;latestHost=performance.now();}
+  if(!initializedUrl){$('board-url').value=data.url.replace(/^http:\/\//,'');initializedUrl=true;}
+  $('board-link').href=data.url+'/';
+}
+
+async function poll(){
+  const begin=performance.now();
+  try{const response=await fetch(`/api/live?after=${cursor}&generation=${generation}`,{cache:'no-store',signal:AbortSignal.timeout(2500)});if(!response.ok)throw new Error(`本机服务 HTTP ${response.status}`);const data=await response.json();ingest(data);lastFetchAt=performance.now();pollFailed='';}
+  catch(error){pollFailed='电脑端服务暂未响应。请重新双击桌面的“光学眼实时监视器”。';}
+  renderStatus();renderValues();draw();setTimeout(poll,Math.max(50,200-(performance.now()-begin)));
+}
+
+$('connect-form').addEventListener('submit',async event=>{
+  event.preventDefault();$('connect-button').disabled=true;$('form-error').textContent='';
+  try{const response=await fetch('/api/connect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:$('board-url').value}),signal:AbortSignal.timeout(3000)});const data=await response.json();if(!response.ok)throw new Error(data.error||'连接失败');initializedUrl=false;}
+  catch(error){$('form-error').textContent=error.message;}
+  finally{$('connect-button').disabled=false;}
+});
+$('eye-select').addEventListener('change',()=>{selected=Number($('eye-select').value);lastFrameSeq=0;paused=false;frozen=null;frozenRows=null;document.body.classList.remove('paused');$('pause').textContent='暂停画面';latestHost=performance.now();renderStatus();renderValues();draw();});
+$('pause').addEventListener('click',()=>{paused=!paused;frozen=paused?currentFrame():null;frozenRows=paused?rows[selected].slice():null;document.body.classList.toggle('paused',paused);$('pause').textContent=paused?'继续画面':'暂停画面';renderStatus();renderValues();draw();});
+$('clear').addEventListener('click',()=>{rows=[[],[]];frozen=null;frozenRows=[];renderValues();draw();});
+for(const id of ['range','scale','unit'])$(id).addEventListener('change',()=>{renderValues();draw();});
+new ResizeObserver(draw).observe(canvas.parentElement);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){renderStatus();renderValues();draw();}});
+poll();
+</script>
+</body>
+</html>
