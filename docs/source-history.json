@@ -8355,6 +8355,51 @@
           "sha256": "8aab7471f028ecb14c74d60db91c1e2848671f4681c15e691b1ddc2c5749ba05"
         }
       ]
+    },
+    {
+      "component": "controller",
+      "version": "0.7.7",
+      "source": "project/outputs/servo_all_live_20261103/before/firmware/controller",
+      "destination": "history/partial/controller/v0.7.7-b477360d",
+      "scope": "partial_backup_not_buildable",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 300,
+          "sha256": "5520f4caad1e76d769936346935316e7591d4328d7aa334e96786d6e24941cc2"
+        },
+        {
+          "path": "include/servo_test.h",
+          "bytes": 2238,
+          "sha256": "5a0a2102bf2c42e116f52b7c43396641754bac5687c0d0661526fd6b6f3983ef"
+        },
+        {
+          "path": "main/CMakeLists.txt",
+          "bytes": 723,
+          "sha256": "cec8a4b9dc46a08938346adc5561aa18949a39e312104da6a53786b9223a1847"
+        },
+        {
+          "path": "main/debug_console.c",
+          "bytes": 60624,
+          "sha256": "088a97416bd3980e2b54b713329046ea27d64b04eb10e9a3627912cc85b26582"
+        },
+        {
+          "path": "main/motion_http.c",
+          "bytes": 10324,
+          "sha256": "3e9e6222db28a949ed7a776d483b7dfdae2bdb2ddf0db935d4f4c1b349d120cd"
+        },
+        {
+          "path": "main/servo_test.c",
+          "bytes": 20731,
+          "sha256": "1ce228f9d25d9fe29e5b6db833f8ea474e5f9011299b391bb14e840eb3e9f60c"
+        },
+        {
+          "path": "tests/test_servo_group_runtime.c",
+          "bytes": 9320,
+          "sha256": "8ec1546d77cc8e7acbdeff16d0b98820780fd3513d770467e65837c2f7e8ab16"
+        }
+      ]
     }
   ]
 }
