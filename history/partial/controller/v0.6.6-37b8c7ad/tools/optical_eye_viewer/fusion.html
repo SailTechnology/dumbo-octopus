@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>光学—惯性融合</title><link rel="stylesheet" href="/fusion.css"></head>
+<body><main>
+<header><div><p class="eyebrow">DUMBO · OPTICAL / INERTIAL</p><h1>光学—惯性融合</h1><p>IMU连续传播，可靠灯光方向校正；遮挡时显示预测及不确定度。</p></div><a href="/station" target="_top">双眼与信标校准地面站 ↗</a></header>
+<section class="card setup"><div><h2>装配与标定</h2><p id="installation">等待配置</p><p id="config-state" role="status">需要眼—IMU外参、各灯坐标、方向标定和初始状态。</p></div>
+<div class="actions"><label class="button">载入标定配置<input type="file" id="config-file" accept="application/json,.json" hidden></label><a class="button secondary" href="/api/fusion/example">下载配置模板</a></div>
+<label class="confirm"><input type="checkbox" id="initial-pose">启动时，实物位置、姿态及速度与配置中的初始状态一致。</label>
+<div class="actions"><button id="start" disabled>按当前初值启动融合</button><button id="stop" class="secondary" disabled>停止融合</button><span>断流或重启后须重新确认初值。</span></div><p class="error" id="error" role="alert" hidden></p></section>
+<section class="status-grid"><article class="card"><small>当前观测模式</small><strong id="mode">尚未启动</strong><p id="prediction">等待完整IMU数据流</p></article><article class="card"><small>IMU实际采样率</small><strong id="rate">—</strong><p id="stream">检查高频采集接口</p></article><article class="card"><small>最近光学校正距今</small><strong id="optical-age">—</strong><p id="clock">时间对齐状态待检查</p></article></section>
+<section class="card coordinates"><div><h2>融合位置</h2><p>配置定义的世界坐标，单位米；下面的σ为滤波模型估计。</p></div><div><small>X / m</small><strong id="x">—</strong><span id="sx">σ —</span></div><div><small>Y / m</small><strong id="y">—</strong><span id="sy">σ —</span></div><div><small>Z / m</small><strong id="z">—</strong><span id="sz">σ —</span></div></section>
+<section class="plots"><article class="card"><h2>X—Y 轨迹</h2><canvas id="xy" aria-label="世界坐标X Y融合轨迹"></canvas></article><article class="card"><h2>X—Z 轨迹</h2><canvas id="xz" aria-label="世界坐标X Z融合轨迹"></canvas></article></section>
+<p class="legend"><i></i>光学辅助 <i class="prediction"></i>IMU预测 · 视图自动缩放，平滑不代表精度</p>
+<section class="card record"><div><h2>联合原始记录</h2><p>先开始记录，再确认初态并启动融合；保存完整六轴IMU、四象限ADC及定位过程。未标定时也可记录原始数据。此按钮不启动LED或舵机。</p></div><div class="actions"><button id="record-start" disabled>记录30秒</button><button id="record-stop" class="secondary" disabled>结束并保存</button><a id="download" href="/api/fusion/export" hidden>下载本轮数据 ↓</a><span id="record-state">尚未记录</span></div></section>
+<details class="card"><summary>质量与诊断</summary><pre id="diagnostics">等待数据</pre></details>
+<footer>单灯方向不等于完整三维定位；丢光后误差会增长。当前估计器使用显式标定和初值，不会把名义双灯XYZ当作独立测量。记录可用于后续独立真值验证。</footer>
+</main><script src="/fusion.js"></script></body></html>
