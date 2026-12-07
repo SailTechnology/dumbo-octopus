@@ -1220,6 +1220,41 @@
           "sha256": "df0601f03ec386c8360c21b7b3f31a25132b9f5e66ef4c1a13a6d09d52c99ef5"
         }
       ]
+    },
+    {
+      "component": "controller",
+      "version": "0.6.1",
+      "source": "project/outputs/controller_optical_eye_bench_20261023_01/before_latency_diagnostics",
+      "destination": "history/partial/controller/v0.6.1-337363f7",
+      "scope": "partial_backup_not_buildable",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 290,
+          "sha256": "63a1688492d63ccbf83f59b75cd2c35185feb678c810ecf173a46475c2532c8c"
+        },
+        {
+          "path": "include/optical_eye.h",
+          "bytes": 2090,
+          "sha256": "54eab93841f271bb241834cc335aa786affa166751e53c7d2293057a8fd4eab3"
+        },
+        {
+          "path": "main/optical_eye.c",
+          "bytes": 19796,
+          "sha256": "b7ed8c0ce15a868364d9571b2cbf08b974657c6749f03f50a6bf768653f172ee"
+        },
+        {
+          "path": "main/optical_eye_http.c",
+          "bytes": 12246,
+          "sha256": "2cde37b012eec720ad46e6770080b9be43c43375509a2c2e1928b80848df6716"
+        },
+        {
+          "path": "tests/test_optical_runtime.c",
+          "bytes": 10090,
+          "sha256": "f12a5c654b09baefb3b038bcf47ae402c69c3b2daa451e9c67618e7fc0f3f8d9"
+        }
+      ]
     }
   ]
 }
