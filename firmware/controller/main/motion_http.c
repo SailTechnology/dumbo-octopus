@@ -44,6 +44,18 @@ static bool config_parse(cJSON *o, motion_config_t *c)
         if(!number(o,"frequency_slew_hz_s",&v))return false;
         c->frequency_slew_hz_s=(float)v;
     }
+    cJSON *autonomous=cJSON_GetObjectItemCaseSensitive(o,"autonomous");
+    if(autonomous && !cJSON_IsBool(autonomous))return false;
+    c->autonomous=cJSON_IsTrue(autonomous);
+    c->target_roll_deg=c->target_pitch_deg=0;
+    if(cJSON_HasObjectItem(o,"target_roll_deg")) {
+        if(!number(o,"target_roll_deg",&v))return false;
+        c->target_roll_deg=(float)v;
+    }
+    if(cJSON_HasObjectItem(o,"target_pitch_deg")) {
+        if(!number(o,"target_pitch_deg",&v))return false;
+        c->target_pitch_deg=(float)v;
+    }
     if(!array(o,"channel",channels,4)||!array(o,"direction",directions,4)||
        !array(o,"center_us",centers,5)||!array(o,"mount_deg",mount,3))return false;
     for(unsigned i=0;i<4;i++) {
@@ -67,6 +79,9 @@ static cJSON *config_json(const motion_config_t *c)
     CONFIG_FLOATS(WRITE_FLOAT)
 #undef WRITE_FLOAT
     cJSON_AddNumberToObject(o,"frequency_slew_hz_s",c->frequency_slew_hz_s);
+    cJSON_AddBoolToObject(o,"autonomous",c->autonomous);
+    cJSON_AddNumberToObject(o,"target_roll_deg",c->target_roll_deg);
+    cJSON_AddNumberToObject(o,"target_pitch_deg",c->target_pitch_deg);
     cJSON *channels=cJSON_AddArrayToObject(o,"channel"),*directions=cJSON_AddArrayToObject(o,"direction"),
           *centers=cJSON_AddArrayToObject(o,"center_us"),*mount=cJSON_AddArrayToObject(o,"mount_deg");
     for(unsigned i=0;i<4;i++) {
@@ -109,11 +124,14 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error)
     cJSON_AddBoolToObject(o,"depth_hold_available",false);
     cJSON_AddBoolToObject(o,"angle_feedback_available",false);
     cJSON_AddBoolToObject(o,"variable_frequency_available",true);
+    cJSON_AddBoolToObject(o,"autonomous_stabilize_available",true);
+    cJSON_AddBoolToObject(o,"attitude_targets_available",true);
+    cJSON_AddStringToObject(o,"link_policy",s.config.autonomous?"bounded_autonomous":"lease");
     cJSON_AddStringToObject(o,"angle_source","pwm_command_nominal_kinematics");
     cJSON_AddStringToObject(o,"reason",s.reason?s.reason:"idle");
     cJSON_AddNumberToObject(o,"session_id",s.session_id);
     cJSON_AddNumberToObject(o,"ticks",s.ticks);
-    cJSON_AddNumberToObject(o,"lease_ms",MOTION_LEASE_MS);
+    cJSON_AddNumberToObject(o,"lease_ms",s.config.autonomous?0:MOTION_LEASE_MS);
     cJSON_AddNumberToObject(o,"remaining_ms",s.active && s.end_ms>now?s.end_ms-now:0);
     cJSON_AddNumberToObject(o,"lease_remaining_ms",s.active && s.deadline_ms>now?s.deadline_ms-now:0);
     cJSON_AddNumberToObject(o,"pose_age_ms",now>=nav.updated_ms?now-nav.updated_ms:999999);
@@ -156,8 +174,10 @@ static esp_err_t motion_post(httpd_req_t *req)
                 motion_config_t c={0};
                 if(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o,"mapping_confirmed")) &&
                    config_parse(cJSON_GetObjectItemCaseSensitive(o,"config"),&c) &&
-                   (!c.stabilize || cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o,"attitude_confirmed"))))
-                    error=servo_motion_start(&c);
+                   (!c.stabilize || cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o,"attitude_confirmed")))) {
+                    if(!c.autonomous || cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o,"autonomous_confirmed")))
+                        error=servo_motion_start(&c);
+                }
             } else if(number(o,"session_id",&session) &&
                       session>=1 && session<=UINT32_MAX && session==floor(session)) {
                 if(!strcmp(action,"heartbeat"))error=servo_motion_refresh((uint32_t)session);

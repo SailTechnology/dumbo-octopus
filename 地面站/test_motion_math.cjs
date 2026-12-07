@@ -7,6 +7,8 @@ for(let scenario=0;scenario<6;scenario++){
   if(scenario===2)Object.assign(c,{amplitude_us:80,twist_us:60,bias_us:40,slew_us_s:60,center_us:[1550,1500,1500,1500,1500]});
   if(scenario===3){c.channel=[3,1,2,0];c.direction[1]=-1;c.frequency_hz=1.3;}
   if(scenario===5){c.frequency_hz=1.3;c.frequency_slew_hz_s=1;}
+  if(scenario===4){c.target_roll_deg=5;c.target_pitch_deg=-3;}
+  if(scenario===5){c.target_roll_deg=-4;c.target_pitch_deg=7;}
   const s=M.begin(c);
   for(let k=0;k<200;k++){
     if(scenario===4){if(k===20)M.setFrequency(s,1.5);if(k===90)M.setFrequency(s,.1);if(k===150)M.setFrequency(s,.603);}

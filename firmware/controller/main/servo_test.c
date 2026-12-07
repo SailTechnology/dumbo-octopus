@@ -368,8 +368,12 @@ esp_err_t servo_motion_refresh(uint32_t session_id)
     esp_err_t err=ESP_ERR_INVALID_STATE;
     if(s_motion.active && s_state.enabled && !s_state.locked_out &&
        session_id==s_motion.session_id) {
-        if(now>=s_motion.deadline_ms || now>=s_motion.end_ms)stop_locked("motion_lease_expired");
-        else { s_state.deadline_ms=s_motion.deadline_ms=now+MOTION_LEASE_MS; err=ESP_OK; }
+        if(now>=s_motion.end_ms)stop_locked("motion_complete");
+        else if(now>=s_motion.deadline_ms)stop_locked("motion_lease_expired");
+        else {
+            if(!s_motion.config.autonomous)s_state.deadline_ms=s_motion.deadline_ms=now+MOTION_LEASE_MS;
+            err=ESP_OK;
+        }
     }
     publish(); xSemaphoreGive(s_mutex); return err;
 }
@@ -383,8 +387,8 @@ esp_err_t servo_motion_set_frequency(uint32_t session_id, float target_hz)
     esp_err_t err=ESP_ERR_INVALID_STATE;
     if(s_motion.active && s_state.enabled && !s_state.locked_out &&
        session_id==s_motion.session_id) {
-        if(now>=s_motion.deadline_ms)stop_locked("motion_lease_expired");
-        else if(now>=s_motion.end_ms)stop_locked("motion_complete");
+        if(now>=s_motion.end_ms)stop_locked("motion_complete");
+        else if(now>=s_motion.deadline_ms)stop_locked("motion_lease_expired");
         else if(now<s_motion.updated_ms || now-s_motion.updated_ms>100)stop_locked("motion_timing_fault");
         else if(motion_set_frequency(&s_motion,target_hz))err=ESP_OK;
     }
@@ -428,7 +432,8 @@ static void servo_task(void *argument)
                 s_state.locked_out = true;
             }
         }
-        if (s_state.enabled && now >= s_state.deadline_ms) stop_locked("connection_timeout");
+        if (s_state.enabled && now >= s_state.deadline_ms)
+            stop_locked(s_motion.active && s_motion.config.autonomous ? "motion_complete" : "connection_timeout");
         if (s_motion.active && (nav.recording || nav.calibrating || nav.accel_calibrating)) stop_locked("motion_imu_busy");
         if (s_motion.active && now-s_motion.updated_ms>=20) {
             if (!motion_advance(&s_motion,now,motion_imu_fresh(&nav,now),nav.attitude_quaternion,nav.gyro_rps)) {

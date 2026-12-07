@@ -211,7 +211,44 @@ int main(void)
     motion_begin(&preview,&c,0,1);q[0]=1;q[1]=0;
     for(unsigned k=1;k<=200;k++){preview.deadline_ms=k*20+800;assert(motion_advance(&preview,k*20,true,q,g));for(unsigned i=0;i<5;i++)assert(preview.output_us[i]>=1400&&preview.output_us[i]<=1600);}
     puts("PASS motion generator: mapping/NaN validation, IMU age/tilt/axis transform, exclusive ownership, session lease, bounded slew, finite duration, current and OTA stop, no restart");
-    start();fresh(10);
+    c=motion_defaults();c.autonomous=true;
+    assert(servo_motion_start(&c)==ESP_ERR_INVALID_ARG);
+    c.stabilize=true;c.duration_s=2;test_nav.updated_ms=test_now;
+    assert(servo_motion_start(&c)==ESP_OK);
+    session=s_motion.session_id;saved_end=s_motion.end_ms;
+    assert(s_motion.deadline_ms==saved_end && s_state.deadline_ms==saved_end);
+    for(unsigned k=1;k<100;k++) {
+        fresh(20);test_nav.updated_ms=test_now;tick();assert(s_motion.active);
+        if(k==90)assert(servo_motion_refresh(session)==ESP_OK);
+        if(k%11==0)assert(servo_motion_set_frequency(session,k%2?.4f:.8f)==ESP_OK);
+        assert(s_motion.deadline_ms==saved_end && s_state.deadline_ms==saved_end);
+    }
+    fresh(20);test_nav.updated_ms=test_now;tick();all_stopped();assert(!strcmp(s_motion.reason,"motion_complete"));
+    assert(servo_motion_refresh(session)==ESP_ERR_INVALID_STATE);
+    assert(servo_motion_set_frequency(session,.5f)==ESP_ERR_INVALID_STATE);
+    /* Each protection also stops an explicitly link-independent trial. */
+    fresh(1);test_nav.updated_ms=test_now;assert(servo_motion_start(&c)==ESP_OK);
+    for(unsigned k=0;k<8;k++){fresh(20);tick();}
+    all_stopped();assert(!strcmp(s_motion.reason,"motion_imu_stale"));
+    fresh(1);test_nav.updated_ms=test_now;assert(servo_motion_start(&c)==ESP_OK);
+    fresh(20);test_nav.updated_ms=test_now;test_nav.attitude_quaternion[0]=cos(20*MOTION_PI/180);test_nav.attitude_quaternion[1]=sin(20*MOTION_PI/180);tick();
+    all_stopped();assert(!strcmp(s_motion.reason,"motion_tilt_limit"));
+    test_nav.attitude_quaternion[0]=1;test_nav.attitude_quaternion[1]=0;
+    fresh(1);test_nav.updated_ms=test_now;assert(servo_motion_start(&c)==ESP_OK);
+    fresh(10);test_power.channels[0].current_a=1.3f;tick();all_stopped();assert(!s_motion.active);reset();
+    fresh(1);test_nav.updated_ms=test_now;assert(servo_motion_start(&c)==ESP_OK);
+    servo_test_lock_out(true);all_stopped();assert(!s_motion.active);servo_test_lock_out(false);
+    fresh(1);test_nav.updated_ms=test_now;assert(servo_motion_start(&c)==ESP_OK);
+    servo_test_stop("manual_stop");all_stopped();assert(!s_motion.active);
+    /* Target errors drive both signs and vanish at the requested roll/pitch. */
+    c.target_roll_deg=10;c.target_pitch_deg=-5;
+    motion_begin(&preview,&c,0,1);q[0]=1;q[1]=q[2]=q[3]=0;g[0]=g[1]=g[2]=0;
+    assert(motion_advance(&preview,20,true,q,g));assert(preview.correction_us[0]>0 && preview.correction_us[1]<0);
+    double ra=10*MOTION_PI/360,pa=-5*MOTION_PI/360;
+    q[0]=cos(ra)*cos(pa);q[1]=sin(ra)*cos(pa);q[2]=cos(ra)*sin(pa);q[3]=-sin(ra)*sin(pa);
+    assert(motion_advance(&preview,40,true,q,g));assert(fabsf(preview.correction_us[0])<.001f && fabsf(preview.correction_us[1])<.001f);
+    puts("PASS bounded autonomous stabilize: runs without Wi-Fi heartbeat, fixed end time, no restart, attitude targets and all local safety exits");
+    fresh(1);test_nav.updated_ms=test_now;assert(servo_motion_start(&c)==ESP_OK);fresh(10);
     test_power.midpoint_v=3.59f;test_power.upper_cell_v=4.11f; /* total is healthy; one cell is not */
     tick();all_stopped();assert(sleep_called&&wake_disabled&&held_mask==31);
     assert(s_group.shutdown_requested&&s_group.protection.latched);

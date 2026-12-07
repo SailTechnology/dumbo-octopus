@@ -14,9 +14,10 @@
 #define MOTION_PULSE_MAX 1600
 
 typedef struct {
-    bool stabilize;
+    bool stabilize, autonomous;
     float frequency_hz, frequency_slew_hz_s, amplitude_us, twist_us, bias_us, yaw_rate_dps;
     float kp_roll, kd_roll, kp_pitch, kd_pitch, kd_yaw;
+    float target_roll_deg, target_pitch_deg;
     float slew_us_s, ramp_s, duration_s;
     /* Logical A1, B1, A2, B2 (saved CAD -Y side, then +Y side) -> physical S0..S3.
      * S4 remains at its configured center; no grasp motion is generated. */
@@ -56,6 +57,8 @@ static inline bool motion_range(float x, float lo, float hi)
 static inline bool motion_config_valid(const motion_config_t *c)
 {
     if (!c || !motion_range(c->frequency_hz,.1f,1.5f) ||
+        (c->autonomous && !c->stabilize) ||
+        !motion_range(c->target_roll_deg,-20,20) || !motion_range(c->target_pitch_deg,-20,20) ||
         !motion_range(c->frequency_slew_hz_s,.05f,1.0f) ||
         !motion_range(c->amplitude_us,0,80) || !motion_range(c->twist_us,0,60) ||
         !motion_range(c->bias_us,-40,40) || !motion_range(c->yaw_rate_dps,-30,30) ||
@@ -110,6 +113,7 @@ static inline void motion_begin(motion_snapshot_t *s, const motion_config_t *c,
     memset(s,0,sizeof(*s)); s->config=*c; s->active=true; s->session_id=session;
     s->started_ms=s->updated_ms=now; s->deadline_ms=now+MOTION_LEASE_MS;
     s->end_ms=now+(uint64_t)(c->duration_s*1000); s->reason="running";
+    if(c->autonomous)s->deadline_ms=s->end_ms; /* Explicit bounded water trial, never an infinite lease. */
     s->current_frequency_hz=c->frequency_hz;
     for(unsigned i=0;i<5;i++)s->output_us[i]=c->center_us[i];
 }
@@ -126,8 +130,8 @@ static inline bool motion_advance(motion_snapshot_t *s, uint64_t now,
 {
     if(!s->active)return false;
     const char *fault=NULL;
-    if(now>=s->deadline_ms)fault="motion_lease_expired";
-    else if(now>=s->end_ms)fault="motion_complete";
+    if(now>=s->end_ms)fault="motion_complete";
+    else if(now>=s->deadline_ms)fault="motion_lease_expired";
     else if(now<s->updated_ms || now-s->updated_ms>100)fault="motion_timing_fault";
     s->imu_valid=imu_fresh && motion_body(&s->config,q,gyro,s->body_rpy_deg,s->body_rate_dps);
     if(!fault && s->config.stabilize && !s->imu_valid)fault="motion_imu_stale";
@@ -150,8 +154,8 @@ static inline bool motion_advance(motion_snapshot_t *s, uint64_t now,
     s->saturated=false;
     float roll=0,pitch=0,yaw=0;
     if(c->stabilize) {
-        roll=-c->kp_roll*s->body_rpy_deg[0]-c->kd_roll*s->body_rate_dps[0];
-        pitch=-c->kp_pitch*s->body_rpy_deg[1]-c->kd_pitch*s->body_rate_dps[1];
+        roll=c->kp_roll*(c->target_roll_deg-s->body_rpy_deg[0])-c->kd_roll*s->body_rate_dps[0];
+        pitch=c->kp_pitch*(c->target_pitch_deg-s->body_rpy_deg[1])-c->kd_pitch*s->body_rate_dps[1];
         yaw=c->kd_yaw*(c->yaw_rate_dps-s->body_rate_dps[2]);
     }
     float correction[3]={roll,pitch,yaw};

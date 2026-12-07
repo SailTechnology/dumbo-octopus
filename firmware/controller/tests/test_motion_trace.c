@@ -9,6 +9,8 @@ int main(void)
         if(scenario==2){c.amplitude_us=80;c.twist_us=60;c.bias_us=40;c.slew_us_s=60;c.center_us[0]=1550;}
         if(scenario==3){c.channel[0]=3;c.channel[3]=0;c.direction[1]=-1;c.frequency_hz=1.3f;}
         if(scenario==5){c.frequency_hz=1.3f;c.frequency_slew_hz_s=1;}
+        if(scenario==4){c.target_roll_deg=5;c.target_pitch_deg=-3;}
+        if(scenario==5){c.target_roll_deg=-4;c.target_pitch_deg=7;}
         double a=10*MOTION_PI/360,b=-5*MOTION_PI/360;
         double q[4]={cos(a)*cos(b),sin(a)*cos(b),cos(a)*sin(b),-sin(a)*sin(b)};
         double gyro[3]={MOTION_PI/180,2*MOTION_PI/180,-3*MOTION_PI/180};

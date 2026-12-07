@@ -169,7 +169,7 @@ function updatePage(){if(!state)return;const s=state,t=s.telemetry||{},r=t.rpy||
 function refreshControls(){window.updateMotionControls?.();window.refreshPtkControls?.();const live=state?.source==='live',recording=state?.recording.active;if($('servo-read'))$('servo-read').disabled=!(state?.capabilities.ptk_servos||[4]).includes(selectedServo)||!live||!state?.capabilities.ptk_read||window.isPtkBusy?.()||state?.servo_live?.active;if($('ptk-action')){const cap=workspace?.capability?.actions||'';for(const option of $('ptk-action').options)option.disabled=option.value!=='block'&&!cap.includes(option.value);}if($('record-start'))$('record-start').disabled=recording||state?.source==='replay';if($('record-stop'))$('record-stop').disabled=!recording;if($('quick-record'))$('quick-record').disabled=recording||state?.source==='replay';const connected=state?.beacon?.connected;if($('capture-start'))$('capture-start').disabled=!connected||!state?.link.connected;document.querySelectorAll('[data-pending="true"]').forEach(el=>el.disabled=true);}
 
 function route(){let [target,sub]=location.hash.slice(1).split('/');
-  if(page==='motion')window.stopMotion?.().catch(e=>toast(e.message,true));
+  if(page==='motion')window.leaveMotionPage?.().catch(e=>toast(e.message,true));
   if(page==='engineering'){stopEngineeringPlayback();engineeringToken++;}
   if(target==='optics'){location.replace('#'+({beacon:'beacons',calibrate:'calibrate',fusion:'fusion',signal:'monitor'}[sub]||'monitor'));return;}
   if($('servo-form'))captureServoForm();if(page==='mission')captureMissionInputs();

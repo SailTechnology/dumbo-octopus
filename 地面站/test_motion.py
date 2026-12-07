@@ -47,6 +47,11 @@ class MotionTests(unittest.TestCase):
             with self.subTest(key=key, value=value):
                 c = defaults(); c[key] = value
                 with self.assertRaises(ValueError): validate(c)
+        for key,value in [('autonomous',1), ('autonomous',True), ('target_roll_deg',21),
+                          ('target_pitch_deg',float('nan')),('target_pitch_deg',-21)]:
+            with self.subTest(key=key,value=value):
+                c=defaults();c[key]=value
+                with self.assertRaises(ValueError):validate(c)
 
     def test_start_requires_mapping_and_attitude(self):
         self.app.source='live'
@@ -120,6 +125,43 @@ class MotionTests(unittest.TestCase):
         self.assertEqual(migrated.draft, {**legacy, 'frequency_slew_hz_s': .25})
         self.assertEqual(self.calls, [])
         with self.assertRaises(ValueError): validate(legacy)
+
+    def test_v071_draft_migration_never_enables_autonomy(self):
+        legacy=defaults()
+        for key in ('autonomous','target_roll_deg','target_pitch_deg'):del legacy[key]
+        legacy.update(stabilize=True, frequency_hz=.9, mount_deg=[1,2,3])
+        for old_frequency in (False,True):
+            if old_frequency:del legacy['frequency_slew_hz_s']
+            self.app.workspace.store.save('motion',legacy)
+            migrated=MotionLink(self.app).draft
+            self.assertEqual(migrated,{**defaults(),**legacy})
+            self.assertFalse(migrated['autonomous'])
+
+    def test_autonomous_start_needs_explicit_confirmation_and_capability(self):
+        self.app.source='live'
+        body=self.start_body();body['config'].update(autonomous=True,stabilize=True)
+        body['attitude_confirmed']=True
+        with self.assertRaises(ValueError):self.link.command(body)
+        self.assertEqual(self.calls,[])
+        body['autonomous_confirmed']=True
+        with self.assertRaises(RuntimeError):self.link.command(body)
+        self.assertTrue(all(c[2] is None for c in self.calls))
+        self.calls=[];self.reply['autonomous_stabilize_available']=True
+        self.link.command(body)
+        self.assertTrue(self.calls[-1][2]['autonomous_confirmed'])
+        self.assertTrue(self.calls[-1][2]['config']['autonomous'])
+        self.assertEqual(len(self.calls),2)
+
+    def test_nonzero_attitude_targets_reject_older_firmware(self):
+        self.app.source='live';body=self.start_body()
+        body['config'].update(stabilize=True,target_roll_deg=5,target_pitch_deg=-3)
+        body['attitude_confirmed']=True
+        with self.assertRaises(RuntimeError):self.link.command(body)
+        self.assertTrue(all(c[2] is None for c in self.calls))
+        self.reply['attitude_targets_available']=True
+        self.link.command(body)
+        self.assertEqual(self.calls[-1][2]['config']['target_roll_deg'],5)
+        self.assertEqual(self.calls[-1][2]['config']['target_pitch_deg'],-3)
 
     def test_frequency_only_sends_bounded_target_and_client_session(self):
         self.running_frequency()

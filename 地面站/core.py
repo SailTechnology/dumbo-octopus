@@ -14,7 +14,7 @@ import uuid
 from datetime import datetime, timezone
 
 APP_ID = 'dumbo-ground-station-v1'
-VERSION = '0.7.1'
+VERSION = '0.7.2'
 FIELDS = {
     'neutral': ('中位', '原厂值', 0, 65535),
     'min_angle': ('最小位置', '原厂值', 0, 65535),

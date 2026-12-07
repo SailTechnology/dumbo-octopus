@@ -7,11 +7,13 @@ import time
 LIMITS = {'frequency_hz': (.1, 1.5), 'frequency_slew_hz_s': (.05, 1), 'amplitude_us': (0, 80), 'twist_us': (0, 60),
           'bias_us': (-40, 40), 'yaw_rate_dps': (-30, 30), 'kp_roll': (-3, 3),
           'kd_roll': (-2, 2), 'kp_pitch': (-3, 3), 'kd_pitch': (-2, 2),
-          'kd_yaw': (-2, 2), 'slew_us_s': (10, 300), 'ramp_s': (1, 10), 'duration_s': (1, 60)}
+          'kd_yaw': (-2, 2), 'target_roll_deg': (-20, 20), 'target_pitch_deg': (-20, 20),
+          'slew_us_s': (10, 300), 'ramp_s': (1, 10), 'duration_s': (1, 60)}
 
 
 def defaults():
-    return dict(stabilize=False, frequency_hz=.5, frequency_slew_hz_s=.25, amplitude_us=20, twist_us=10,
+    return dict(stabilize=False, autonomous=False, target_roll_deg=0, target_pitch_deg=0,
+                frequency_hz=.5, frequency_slew_hz_s=.25, amplitude_us=20, twist_us=10,
                 bias_us=0, yaw_rate_dps=0, kp_roll=.8, kd_roll=.25, kp_pitch=.8,
                 kd_pitch=.25, kd_yaw=.25, slew_us_s=150, ramp_s=2, duration_s=15,
                 channel=[0, 1, 2, 3], direction=[1, 1, 1, 1],
@@ -27,6 +29,8 @@ def validate(data):
             raise ValueError(f'{key} 需要 {lo}～{hi} 范围的有限数值')
     if type(data['stabilize']) is not bool:
         raise ValueError('姿态辅助开关无效')
+    if type(data['autonomous']) is not bool or (data['autonomous'] and not data['stabilize']):
+        raise ValueError('入水限时自稳必须启用姿态控制')
     for key, length in [('channel', 4), ('direction', 4), ('center_us', 5), ('mount_deg', 3)]:
         if not isinstance(data[key], list) or len(data[key]) != length:
             raise ValueError(f'{key} 长度无效')
@@ -48,9 +52,12 @@ class MotionLink:
         self.received = 0
         self.error = ''
         saved = app.workspace.store.load('motion', defaults())
-        # Migrate only the known 0.7.0 schema; keep all saved calibration and mapping.
-        if isinstance(saved, dict) and set(saved) == set(defaults()) - {'frequency_slew_hz_s'}:
-            saved = {**saved, 'frequency_slew_hz_s': defaults()['frequency_slew_hz_s']}
+        # Migrate known older drafts without changing mapping or opting into autonomy.
+        new_fields = {'autonomous', 'target_roll_deg', 'target_pitch_deg'}
+        old_schemas = [set(defaults())-new_fields, set(defaults())-new_fields-{'frequency_slew_hz_s'},
+                       set(defaults())-{'frequency_slew_hz_s'}]
+        if isinstance(saved, dict) and set(saved) in old_schemas:
+            saved = {**defaults(), **saved}
         self.draft = validate(saved)
 
     def save(self, config):
@@ -105,13 +112,20 @@ class MotionLink:
                 raise ValueError('先核对通道、方向和中位')
             if config['stabilize'] and body.get('attitude_confirmed') is not True:
                 raise ValueError('先核对安装外参与姿态修正方向')
+            if config['autonomous'] and body.get('autonomous_confirmed') is not True:
+                raise ValueError('需明确确认入水限时自稳在失联和关闭页面后仍继续运行')
             # Fresh identity/boot binding; do not replace a stale client's boot ID.
             current = a.transport(monitor.url, '/api/motion', timeout=.6)
             self.accept(current, monitor)
             if type(body.get('boot_id')) is not int or body['boot_id'] != current.get('boot_id'):
                 raise RuntimeError('主板已重启或状态过期，请刷新后重新开始')
+            if config['autonomous'] and current.get('autonomous_stabilize_available') is not True:
+                raise RuntimeError('主板固件不支持入水限时自稳，请升级至 0.7.2')
+            if (config['target_roll_deg'] or config['target_pitch_deg']) and current.get('attitude_targets_available') is not True:
+                raise RuntimeError('主板固件不支持姿态目标角，请升级至 0.7.2')
             payload = {k: body[k] for k in ('action', 'boot_id', 'mapping_confirmed')}
             payload.update(config=config, attitude_confirmed=body.get('attitude_confirmed') is True)
+            payload['autonomous_confirmed'] = body.get('autonomous_confirmed') is True
         elif action in ('heartbeat', 'set_frequency'):
             if any(type(body.get(k)) is not int or not 0 < body[k] <= 0xffffffff for k in ('boot_id', 'session_id')):
                 raise ValueError('运动会话标识无效')
@@ -137,7 +151,8 @@ class MotionLink:
             raise RuntimeError('主板未接受运动命令')
         if action == 'start':
             self.save(config)
-            a.workspace.event('板载运动已开始', detail=f"会话 {result.get('session_id')}；限时 {config['duration_s']} 秒")
+            mode = '入水限时自稳' if config['autonomous'] else '通信续租试验'
+            a.workspace.event('板载运动已开始', detail=f"{mode}；会话 {result.get('session_id')}；限时 {config['duration_s']} 秒")
         elif action == 'stop':
             a.workspace.event('发生器与全部 PWM 已停止')
         elif action == 'set_frequency':
