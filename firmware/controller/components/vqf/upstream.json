@@ -1,0 +1,14 @@
+{
+  "url": "https://github.com/dlaidig/vqf",
+  "commit": "86ba56bdd3158b9b05f9f9fe5596866ba326438c",
+  "archive_sha256": "51c767bb143816c981b6a0e7dd1590bdc617501f4f075f6099ab4868617f1e54",
+  "local_changes": true,
+  "local_patches": [
+    {
+      "date": "2026-10-21",
+      "since_firmware": "0.4.8",
+      "description": "Compensated summation of gyro-bias updates using three vqf_real_t roundoff states. Reset on explicit bias changes, resetState and clipping. Filter model and gains unchanged.",
+      "evidence": "outputs/controller_navigation_20261020/advanced_algorithm_study/native_bias_compensation.json"
+    }
+  ]
+}

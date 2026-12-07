@@ -1,0 +1,7 @@
+idf_component_register(
+    SRCS "app_main.c" "board.c" "debug_console.c" "peripheral_probe.c" "status_led.c" "power_monitor.c" "navigation.cpp" "servo_test.c" "ota_update.c"
+    INCLUDE_DIRS "../include"
+    REQUIRES esp_driver_gpio esp_driver_spi esp_driver_i2c esp_driver_rmt esp_driver_ledc esp_timer esp_psram spi_flash esp_wifi esp_netif esp_event
+             esp_http_server nvs_flash json esp_app_format app_update mbedtls esp_adc esp_driver_usb_serial_jtag tdk_icm45686 vqf
+    EMBED_TXTFILES "web/index.html"
+)

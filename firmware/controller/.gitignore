@@ -1,0 +1,13 @@
+.pio/
+build/
+compile_commands.json
+sdkconfig
+sdkconfig.old
+sdkconfig.esp32s3_zero
+sdkconfig.esp32s3_zero.old
+sdkconfig.esp32s3_zero_n8r8
+sdkconfig.esp32s3_zero_n8r8.old
+hardware/*.log
+hardware/session.json
+__pycache__/
+*.local.h

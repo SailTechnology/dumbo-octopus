@@ -1,0 +1,217 @@
+{
+  "record_seconds": 60,
+  "static_pose_count": 19,
+  "move_duration_s": 1,
+  "initial_gravity_direction": [
+    0.0,
+    0.0,
+    1.0
+  ],
+  "moves": [
+    {
+      "pose_number": 2,
+      "move_cue_s": 3.0,
+      "body_axis": "Y",
+      "signed_angle_deg": 90.0,
+      "expected_gravity_direction": [
+        -1.0000000000000002,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "pose_number": 3,
+      "move_cue_s": 6.0,
+      "body_axis": "Z",
+      "signed_angle_deg": 90.0,
+      "expected_gravity_direction": [
+        0.0,
+        1.0000000000000004,
+        0.0
+      ]
+    },
+    {
+      "pose_number": 4,
+      "move_cue_s": 9.0,
+      "body_axis": "X",
+      "signed_angle_deg": 60.0,
+      "expected_gravity_direction": [
+        0.0,
+        0.5000000000000004,
+        -0.8660254037844389
+      ]
+    },
+    {
+      "pose_number": 5,
+      "move_cue_s": 12.0,
+      "body_axis": "X",
+      "signed_angle_deg": 90.0,
+      "expected_gravity_direction": [
+        0.0,
+        -0.8660254037844392,
+        -0.5000000000000006
+      ]
+    },
+    {
+      "pose_number": 6,
+      "move_cue_s": 15.0,
+      "body_axis": "X",
+      "signed_angle_deg": 90.0,
+      "expected_gravity_direction": [
+        0.0,
+        -0.5000000000000007,
+        0.8660254037844394
+      ]
+    },
+    {
+      "pose_number": 7,
+      "move_cue_s": 18.0,
+      "body_axis": "Y",
+      "signed_angle_deg": -90.0,
+      "expected_gravity_direction": [
+        0.8660254037844396,
+        -0.5000000000000008,
+        0.0
+      ]
+    },
+    {
+      "pose_number": 8,
+      "move_cue_s": 21.0,
+      "body_axis": "Z",
+      "signed_angle_deg": -90.0,
+      "expected_gravity_direction": [
+        0.5000000000000009,
+        0.8660254037844398,
+        0.0
+      ]
+    },
+    {
+      "pose_number": 9,
+      "move_cue_s": 24.0,
+      "body_axis": "X",
+      "signed_angle_deg": 60.0,
+      "expected_gravity_direction": [
+        0.5000000000000009,
+        0.4330127018922201,
+        -0.750000000000001
+      ]
+    },
+    {
+      "pose_number": 10,
+      "move_cue_s": 27.0,
+      "body_axis": "Z",
+      "signed_angle_deg": -90.0,
+      "expected_gravity_direction": [
+        -0.4330127018922202,
+        0.500000000000001,
+        -0.7500000000000012
+      ]
+    },
+    {
+      "pose_number": 11,
+      "move_cue_s": 30.0,
+      "body_axis": "X",
+      "signed_angle_deg": 90.0,
+      "expected_gravity_direction": [
+        -0.4330127018922203,
+        -0.7500000000000014,
+        -0.5000000000000011
+      ]
+    },
+    {
+      "pose_number": 12,
+      "move_cue_s": 33.0,
+      "body_axis": "Y",
+      "signed_angle_deg": -90.0,
+      "expected_gravity_direction": [
+        -0.5000000000000012,
+        -0.7500000000000017,
+        0.4330127018922204
+      ]
+    },
+    {
+      "pose_number": 13,
+      "move_cue_s": 36.0,
+      "body_axis": "X",
+      "signed_angle_deg": 90.0,
+      "expected_gravity_direction": [
+        -0.5000000000000013,
+        0.4330127018922205,
+        0.7500000000000019
+      ]
+    },
+    {
+      "pose_number": 14,
+      "move_cue_s": 39.0,
+      "body_axis": "Z",
+      "signed_angle_deg": 90.0,
+      "expected_gravity_direction": [
+        0.43301270189222063,
+        0.5000000000000014,
+        0.7500000000000021
+      ]
+    },
+    {
+      "pose_number": 15,
+      "move_cue_s": 42.0,
+      "body_axis": "Y",
+      "signed_angle_deg": -90.0,
+      "expected_gravity_direction": [
+        0.7500000000000023,
+        0.5000000000000016,
+        -0.43301270189222074
+      ]
+    },
+    {
+      "pose_number": 16,
+      "move_cue_s": 45.0,
+      "body_axis": "Z",
+      "signed_angle_deg": 90.0,
+      "expected_gravity_direction": [
+        0.5000000000000017,
+        -0.7500000000000026,
+        -0.43301270189222085
+      ]
+    },
+    {
+      "pose_number": 17,
+      "move_cue_s": 48.0,
+      "body_axis": "X",
+      "signed_angle_deg": -45.0,
+      "expected_gravity_direction": [
+        0.5000000000000017,
+        -0.224143868042014,
+        -0.8365163037378108
+      ]
+    },
+    {
+      "pose_number": 18,
+      "move_cue_s": 51.0,
+      "body_axis": "X",
+      "signed_angle_deg": 90.0,
+      "expected_gravity_direction": [
+        0.5000000000000018,
+        -0.836516303737811,
+        0.22414386804201406
+      ]
+    },
+    {
+      "pose_number": 19,
+      "move_cue_s": 54.0,
+      "body_axis": "Y",
+      "signed_angle_deg": 90.0,
+      "expected_gravity_direction": [
+        -0.2241438680420141,
+        -0.8365163037378113,
+        0.5000000000000019
+      ]
+    }
+  ],
+  "angles_and_directions_are_advisory_not_measurements": true,
+  "planned_targets_supplied_to_fitter": false,
+  "design_reference_sha256": "b6475c806bf3af6848b3ce09d9392b346227f00ffc50ca5459f06d6af1da8cdd",
+  "purpose": "Advisory pre-mission intrinsic-calibration movements; not known-angle measurements",
+  "coordinate_convention": "X/Y/Z are IMU coordinates; mechanical mapping must be verified before physical use",
+  "physical_protocol_validated": false,
+  "navigation_30s_10cm_validated": false
+}

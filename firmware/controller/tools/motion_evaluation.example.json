@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "description": "填写本次运行的固件、任务、记录编号和独立参考来源",
+  "evidence_kind": "physical",
+  "reference_point": "两路均转换到同一 IMU 原点；填写杆臂与轴系依据",
+  "runtime_conditions": "填写算法运行时的真实输入；本目标要求任务中纯六轴、无外部位置速度更新、无零速更新、无速度衰减",
+  "task_start_s": 0.0,
+  "duration_s": 30.0,
+  "limit_m": 0.1,
+  "comparison_error_bound_m": null,
+  "estimate": {
+    "csv": "inertial_60s.csv",
+    "time_column": "time_s",
+    "position_columns": ["px_m", "py_m", "pz_m"],
+    "max_gap_s": 0.005,
+    "clock_scale": 1.0,
+    "source_time_origin_s": 0.0,
+    "task_time_origin_s": 0.0,
+    "rotation_to_comparison": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+    "translation_to_comparison_m": [0.0, 0.0, 0.0],
+    "time_basis": "填写任务前独立同步证据；校正后 time_s 不重复乘固件时基比例",
+    "frame_basis": "填写任务前独立几何或姿态标定依据；模板单位矩阵不可直接视为实测"
+  },
+  "reference": {
+    "csv": "independent_reference.csv",
+    "time_column": "time_s",
+    "position_columns": ["px_m", "py_m", "pz_m"],
+    "max_gap_s": 0.02,
+    "clock_scale": 1.0,
+    "source_time_origin_s": 0.0,
+    "task_time_origin_s": 0.0,
+    "rotation_to_comparison": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+    "translation_to_comparison_m": [0.0, 0.0, 0.0],
+    "time_basis": "填写参考时钟与任务起点关系，禁止用任务位置误差拟合时间差",
+    "frame_basis": "填写参考系、同一参考点转换和精度依据"
+  }
+}

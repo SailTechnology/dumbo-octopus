@@ -1,0 +1,9 @@
+{
+  "schematic_pcb_net_pin_equal": true,
+  "net_count": 56,
+  "checked_groups": 17,
+  "no_servo_pg_on_gpio39": true,
+  "ina3221_second_chip_channel3_unconnected": true,
+  "pwm_starts_disabled": true,
+  "physical_board_validated": false
+}
