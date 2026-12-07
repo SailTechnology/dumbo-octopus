@@ -5145,6 +5145,56 @@
           }
         ]
       }
+    },
+    {
+      "component": "controller",
+      "version": "0.7.1",
+      "source": "local-evidence/小飞象章鱼仿生/stabilize_release_20261102/backup/firmware/controller",
+      "destination": "history/partial/controller/v0.7.1-ae932428",
+      "scope": "partial_backup_not_buildable",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": "AGENTS.md",
+          "bytes": 2382,
+          "sha256": "8edb6a71e5112e15409f303489ad361fece058dd64736b6fafb94fe9bdcb5e21"
+        },
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 300,
+          "sha256": "3e4b72db8c5cf8df1990046d4df557e555887a1146054423d927f4429619fac8"
+        },
+        {
+          "path": "include/motion_control.h",
+          "bytes": 8832,
+          "sha256": "c49291b2ed0676e175f27d38e789008874d038c5c1eda088d4c2e0965ed4e45a"
+        },
+        {
+          "path": "include/servo_test.h",
+          "bytes": 2241,
+          "sha256": "23ded4b50fec72b5004cf5e8ad826c987869004b2727259314360298fff29a83"
+        },
+        {
+          "path": "main/motion_http.c",
+          "bytes": 9433,
+          "sha256": "2a459b970081170f81eee5d5d252e7727185c87d4b9dd0308a3b20d1f50eb778"
+        },
+        {
+          "path": "main/servo_test.c",
+          "bytes": 21473,
+          "sha256": "cfc5a4db447e7410e57139b8886a22b98d13167e233d145a0d51e3e333256a84"
+        },
+        {
+          "path": "tests/test_motion_trace.c",
+          "bytes": 1628,
+          "sha256": "c03b2eb0d9237da1de6417fbaa3c8d54d85d42f3e17223310b02737d885cc55a"
+        },
+        {
+          "path": "tests/test_servo_group_runtime.c",
+          "bytes": 14692,
+          "sha256": "d4b50a2741c4400cf69edb56387a230ff9877b839b6ec1bb108a4186ac29a88d"
+        }
+      ]
     }
   ]
 }
