@@ -1805,6 +1805,51 @@
           "sha256": "9a4ef25c5f560b4d3932e6348c80d74b601f0b829ae4ea3c35b66a78a764a398"
         }
       ]
+    },
+    {
+      "component": "controller",
+      "version": "0.6.15",
+      "source": "local-evidence/小飞象章鱼仿生/servo_group_20261102/before/firmware/controller",
+      "destination": "history/partial/controller/v0.6.15-7d3dbfb8",
+      "scope": "partial_backup_not_buildable",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 302,
+          "sha256": "4941ab0575dda5d620f46ea5ab052c025626de7a9af91120750dab5b3d8486d8"
+        },
+        {
+          "path": "include/servo_test.h",
+          "bytes": 1172,
+          "sha256": "b75bb9010d38a211eac1ba264f1204aedbf0fc7b6a75de09fa163c244e229892"
+        },
+        {
+          "path": "main/debug_console.c",
+          "bytes": 52638,
+          "sha256": "cceb44f8a108caf0b0e39096bfb0e6f1ec2db85ccf010163fe6965efe2add0de"
+        },
+        {
+          "path": "main/servo_test.c",
+          "bytes": 7462,
+          "sha256": "bd19f30b4f1b98ecd382c0622c89f9b52242d8ebea16cf78b002e958abca1681"
+        },
+        {
+          "path": "platformio.ini",
+          "bytes": 874,
+          "sha256": "94864ae61cb69e8f2544eaa76760f1521ba408798318aa1d3c23d5891bc058dd"
+        },
+        {
+          "path": "tools/dev.ps1",
+          "bytes": 6883,
+          "sha256": "134467e0faa9e6f9c1b274011ef8ce5e74ec30fb5747110dac1f4c677d543d74"
+        },
+        {
+          "path": "tools/prepare_build.py",
+          "bytes": 2491,
+          "sha256": "79cfaa43bf86f1ebe47a97e6862f37d7ffaed66a8a3e4571ea746a477d5ab9ec"
+        }
+      ]
     }
   ]
 }
