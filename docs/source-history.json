@@ -8610,6 +8610,66 @@
           "sha256": "4e01d769201e8978c672454eaa8c99cb1158d910826ca24783dd2793c0a2254d"
         }
       ]
+    },
+    {
+      "component": "controller",
+      "version": "0.7.14",
+      "source": "project/outputs/eye_i2c_20261103/before/firmware/controller",
+      "destination": "history/partial/controller/v0.7.14-8a8e5679",
+      "scope": "partial_backup_not_buildable",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 302,
+          "sha256": "0e1ff73ee3f2cf5666f91225ba732e3486990c851f1e1a06448f70633f1f356e"
+        },
+        {
+          "path": "include/board_i2c.h",
+          "bytes": 200,
+          "sha256": "24197f88db739b8ca0d11d777d89235c16a9ae140a6ca9e528dc5815ec944869"
+        },
+        {
+          "path": "main/board_i2c.c",
+          "bytes": 530,
+          "sha256": "835a518886b57b53f5194398617f105b42e7a0cf36953b94f1607af9324a9206"
+        },
+        {
+          "path": "main/debug_console.c",
+          "bytes": 63177,
+          "sha256": "4badc5cb08cf118d7d38f652325fc9946de9ef89fbdf8586c0acb7aaa27138df"
+        },
+        {
+          "path": "main/optical_eye.c",
+          "bytes": 23182,
+          "sha256": "8ab4c89c6388e4d978e0080106f78b4e9905f921d23f0b35889530856aa05892"
+        },
+        {
+          "path": "main/optical_eye_http.c",
+          "bytes": 13680,
+          "sha256": "193dbb8609857807c187dc20c9c5847b6aaa3b3eebee12a308aadc1f24db9b1d"
+        },
+        {
+          "path": "main/power_monitor.c",
+          "bytes": 8669,
+          "sha256": "67bf4f5e1a1b8301e0089a844a44d42d88d16dce751df663f2352118dd5408a9"
+        },
+        {
+          "path": "tests/optical_sdk/test_sdk.h",
+          "bytes": 2421,
+          "sha256": "b0344ccd0373572e9315058960bec2a1b4794e8fca46a69402c45a021ceed457"
+        },
+        {
+          "path": "tests/test_optical_runtime.c",
+          "bytes": 12752,
+          "sha256": "066a4b2b526058b72c5784ea5e03717e578b42e0a0cae4bd88354e3ca97f193e"
+        },
+        {
+          "path": "tests/test_power_schedule.c",
+          "bytes": 6312,
+          "sha256": "0bd3ca64b36892737e01d3cb98183e4492aace42614c46e733d2e18ba93f4d03"
+        }
+      ]
     }
   ]
 }
