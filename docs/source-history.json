@@ -8455,6 +8455,46 @@
           "sha256": "55f5f01a88e12b0043370ac47e1eac53d787638760161d2c831127ca883df7be"
         }
       ]
+    },
+    {
+      "component": "controller",
+      "version": "0.7.9",
+      "source": "project/outputs/overcurrent_only_20261103/before/firmware/controller",
+      "destination": "history/partial/controller/v0.7.9-3e7714ae",
+      "scope": "partial_backup_not_buildable",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 300,
+          "sha256": "dee7a0a38f88ecfb689fdf542ea89105c76f2da15dfc5a94f4ac35ce5c1250b8"
+        },
+        {
+          "path": "include/servo_current_guard.h",
+          "bytes": 4556,
+          "sha256": "42f55909a7c04254a79adcf75b96e6ffd63cdd168a6f26cc91c654b31ef83304"
+        },
+        {
+          "path": "include/servo_test.h",
+          "bytes": 2769,
+          "sha256": "2b713621f4ef58aa27911882b9fc595ad3f9eed51163fdf3f6d0994c5b4b7ad8"
+        },
+        {
+          "path": "main/debug_console.c",
+          "bytes": 62555,
+          "sha256": "c60dc27d3069d168ff0f42827af7aa29e84d6d57b5a7b621a6b8725672206331"
+        },
+        {
+          "path": "main/servo_test.c",
+          "bytes": 23873,
+          "sha256": "267de3b33f5101e5c50e2ea8317b5ec12868e519ef4a76cd40b591034d1637db"
+        },
+        {
+          "path": "tests/test_servo_group_runtime.c",
+          "bytes": 11192,
+          "sha256": "28130ee9c4c7b2ece4298a38a6275c8e3db8865b9f3c17cd60338ce9288f6cff"
+        }
+      ]
     }
   ]
 }
