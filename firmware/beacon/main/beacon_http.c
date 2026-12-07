@@ -5,6 +5,7 @@
 #include "beacon_device.h"
 #include "beacon_protocol.h"
 #include "ota_update.h"
+#include "beacon_status_led.h"
 #include "cJSON.h"
 #include "esp_app_desc.h"
 #include "esp_timer.h"
@@ -51,6 +52,22 @@ static esp_err_t status_get(httpd_req_t *req)
         cJSON_AddBoolToObject(root, "timer_healthy", beacon_control_healthy());
         cJSON_AddBoolToObject(root, "boot_confirmed", ota_update_boot_confirmed());
         cJSON_AddBoolToObject(root, "ota_busy", ota_update_is_busy());
+        beacon_status_led_snapshot_t led;
+        beacon_status_led_get(&led);
+        cJSON *status = cJSON_AddObjectToObject(root, "status_leds");
+        cJSON_AddStringToObject(status, "state", led.state);
+        cJSON_AddTrueToObject(status, "enabled");
+        cJSON_AddNumberToObject(status, "onboard_gpio", BEACON_STATUS_LED_GPIO);
+        cJSON_AddStringToObject(status, "onboard_color_order", "RGB");
+        cJSON_AddNumberToObject(status, "max_brightness", BEACON_STATUS_LED_MAX_BRIGHTNESS);
+        cJSON_AddNumberToObject(status, "brightness_percent", 40);
+        cJSON_AddBoolToObject(status, "onboard_driver_ready", led.driver_ready);
+        cJSON_AddNumberToObject(status, "frames_sent", led.frames_sent);
+        cJSON_AddNumberToObject(status, "transmit_errors", led.transmit_errors);
+        cJSON_AddNumberToObject(status, "red", led.red);
+        cJSON_AddNumberToObject(status, "green", led.green);
+        cJSON_AddNumberToObject(status, "blue", led.blue);
+        cJSON_AddStringToObject(status, "last_error", esp_err_to_name(led.last_error));
     }
     return json_send(req, root);
 }

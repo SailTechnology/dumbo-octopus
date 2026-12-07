@@ -10530,6 +10530,201 @@
           "sha256": "e6de661adc7974cebec8cf81625424f71fff2c6da48bd5f85751990c4751f73b"
         }
       ]
+    },
+    {
+      "component": "beacon",
+      "version": "1.0.1",
+      "source": "project/firmware/beacon",
+      "scope": "source_snapshot",
+      "destination": "firmware/beacon",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": ".gitignore",
+          "bytes": 74,
+          "sha256": "df0428aaac1945fbd67d17626966597338a9db684acd8ddddab922f84b6b22b3"
+        },
+        {
+          "path": "AGENTS.md",
+          "bytes": 598,
+          "sha256": "f8d44ebe441ff8d4073786fa898fe6b79504e32a99015fcdbca835ffc6c40374"
+        },
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 292,
+          "sha256": "18df1592e84526f0a4f68bc6abf1ed8c3731d80d8bc52492ece1a635b431718d"
+        },
+        {
+          "path": "README.md",
+          "bytes": 10442,
+          "sha256": "844be09d00ce6ff1b8da303f35d6908385d99d4ffe7bc5dd6aa930261d1130ed"
+        },
+        {
+          "path": "boards/waveshare_esp32_s3_zero.json",
+          "bytes": 714,
+          "sha256": "b179792c5422aa6f27c87f17d0ac00a1d6681f994f3c2bb8f78fcfb9e441beed"
+        },
+        {
+          "path": "boards/waveshare_esp32_s3_zero_n8r8.json",
+          "bytes": 717,
+          "sha256": "4f7aec35ff1c6d1d9735c111a2d7c2a2cccfa07c09ad1eb6cc3f5e04ce38a1f1"
+        },
+        {
+          "path": "include/beacon_control.h",
+          "bytes": 561,
+          "sha256": "1e2d846ff53b701295f009bdef58c739046cba778af254f6736e1b230ea94f65"
+        },
+        {
+          "path": "include/beacon_core.h",
+          "bytes": 2078,
+          "sha256": "89aa0715c2f380856e8f76682c4e77421e8b574fcb3bdc30cff7290122ee854e"
+        },
+        {
+          "path": "include/beacon_device.h",
+          "bytes": 251,
+          "sha256": "cf5d10572b0e225ec8e0c7bd83409ced5538e08b1001753e262b21bfbcdf0234"
+        },
+        {
+          "path": "include/beacon_protocol.h",
+          "bytes": 305,
+          "sha256": "45ce9ede5e640a9fe864b85052a7aa5b88d3bdd3937b434769da6b7fe8da9954"
+        },
+        {
+          "path": "include/beacon_status_led.h",
+          "bytes": 473,
+          "sha256": "97896ac43959b74c875f0fd72ce283225cb760b05b8c99d8d49ef42508d014d7"
+        },
+        {
+          "path": "include/ota_update.h",
+          "bytes": 273,
+          "sha256": "bcacba9f26811feee3123217944df01cbdcf651b9a7bcfb0fa0373c240184f9d"
+        },
+        {
+          "path": "main/CMakeLists.txt",
+          "bytes": 492,
+          "sha256": "47f001ee0488147c41a59d96caeb24c611e4b1ac3844364b3b99f6d41ab8147c"
+        },
+        {
+          "path": "main/app_main.c",
+          "bytes": 771,
+          "sha256": "81f431f3b695eba06a3fba59b3c8e37ca79d4de958dfe381b5d4bf9ad0c9f0b2"
+        },
+        {
+          "path": "main/beacon_control.c",
+          "bytes": 5401,
+          "sha256": "1751c1e246d4fcd813fdcaab5ae26d9411736ed0fc6b1650932dd10638985882"
+        },
+        {
+          "path": "main/beacon_core.c",
+          "bytes": 5888,
+          "sha256": "7df664e552e740189306053001e8cfff539c1a48b325fda13766d4f7f3ff8481"
+        },
+        {
+          "path": "main/beacon_http.c",
+          "bytes": 10641,
+          "sha256": "7feb2a255f2793a7bebea4879c80279dde9d54b5b473698fb9337c6683c9b476"
+        },
+        {
+          "path": "main/beacon_network.c",
+          "bytes": 4378,
+          "sha256": "b9c9a128584b69b5147107d4476e75c4f07e0706a854aaea03a1fc2f86372da2"
+        },
+        {
+          "path": "main/beacon_protocol.c",
+          "bytes": 4521,
+          "sha256": "4d278af000d849c3b9fe16eb0e08c4a9d3e1027e9042887354c069479b134382"
+        },
+        {
+          "path": "main/beacon_status_led.c",
+          "bytes": 6416,
+          "sha256": "4ad75f0e268ffcba5eeff302bc95b9927190f1be560065f1ebf788b91acb5f31"
+        },
+        {
+          "path": "main/ota_update.c",
+          "bytes": 12451,
+          "sha256": "70e19fd5cb75f213689a3a76ee0a8afa571c0347f1b15f6655ad5b526fa22a40"
+        },
+        {
+          "path": "main/web/index.html",
+          "bytes": 7693,
+          "sha256": "7d8445c7cdacd2713daf1ab8ad3673e1aa74b37b7b79723d79f6ce3fba3432c4"
+        },
+        {
+          "path": "partitions_4mb_ota.csv",
+          "bytes": 226,
+          "sha256": "a4352331e9262b351d0115ad2a1b97e436bfb42d36c13da1d3646d7802aba485"
+        },
+        {
+          "path": "partitions_8mb_ota.csv",
+          "bytes": 226,
+          "sha256": "1616dce58f5d0f798925399c7f8fdc030a0b98cfc926c7a9237f61570729296e"
+        },
+        {
+          "path": "platformio.ini",
+          "bytes": 715,
+          "sha256": "18a3b6cae9947a940b89de5aa6fc8f90770fddd4eb597da49f74f90440fa15ff"
+        },
+        {
+          "path": "sdkconfig.defaults",
+          "bytes": 605,
+          "sha256": "8fd3112ddf112c030c6bc96b0ad1998a96e6ffc38247ca1dbffa1ae154b94e25"
+        },
+        {
+          "path": "sdkconfig.n8r8.defaults",
+          "bytes": 622,
+          "sha256": "75a209ae98cef9f504d4a3c64db9c1e8c04e397a1b8112c06135bf9ac6ea04d4"
+        },
+        {
+          "path": "tests/test_core.c",
+          "bytes": 10143,
+          "sha256": "2e50320ad0aed1d9c337a810bc138845c16d4f182f4e9295a04475ab56dbef25"
+        },
+        {
+          "path": "tests/test_ota_upload.py",
+          "bytes": 4148,
+          "sha256": "53f66f1753178cb95612ace73fcb90efb3e10940e37e39b8440675adfd0fc53f"
+        },
+        {
+          "path": "tests/test_web.cjs",
+          "bytes": 4266,
+          "sha256": "260ecd71deb78dc5f8a3bfe29266da9bcb3296e8dc8c034af0c09ea6ae4baf93"
+        },
+        {
+          "path": "tools/check_usb.py",
+          "bytes": 1491,
+          "sha256": "32323e61071677d95553dfdfdd1ada693cc68f257340573320eb9ae082bd78fa"
+        },
+        {
+          "path": "tools/dev.ps1",
+          "bytes": 3345,
+          "sha256": "62ee7f93a3f9932db42765f4f3c8398c2c46c9aac4730b359f6e1a201f015ede"
+        },
+        {
+          "path": "tools/ota_upload.py",
+          "bytes": 4049,
+          "sha256": "14dbf47444011be7b0a6dff788bea80e95beb631af5c29d0ce731ac72fb3d1eb"
+        },
+        {
+          "path": "tools/prepare_build.py",
+          "bytes": 2964,
+          "sha256": "197fed008c62b41f59979bb94ca2a06652dafba6b61af0d25f706a1c867c569e"
+        },
+        {
+          "path": "tools/run_host_tests.py",
+          "bytes": 4088,
+          "sha256": "312053402883b31b0bdd679dff2d9ce79539c6d1d2b356d2a7b21b1ce0b01030"
+        },
+        {
+          "path": "tools/verify_build.py",
+          "bytes": 4761,
+          "sha256": "fdabb09e1849891484d3b5ff0af2c7d4c6afd4bab57fa9229d4d132869c75c7c"
+        },
+        {
+          "path": "tools/verify_hardware.py",
+          "bytes": 2678,
+          "sha256": "e6de661adc7974cebec8cf81625424f71fff2c6da48bd5f85751990c4751f73b"
+        }
+      ]
     }
   ]
 }
