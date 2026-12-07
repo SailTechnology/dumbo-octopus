@@ -57,6 +57,36 @@ static jmp_buf task_finished;
 static bool direct_fail_once, pending_boot, imu_stale;
 static unsigned direct_calls, sampler_priority = 5;
 static uint64_t rom_busy_us;
+static bool link_lease, link_requested, link_ready;
+static uint32_t link_generation=40, link_raw_count, link_restore_acks, link_gap_count;
+static uint8_t link_counter_previous;
+static uint64_t link_last_raw_us;
+static const char *link_abort_reason;
+bool optical_link_busy(void) { return link_lease; }
+void optical_link_tick(uint64_t now) { (void)now; }
+bool optical_link_sampling_request(uint32_t *gen,uint8_t *eye,uint8_t *ch)
+{ if(!link_requested)return false;*gen=link_generation;*eye=1;*ch=2;return true; }
+void optical_link_sampler_ready(uint32_t gen,bool ready,const char *reason)
+{
+    assert(gen==link_generation && reason);link_ready=ready;
+    if(!ready) {
+        assert(devices[1].registers[1]==ADS122_REG1);
+        ++link_restore_acks;
+    }
+}
+void optical_link_abort(const char *reason)
+{ if(link_requested){link_requested=false;link_abort_reason=reason;} }
+void optical_link_raw(uint32_t gen,uint64_t us,int32_t raw,uint8_t counter,uint8_t flags)
+{
+    assert(gen==link_generation && link_ready && link_requested);
+    assert(devices[1].registers[1]==ADS122_REG1_CONTINUOUS && raw==devices[1].raw[2]);
+    if(link_raw_count) {
+        assert(us>link_last_raw_us);
+        if((uint8_t)(counter-link_counter_previous)!=1)assert(flags&1);
+    }
+    if(flags&1)++link_gap_count;
+    link_counter_previous=counter;link_last_raw_us=us;++link_raw_count;
+}
 
 bool pool_sample_live(void) { return recording; }
 void pool_sample_eye(const optical_frame_t *r,const optical_calibration_t *c)
@@ -198,9 +228,10 @@ esp_err_t board_i2c_probe(uint8_t address,int timeout)
 { (void)timeout;assert(address>=0x44 && address<=0x45);return devices[address-0x44].present?ESP_OK:ESP_ERR_NOT_FOUND; }
 static void settle(struct fake_device *d,int64_t at)
 {
-    if(d->converting && !d->frozen && at>=d->ready_at) {
+    while(d->converting && !d->frozen && at>=d->ready_at) {
         d->count+=d->wrong_count?2:1;d->latched_ch=d->pending_ch;d->latched_raw=d->raw[d->pending_ch];
-        d->ready=true;d->converting=false;
+        d->ready=true;d->converting=(d->registers[1]&8)!=0;
+        d->ready_at+=d->conversion_delay_us;
     }
 }
 static unsigned line_us(uint8_t address,unsigned clocks)
@@ -228,7 +259,6 @@ esp_err_t board_i2c_transmit(i2c_master_dev_handle_t d,uint8_t address,const uin
     } else if(bytes[0]==ADS122_RESET) {
         memset(d->registers,0,4);d->count=0;d->ready=d->converting=false;d->latched_raw=0;
     } else if(bytes[0]==ADS122_START) {
-        assert(!(d->registers[1]&8));
         d->pending_ch=(d->registers[0]>>4)-8;assert(d->pending_ch<4);
         d->ready_at=clock_us+d->conversion_delay_us;d->converting=true;d->ready=false;
     } else assert(false);
@@ -705,5 +735,45 @@ int main(int argc,char **argv)
     puts("PASS: timer/task startup cleanup, asynchronous dual ADC scheduling, periodic MUX audit, real-time backoff and notification blocking");
     puts("PASS: 24 arbitration fault positions, counter resync, CRC, duplicate/new/wrapped/skipped counter, timeout, unplug, fallback, isolated recovery");
     puts("PASS: OTA pause discards partial frames, 64-byte ABI, recording timestamps, ring loss, queue, NVS isolation/failure, capture cancellation");
+    /* Real continuous-mode production path; no fabricated quadrant frames,
+     * real counters, preserved protection bus slots and restore handshake. */
+    hw_timer_dropped=false;assert(power_monitor_start()==ESP_OK);normal_pair(false);run_for(30000);
+    recording=false;
+    for(unsigned i=0;i<2;i++)counts[i]=s_eyes[i].status.frames;
+    unsigned ina_before=ina_reads;
+    link_lease=link_requested=true;
+    run_for(1200000);
+    printf("LINK MODEL ready=%d running=%d samples=%u INA=%u reason=%s\n",link_ready,s_link_running,link_raw_count,ina_reads-ina_before,link_abort_reason?link_abort_reason:"none");
+    assert(link_ready && s_link_running && link_raw_count>300 && ina_reads>ina_before);
+    for(unsigned i=0;i<2;i++)assert(s_eyes[i].status.frames==counts[i]);
+    optical_command_t save={.kind=EYE_SAVE,.eye=1};
+    assert(optical_eye_command(&save)==ESP_ERR_INVALID_STATE);
+    process_command(&direct);assert(!s_direct_enabled && s_link_running);
+    devices[1].wrong_count=true;run_for(2000);devices[1].wrong_count=false;
+    assert(link_gap_count>0);
+    /* Stop while unplugged cannot acknowledge restoration or release data. */
+    link_requested=false;devices[1].present=false;
+    run_for(50000);assert(!link_ready || !s_link_running);
+    assert(link_restore_acks==0 && s_link_generation==link_generation);
+    devices[1].present=true;run_for(60000);
+    assert(link_restore_acks==1 && !s_link_generation && !s_link_running);
+    assert(!irq_wait_selected && sampler_priority==EYE_TASK_PRIORITY);
+    for(unsigned i=0;i<2;i++)assert(s_eyes[i].status.frames>counts[i]);
+    link_lease=false;
+    /* OTA and bus failure both abort then return to the standard ADC. */
+    for(unsigned scenario=0;scenario<3;scenario++) {
+        normal_pair(false);link_lease=link_requested=true;link_generation++;
+        link_raw_count=0;link_abort_reason=NULL;
+        unsigned acks=link_restore_acks;
+        run_for(10000);assert(s_link_running);
+        if(scenario==0)ota_busy=true;
+        else if(scenario==1)direct_fail_once=true;
+        else devices[1].frozen=true;
+        run_for(40000);
+        assert(link_abort_reason && !link_requested && !s_link_generation && link_restore_acks==acks+1);
+        ota_busy=false;devices[1].frozen=false;link_lease=false;
+        run_for(20000);
+    }
+    puts("PASS: continuous fixed MUX, counter wraps/gaps, no legacy frames, current monitoring, command exclusion, unplugged restore gate, OTA/I2C/stall abort");
     free(s_frames);return 0;
 }

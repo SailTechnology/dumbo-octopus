@@ -6,6 +6,7 @@
 #include "navigation.h"
 #include "cpu_load.h"
 #include "pool_sample.h"
+#include "optical_link.h"
 #include "strapdown.hpp"
 #include "motion_inertial.hpp"
 #include "navigation_attitude.hpp"
@@ -188,6 +189,7 @@ static void stream_frame(const navigation_snapshot_t &data, const ImuTimebase &t
     s_stream[(row.seq-1)%NAVIGATION_STREAM_CAPACITY] = row;
     portEXIT_CRITICAL(&s_stream_lock);
     if (pool_sample_live()) pool_sample_imu(&row);
+    optical_link_imu(&row);
 }
 
 void navigation_get_timebase_trace(navigation_timebase_trace_t *trace)

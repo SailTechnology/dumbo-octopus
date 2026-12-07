@@ -1,0 +1,68 @@
+"""Replay pages emitted by production C HTTP handlers through the real CLI."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+root = Path(__file__).resolve().parents[3]
+spec = importlib.util.spec_from_file_location("optical_link", root / "地面站" / "optical_link.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+fixture = Path(os.environ["OPTICAL_LINK_FIXTURE"])
+
+
+class ArchiveTest(unittest.TestCase):
+    def setUp(self):
+        self.original = mod.request
+        self.meta = json.loads((fixture / "status.json").read_text())
+        self.corrupt = False
+        def request(base, query=None, body=None):
+            self.assertIsNone(body)
+            if query is None: return json.dumps(self.meta).encode(), {}
+            self.assertEqual(query["device_id"], self.meta["device_id"])
+            part = query["part"]
+            data = (fixture / (part + ".bin")).read_bytes()
+            head = (fixture / (part + ".header")).read_text()
+            return data[:-1] if self.corrupt else data, {"X-Optical-Link-Page": head}
+        mod.request = request
+
+    def tearDown(self): mod.request = self.original
+
+    def test_production_pages_round_trip_and_archive_guard(self):
+        with tempfile.TemporaryDirectory(dir=fixture) as tmp:
+            run = mod.download("http://fake", Path(tmp))
+            self.assertEqual((run / "raw.bin").read_bytes(), (fixture / "raw.bin").read_bytes())
+            self.assertIn("1000000,123,1,2,1,7", (run / "raw.csv").read_text())
+            self.assertEqual((run / "packets.bin").stat().st_size, 0)
+            mod.verify_archive(run, self.meta)
+            (run / "raw.bin").write_bytes(b"tampered")
+            with self.assertRaises(ValueError): mod.verify_archive(run, self.meta)
+            altered = dict(self.meta, boot_id=18)
+            with self.assertRaises(ValueError): mod.verify_archive(run, altered)
+
+    def test_bad_page_length_rejected(self):
+        self.corrupt = True
+        with tempfile.TemporaryDirectory(dir=fixture) as tmp, self.assertRaises(ValueError):
+            mod.download("http://fake", Path(tmp))
+
+    def test_full_60_second_production_pages_and_decoded_packet(self):
+        meta = json.loads((fixture / "full-status.json").read_text())
+        def from_c(base, query=None, body=None):
+            self.assertIsNone(body)
+            if query is None: return json.dumps(meta).encode(), {}
+            stem = f"full-{query['part']}-{query['offset']}"
+            return (fixture / (stem + ".bin")).read_bytes(), {"X-Optical-Link-Page": (fixture / (stem + ".header")).read_text()}
+        mod.request = from_c
+        with tempfile.TemporaryDirectory(dir=fixture) as tmp:
+            run = mod.download("http://fake", Path(tmp))
+            mod.verify_archive(run, meta)
+            self.assertEqual((run / "raw.bin").stat().st_size, 126000 * 16)
+            self.assertEqual((run / "imu.bin").stat().st_size, 50880 * 96)
+            self.assertEqual((run / "depth.bin").stat().st_size, 3000 * 32)
+            self.assertEqual(meta["packets_count"], 1)
+            self.assertIn("65000,123.4,543.2,13,1,", (run / "packets.csv").read_text())
+
+
+if __name__ == "__main__": unittest.main()

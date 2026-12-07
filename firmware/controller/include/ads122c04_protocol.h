@@ -15,6 +15,8 @@
 /* 2000 SPS ADC setting, turbo, SINGLE SHOT, AVDD reference, temperature off.
  * This is NOT the effective per-quadrant rate. AVDD is nominally 2.8 V. */
 #define ADS122_REG1 0xd4
+/* SBAS751B 8.4.2.2 / Table 20: CM=1, followed by START/SYNC. */
+#define ADS122_REG1_CONTINUOUS (ADS122_REG1 | 0x08)
 #define ADS122_CRC_ENABLED 0
 #define ADS122_REG2 (ADS122_CRC_ENABLED ? 0x60 : 0x40)
 #define ADS122_REG3 0x00

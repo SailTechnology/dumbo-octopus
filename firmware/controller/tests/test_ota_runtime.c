@@ -73,6 +73,8 @@ typedef struct { bool recording, calibrating, accel_calibrating; } navigation_sn
 static void navigation_get(navigation_snapshot_t *s) { memset(s,0,sizeof(*s)); }
 static void navigation_device_id(char id[13]) { memcpy(id,"abcdef123456",13); }
 static void servo_test_lock_out(bool b) { (void)b; }
+static bool optical_busy;
+static bool optical_link_busy(void) { return optical_busy; }
 typedef int mbedtls_sha256_context;
 static void mbedtls_sha256_init(mbedtls_sha256_context *c) { *c=0; }
 static void mbedtls_sha256_free(mbedtls_sha256_context *c) { (void)c; }
@@ -80,14 +82,15 @@ static int mbedtls_sha256_starts(mbedtls_sha256_context *c,int n) { return 0; }
 static int mbedtls_sha256_update(mbedtls_sha256_context *c,const void *d,size_t n) { return 0; }
 static int mbedtls_sha256_finish(mbedtls_sha256_context *c,uint8_t *d) { memset(d,0,32); return 0; }
 typedef void *httpd_handle_t;
-typedef struct { const char *auth,*device; size_t content_len; int status; char response[2048]; } httpd_req_t;
+typedef struct { const char *auth,*device,*type,*hash; size_t content_len; int status; char response[2048]; } httpd_req_t;
 typedef struct { const char *uri; int method; int (*handler)(httpd_req_t *); } httpd_uri_t;
 enum { HTTP_GET, HTTP_POST, HTTPD_400_BAD_REQUEST=400, HTTPD_401_UNAUTHORIZED=401, HTTPD_500_INTERNAL_SERVER_ERROR=500 };
 static size_t httpd_req_get_hdr_value_len(httpd_req_t *r,const char *k)
 { const char *v=!strcmp(k,"Authorization")?r->auth:r->device; return v?strlen(v):0; }
 static int httpd_req_get_hdr_value_str(httpd_req_t *r,const char *k,char *out,size_t n)
-{ const char *v=!strcmp(k,"Authorization")?r->auth:r->device; if (!v||strlen(v)>=n)return ESP_FAIL; strcpy(out,v); return ESP_OK; }
-static int httpd_req_recv(httpd_req_t *r,char *b,size_t n) { return -1; }
+{ const char *v=!strcmp(k,"Authorization")?r->auth:!strcmp(k,"Content-Type")?r->type:!strcmp(k,"X-Firmware-SHA256")?r->hash:r->device; if (!v||strlen(v)>=n)return ESP_FAIL; strcpy(out,v); return ESP_OK; }
+static unsigned body_reads;
+static int httpd_req_recv(httpd_req_t *r,char *b,size_t n) { ++body_reads;return -1; }
 static int httpd_resp_set_type(httpd_req_t *r,const char *s) { return ESP_OK; }
 static int httpd_resp_set_hdr(httpd_req_t *r,const char *k,const char *v) { return ESP_OK; }
 static int httpd_resp_set_status(httpd_req_t *r,const char *s) { r->status=atoi(s); return ESP_OK; }
@@ -147,6 +150,13 @@ int main(void)
     ota_update_boot_check(true);
     assert(restart_calls==1);
     puts("PASS OTA reboot: independent heartbeat when timer callback is lost, one reboot claim, failed scheduling disarmed");
+    fresh(ESP_OTA_IMG_VALID);
+    optical_busy=true;body_reads=0;
+    r=(httpd_req_t){.auth="Bearer " DUMBO_OTA_TOKEN,.device="abcdef123456",.type="application/octet-stream",
+        .hash="0000000000000000000000000000000000000000000000000000000000000000",.content_len=PREFIX_SIZE,.status=200};
+    assert(ota_post(&r)==ESP_OK && r.status==409 && body_reads==0 && !s_busy);
+    optical_busy=false;
+    puts("PASS OTA rejects retained optical session before reading or writing firmware");
     puts("PASS production OTA: VALID offline boot; HTTP credential/identity/core/IP guards; 90s independent timeout; late/failed confirmation never VALID; watchdog allocation failure rolls back");
     return 0;
 }

@@ -12,7 +12,7 @@ a = p.parse_args()
 root = Path(__file__).resolve().parents[1]
 out = a.output.resolve()
 stubs = out / 'sdk'
-for name in ('board_config.h', 'servo_test.h', 'navigation.h', 'esp_err.h', 'esp_http_server.h',
+for name in ('board_config.h', 'servo_test.h', 'navigation.h', 'optical_link.h', 'esp_err.h', 'esp_http_server.h',
              'esp_app_desc.h', 'esp_app_format.h', 'esp_log.h', 'esp_ota_ops.h', 'esp_system.h',
              'esp_timer.h', 'esp_wifi.h', 'esp_netif.h', 'mbedtls/sha256.h',
              'freertos/FreeRTOS.h', 'freertos/semphr.h'):

@@ -205,6 +205,10 @@ esp_err_t i2c_master_receive(i2c_master_dev_handle_t value,
 }
 const char *esp_err_to_name(esp_err_t err) { (void)err; return "test"; }
 bool pool_sample_live(void){return false;}
+static bool optical_busy;
+bool optical_link_busy(void){return optical_busy;}
+void optical_link_depth(uint64_t t,uint32_t s,int32_t p,int32_t c,uint32_t d1,uint32_t d2)
+{(void)t;(void)s;(void)p;(void)c;(void)d1;(void)d2;}
 void pool_sample_depth(uint64_t us,uint32_t seq,int32_t pa,int32_t temp,uint32_t d1,uint32_t d2){
     (void)us;(void)seq;(void)pa;(void)temp;(void)d1;(void)d2;
 }
@@ -287,6 +291,9 @@ int main(void) {
     assert(read_sample(c, generation) == ESP_OK);
   }
   uint32_t before_bad = sample_count;
+  optical_busy=true;
+  assert(depth_configure(&c)==ESP_ERR_INVALID_STATE && depth_zero()==ESP_ERR_INVALID_STATE);
+  optical_busy=false;
   zero_on = expect_d2;
   assert(read_sample(c, generation) == ESP_ERR_INVALID_RESPONSE);
   assert(sample_count == before_bad && last_error_stage == DEPTH_STAGE_D2_READ);

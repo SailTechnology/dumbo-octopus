@@ -6,6 +6,7 @@
 #include "esp_heap_caps.h"
 #include "navigation.h"
 #include "pool_sample.h"
+#include "optical_link.h"
 #include "power_monitor.h"
 #include "sample_timer.h"
 #include "servo_test.h"
@@ -71,6 +72,12 @@ static uint32_t s_sampler_command_id, s_direct_fallbacks;
 static const char *s_sampler_result = "standard";
 static unsigned s_audit_eye;
 static int64_t s_last_borrow_us;
+/* Owned by this worker only. A nonzero generation includes ADC restoration;
+ * a frozen record cannot release its arena until restoration is acknowledged. */
+static uint32_t s_link_generation;
+static uint8_t s_link_eye, s_link_channel, s_link_counter, s_link_audit;
+static bool s_link_touched, s_link_running;
+static int64_t s_link_next_us, s_link_last_us, s_link_audit_us, s_link_publish_us;
 
 typedef struct {
     i2c_master_dev_handle_t device;
@@ -161,7 +168,7 @@ esp_err_t optical_eye_command(optical_command_t *command)
     if (!command || command->eye >= OPTICAL_EYE_COUNT || command->kind < EYE_DARK || command->kind > EYE_SAMPLER ||
         !isfinite(command->x_deg) || !isfinite(command->y_deg) || fabs(command->x_deg) > 60 || fabs(command->y_deg) > 60)
         return ESP_ERR_INVALID_ARG;
-    if (!s_commands || ota_update_is_busy()) return ESP_ERR_INVALID_STATE;
+    if (!s_commands || ota_update_is_busy() || optical_link_busy()) return ESP_ERR_INVALID_STATE;
     /* Called by the one HTTP server task. Queue has bounded backpressure. */
     command->id = ++s_command_seq;
     return xQueueSend(s_commands, command, 0) == pdTRUE ? ESP_OK : ESP_ERR_INVALID_STATE;
@@ -538,6 +545,13 @@ static void sampler_command(const optical_command_t *cmd)
 
 static void process_command(const optical_command_t *cmd)
 {
+    /* A queued request can predate a concurrent link start. Check again on
+     * the sole ADC owner before any calibration/NVS or sampler operation. */
+    if (optical_link_busy()) {
+        s_eyes[cmd->eye].status.message = "optical_link_busy";
+        s_sampler_result = "optical_link_busy";
+        return;
+    }
     if (cmd->kind == EYE_SAMPLER) {
         if (!ota_update_is_busy()) sampler_command(cmd);
         return;
@@ -748,7 +762,7 @@ static esp_err_t read_and_start_next(eye_context_t *eye, unsigned next_ch, bool 
 static void publish(void)
 {
     portENTER_CRITICAL(&s_lock);
-    s_snapshot.paused = s_ota_paused;
+    s_snapshot.paused = s_ota_paused || s_link_generation != 0;
     s_snapshot.direct_enabled = s_direct_enabled;
     s_snapshot.direct_timer_wait = s_direct_timer_wait;
     s_snapshot.direct_irq_wait = s_direct_irq_wait;
@@ -961,8 +975,172 @@ bad:
     return esp_timer_get_time();
 }
 
+static void link_discard_sweeps(void)
+{
+    for (unsigned i=0;i<OPTICAL_EYE_COUNT;++i) {
+        eye_context_t *e=&s_eyes[i];
+        if (e->waiting || e->received_mask) ++e->status.dropped_sweeps;
+        e->waiting=e->counter_valid=e->mux_checked=false;
+        e->channel=e->received_mask=0; e->audit_mask=0x0f;
+        e->status.frame_hz=0;
+        align_slot(e,esp_timer_get_time());
+        /* Let an old single conversion finish before taking a baseline. */
+        e->next_us+=EYE_CONVERSION_WAIT_US;
+    }
+}
+
+static esp_err_t link_configure(void)
+{
+    eye_context_t *e=&s_eyes[s_link_eye];
+    if (!board_i2c_optical_direct_available() || !e->status.online ||
+        e->status.i2c_hz!=OPTICAL_EYE_I2C_FAST_HZ) return ESP_ERR_INVALID_STATE;
+    for (unsigned i=0;i<OPTICAL_EYE_COUNT;++i)
+        if (s_eyes[i].status.capture_kind) return ESP_ERR_INVALID_STATE;
+    esp_err_t err=start_direct_timer();
+    if (err!=ESP_OK) return err;
+    err=board_i2c_optical_irq_wait(true);
+    if (err!=ESP_OK) return err;
+    s_link_touched=true; /* Even a failed write requires verified recovery. */
+    err=send_command(e,ADS122_RESET);
+    if (err==ESP_OK) err=write_register(e,0,ADS122_REG0(s_link_channel));
+    if (err==ESP_OK) err=write_register(e,3,ADS122_REG3);
+    if (err==ESP_OK) err=write_register(e,2,ADS122_REG2);
+    if (err==ESP_OK) err=write_register(e,1,ADS122_REG1_CONTINUOUS);
+    if (err==ESP_OK) err=send_command(e,ADS122_START);
+    const uint8_t expected[]={ADS122_REG0(s_link_channel),ADS122_REG1_CONTINUOUS,ADS122_REG2,ADS122_REG3};
+    for (unsigned r=0;err==ESP_OK && r<4;++r) {
+        uint8_t value=0;
+        err=read_register(e,r,&value);
+        if (err==ESP_OK && (r==2?value&0x7f:value)!=expected[r]) err=ESP_ERR_INVALID_RESPONSE;
+        if (err==ESP_OK) e->status.registers[r]=value;
+    }
+    if (err==ESP_OK) {
+        s_link_counter=0;
+        s_link_last_us=s_link_next_us=esp_timer_get_time();
+        s_link_audit_us=s_link_last_us+1000000;
+        s_link_audit=0;
+        s_link_publish_us=s_link_last_us;
+        s_link_running=true;
+        vTaskPrioritySet(NULL,EYE_DIRECT_PRIORITY);
+        e->status.message="optical_link_continuous";
+        s_sampler_result="optical_link_continuous";
+    }
+    return err;
+}
+
+static bool link_restore(void)
+{
+    s_link_running=false;
+    (void)board_i2c_optical_irq_wait(false);
+    vTaskPrioritySet(NULL,EYE_TASK_PRIORITY);
+    if (s_link_touched) {
+        eye_context_t *e=&s_eyes[s_link_eye];
+        e->status.online=false;
+        connect_eye(e); /* RESET + all single-shot registers + real readback. */
+        if (!e->status.online) {
+            s_sampler_result="optical_link_restore_pending";
+            publish();
+            return false;
+        }
+    }
+    link_discard_sweeps();
+    const uint32_t generation=s_link_generation;
+    s_link_generation=0; s_link_touched=false;
+    s_sampler_result="optical_link_standard_restored";
+    optical_link_sampler_ready(generation,false,"standard_restored");
+    publish();
+    return true;
+}
+
+/* Continuous fixed-MUX reads are never published as old four-quadrant frames.
+ * RDATA completion is an observation time, not the ADC conversion aperture.
+ * Counters are authoritative; duplicates are skipped and gaps stay visible. */
+static int64_t link_step(void)
+{
+    eye_context_t *e=&s_eyes[s_link_eye];
+    int64_t now=esp_timer_get_time();
+    if (s_direct_alarm_failed) {
+        optical_link_abort("continuous_timer_fault");
+        return now;
+    }
+    if (now<s_link_next_us) return s_link_next_us;
+    uint8_t data[ADS122_RDATA_BYTES]; int64_t read_us=0;
+    e->io_stage="continuous_read"; e->io_channel=s_link_channel; e->io_register=-1;
+    esp_err_t err=board_i2c_direct_read_timed(e->status.address,ADS122_RDATA,data,sizeof(data),&read_us);
+    record_io(e,err,now);
+#if ADS122_CRC_ENABLED
+    if (err==ESP_OK && !ads122_crc_ok(data,4)) err=ESP_ERR_INVALID_CRC;
+#endif
+    if (err!=ESP_OK || read_us<=0) {
+        e->status.last_error=err;
+        optical_link_abort("continuous_i2c_fault");
+        return esp_timer_get_time();
+    }
+    const uint8_t delta=(uint8_t)(data[0]-s_link_counter);
+    if (delta) {
+        const int32_t raw=ads122_signed24(data+1);
+        uint8_t flags=0;
+        if (delta!=1) { flags|=1; ++e->status.sequence_errors; }
+        if (read_us<=s_link_last_us || read_us-s_link_last_us>2000) flags|=2;
+        if (raw<=-8300000 || raw>=8300000) flags|=4;
+        s_link_counter=data[0]; s_link_last_us=read_us;
+        optical_link_raw(s_link_generation,read_us,raw,data[0],flags);
+    } else if (read_us-s_link_last_us>EYE_READY_TIMEOUT_US) {
+        optical_link_abort("continuous_counter_stalled");
+        return esp_timer_get_time();
+    }
+    /* Keep current/power monitoring alive even when every sample slot is busy.
+     * The extra bus time is reflected in sample timestamps/counter gaps. */
+    if (read_us-s_last_borrow_us>=EYE_AUX_REFILL_US) {
+        (void)power_monitor_bus_step(read_us+EYE_AUX_BORROW_US,true);
+        s_last_borrow_us=esp_timer_get_time();
+    }
+    if (read_us>=s_link_audit_us) {
+        const uint8_t expected[]={ADS122_REG0(s_link_channel),ADS122_REG1_CONTINUOUS,ADS122_REG2,ADS122_REG3};
+        uint8_t value=0; unsigned r=s_link_audit;
+        err=read_register(e,r,&value);
+        if (err!=ESP_OK || (r==2?value&0x7f:value)!=expected[r]) {
+            optical_link_abort("continuous_register_fault");
+            return esp_timer_get_time();
+        }
+        e->status.registers[r]=value; ++e->status.register_audits;
+        s_link_audit=(r+1)%4; s_link_audit_us=esp_timer_get_time()+250000;
+    }
+    if (read_us>=s_link_publish_us) { publish(); s_link_publish_us=read_us+50000; }
+    s_link_next_us=now+250;
+    /* Always yield after an overrun, rather than spin and starve the idle task. */
+    if (s_link_next_us<esp_timer_get_time()+20) s_link_next_us=esp_timer_get_time()+20;
+    return s_link_next_us;
+}
+
 static int64_t scheduler_step(void)
 {
+    optical_link_tick(esp_timer_get_time());
+    if (ota_update_is_busy()) optical_link_abort("ota_busy");
+    uint32_t generation; uint8_t eye,channel;
+    bool requested=optical_link_sampling_request(&generation,&eye,&channel);
+    if (s_link_generation && (!requested || generation!=s_link_generation)) {
+        if (requested && generation!=s_link_generation) optical_link_abort("sampler_generation_changed");
+        if (!link_restore()) {
+            (void)power_monitor_bus_step(esp_timer_get_time()+1000,false);
+            return esp_timer_get_time()+20000;
+        }
+        requested=false;
+    }
+    if (requested && !s_link_generation) {
+        if (eye>=OPTICAL_EYE_COUNT || channel>=4 || generation==0) {
+            optical_link_abort("invalid_sampler_request");
+            optical_link_sampler_ready(generation,false,"standard_restored");
+        } else {
+            s_link_generation=generation; s_link_eye=eye; s_link_channel=channel;
+            set_direct_sampler(false); link_discard_sweeps();
+            if (link_configure()!=ESP_OK) optical_link_abort("continuous_setup_failed");
+            else optical_link_sampler_ready(generation,true,"continuous_ready");
+            publish();
+            return esp_timer_get_time();
+        }
+    }
+    if (s_link_running) return link_step();
     optical_command_t command;
     if (xQueueReceive(s_commands, &command, 0) == pdTRUE) { process_command(&command); publish(); }
     if (ota_update_is_busy()) {
@@ -1039,6 +1217,7 @@ static int64_t scheduler_step(void)
 
 static void sampler_wait(int64_t deadline_us)
 {
+    if (s_link_running) { wait_for_direct_alarm(deadline_us); return; }
     if (s_paced) { vTaskDelay(pdMS_TO_TICKS(1)); return; }
     const int64_t now = esp_timer_get_time();
     if (s_direct_enabled) {

@@ -24,6 +24,8 @@ bool servo_control_enter(void){if(!lock_ok)return false;assert(!lock_depth);lock
 void servo_control_leave(void){assert(lock_depth);lock_depth=0;}
 bool servo_installation_idle(void){assert(lock_depth);return !pwm;}
 bool pool_sample_live(void){return pool!=0;}
+static bool optical_busy;
+bool optical_link_busy(void){return optical_busy;}
 bool ota_update_is_busy(void){return ota!=0;}
 static httpd_req_t call(int method,const char *body){httpd_req_t r={.body=body,.content_len=body?(int)strlen(body):0,.status=200};assert(routes[method].handler(&r)==ESP_OK);assert(!lock_depth);return r;}
 static void check(const char *body,int status){int old=opens_write;httpd_req_t r=call(HTTP_POST,body);assert(r.status==status);assert(strstr(r.response,"\"accepted\":false"));assert(opens_write==old);}
@@ -38,6 +40,7 @@ int main(void){
  check("{\"device_id\":\"fixture00001\",\"device_id\":\"fixture00001\",\"boot_id\":17,\"revision\":1," EYES "}",400);
  check("{\"device_id\":\"fixture00001\",\"boot_id\":17,\"revision\":1,\"eyes\":{\"left_eye\":0,\"left_eye\":1,\"rpy_deg\":[[null,null,null],[null,null,null]],\"position_mm\":[[null,null,null],[null,null,null]]}}",400);
  pwm=1;check(REQ,409);pwm=0;ota=1;check(REQ,409);ota=0;pool=1;check(REQ,409);pool=0;
+ optical_busy=true;check(REQ,409);optical_busy=false;
  nav.recording=true;check(REQ,409);nav.recording=false;nav.calibrating=true;check(REQ,409);nav.calibrating=false;nav.accel_calibrating=true;check(REQ,409);nav.accel_calibrating=false;lock_ok=0;check(REQ,409);lock_ok=1;
  r=call(HTTP_POST,REQ);assert(r.status==200&&strstr(r.response,"\"accepted\":true")&&strstr(r.response,"\"revision\":2")&&strstr(r.response,"\"saved\":true"));check(REQ,409);
  motion_config_t installed=parameter_defaults(),trial=parameter_defaults();for(int i=0;i<4;i++){installed.channel[i]=3-i;installed.direction[i]=-1;installed.pwm_half_span_us[i]=500+i;}for(int i=0;i<5;i++){installed.center_us[i]=1200+i;installed.trim_us[i]=10+i;installed.min_us[i]=100+i;installed.max_us[i]=1900+i;}installed.flap_total_deg=88;trial.amplitude_us=444;trial.mount_deg[0]=32;

@@ -1,5 +1,6 @@
 #include "movement_log.h"
 #include "pool_sample.h"
+#include "optical_link.h"
 #include "crash_record.h"
 #include <inttypes.h>
 
@@ -74,6 +75,7 @@ void app_main(void)
 
     while (true) {
         pool_sample_maintenance();
+        optical_link_tick(esp_timer_get_time());
         static servo_test_snapshot_t servo; servo_test_get(&servo);
         ota_update_boot_check(network_err == ESP_OK && servo_err == ESP_OK && servo.policy_selftest_passed);
         ESP_LOGI(TAG, "heartbeat uptime_ms=%" PRId64 " internal_heap=%u",

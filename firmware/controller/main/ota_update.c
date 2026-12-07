@@ -4,6 +4,7 @@
 #include <string.h>
 #include "board_config.h"
 #include "ota_update.h"
+#include "optical_link.h"
 #include "servo_test.h"
 #include "navigation.h"
 #include "cJSON.h"
@@ -302,8 +303,8 @@ static esp_err_t ota_post(httpd_req_t *req)
     const esp_partition_t *partition = esp_ota_get_next_update_partition(NULL);
     const esp_partition_t *running = esp_ota_get_running_partition();
     navigation_snapshot_t nav; navigation_get(&nav);
-    if (ota_update_is_busy() || !ota_update_boot_confirmed() || nav.recording || nav.calibrating || nav.accel_calibrating) {
-        httpd_resp_set_status(req, "409 Conflict"); return httpd_resp_sendstr(req, "Stop navigation operations; wait for boot confirmation");
+    if (ota_update_is_busy() || optical_link_busy() || !ota_update_boot_confirmed() || nav.recording || nav.calibrating || nav.accel_calibrating) {
+        httpd_resp_set_status(req, "409 Conflict"); return httpd_resp_sendstr(req, "Stop navigation; download and release optical recording; wait for boot confirmation");
     }
     if (!partition || partition->address == running->address || req->content_len < PREFIX_SIZE || req->content_len > partition->size)
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Image does not fit inactive application slot");

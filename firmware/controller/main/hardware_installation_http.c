@@ -4,6 +4,7 @@
 #include "servo_test.h"
 #include "control_command.h"
 #include "pool_sample.h"
+#include "optical_link.h"
 #include "ota_update.h"
 #include <math.h>
 #include <string.h>
@@ -80,7 +81,7 @@ static esp_err_t post(httpd_req_t *req)
        excludes the asynchronous command worker while NVS is committed. */
     if(!servo_control_enter())goto done;
     navigation_snapshot_t nav;navigation_get(&nav);
-    if(servo_installation_idle() && !pool_sample_live() &&
+    if(servo_installation_idle() && !pool_sample_live() && !optical_link_busy() &&
        !nav.recording && !nav.calibrating && !nav.accel_calibrating && !ota_update_is_busy())
         error=hardware_installation_save(&value,revision);
     servo_control_leave();

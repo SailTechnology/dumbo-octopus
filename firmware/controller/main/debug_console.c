@@ -16,6 +16,7 @@
 #include "power_monitor.h"
 #include "navigation.h"
 #include "pool_sample.h"
+#include "optical_link.h"
 #include "servo_test.h"
 #include "fin_bench.h"
 #include "servo_pwm_rates.h"
@@ -827,6 +828,7 @@ static esp_err_t status_get(httpd_req_t *req)
     cJSON_AddNumberToObject(status, "boot_id", navigation_board_boot_id());
     cJSON_AddStringToObject(status, "control_protocol", "dumbo_control_v1");
     cJSON_AddStringToObject(status, "pool_sample_protocol", "pool_sample_v1");
+    cJSON_AddStringToObject(status, "optical_link_protocol", "optical_link_v1");
     cJSON_AddStringToObject(status, "idf", esp_get_idf_version());
     cJSON_AddStringToObject(status, "ip", address);
     cJSON_AddNumberToObject(status, "uptime_ms", esp_timer_get_time() / 1000);
@@ -1053,7 +1055,7 @@ esp_err_t debug_console_start(void)
     /* Share the network core with Wi-Fi, away from the ADC sampler. */
     server.core_id = 0;
     server.max_open_sockets = 10;
-    server.max_uri_handlers = 69;
+    server.max_uri_handlers = 73;
     server.open_fn = low_latency_socket;
     server.lru_purge_enable = true;
     server.recv_wait_timeout = 3;
@@ -1086,6 +1088,7 @@ esp_err_t debug_console_start(void)
     ESP_LOGE(TAG, #call ": %s", esp_err_to_name(route_error)); } while (0)
     REGISTER_OPTIONAL(navigation_http_register(s_server));
     REGISTER_OPTIONAL(pool_sample_http_register(s_server));
+    REGISTER_OPTIONAL(optical_link_http_register(s_server));
     REGISTER_OPTIONAL(optical_eye_http_register(s_server));
     REGISTER_OPTIONAL(movement_log_register(s_server));
     REGISTER_OPTIONAL(motion_http_register(s_server));

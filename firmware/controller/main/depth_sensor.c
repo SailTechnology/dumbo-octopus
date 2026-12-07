@@ -8,6 +8,7 @@
 #include "freertos/semphr.h"
 #include "cpu_load.h"
 #include "pool_sample.h"
+#include "optical_link.h"
 
 #include <math.h>
 #include <string.h>
@@ -343,6 +344,8 @@ static esp_err_t read_sample(depth_config_t config, uint32_t frame_generation) {
   xSemaphoreGive(lock);
   if (recorded_us && pool_sample_live())
     pool_sample_depth(recorded_us, recorded_seq, result.pressure_pa, result.temperature_centi_c, d1, d2);
+  if (recorded_us)
+    optical_link_depth(recorded_us, recorded_seq, result.pressure_pa, result.temperature_centi_c, d1, d2);
   return ESP_OK;
 }
 
@@ -445,6 +448,7 @@ static void worker(void *unused) {
 }
 
 esp_err_t depth_configure(const depth_config_t *c) {
+  if (optical_link_busy()) return ESP_ERR_INVALID_STATE;
   if (!lock)
     return ESP_ERR_INVALID_STATE;
   if (!c || !depth_rate_supported(c->rate_hz) || !isfinite(c->rho) ||
@@ -467,6 +471,7 @@ esp_err_t depth_configure(const depth_config_t *c) {
 }
 
 esp_err_t depth_zero(void) {
+  if (optical_link_busy()) return ESP_ERR_INVALID_STATE;
   if (!lock)
     return ESP_ERR_INVALID_STATE;
   xSemaphoreTake(lock, portMAX_DELAY);
