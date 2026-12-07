@@ -8190,6 +8190,26 @@
           "sha256": "785962bba1b74231139d34ce0c8bceef1196f2b75715d5a515da1e5b2ce1d85a"
         }
       ]
+    },
+    {
+      "component": "controller",
+      "version": "0.7.4",
+      "source": "local-evidence/小飞象章鱼仿生/bench_20261103/before_power_fix",
+      "destination": "history/partial/controller/v0.7.4-efada95e",
+      "scope": "partial_backup_not_buildable",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 300,
+          "sha256": "b7c83b5033b69e6b23114a7bbfadd9babf4fdc1461d0598e662837034b51f313"
+        },
+        {
+          "path": "power_monitor.c",
+          "bytes": 8004,
+          "sha256": "62301fef657c5c0e17503ce53a541b6d2b6c7bd5d5a791b10e5b83fc847deb09"
+        }
+      ]
     }
   ]
 }
