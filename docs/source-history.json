@@ -9340,6 +9340,681 @@
           "sha256": "2316cb1d39ec1a5bd9a1bddae4168624228975121a5e3520bdf710c9e0a6cf18"
         }
       ]
+    },
+    {
+      "component": "controller",
+      "version": "1.0.27",
+      "source": "local-evidence/小飞象章鱼仿生/refactor_20261201/mac-source/firmware/controller",
+      "destination": "history/partial/controller/v1.0.27-92b30e69",
+      "scope": "partial_backup_not_buildable",
+      "rebuild_validation": "not_run",
+      "files": [
+        {
+          "path": ".bridges-neo-11e724e3eaa7f2023655.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": ".bridges-neo-4f085e3d3205fec157db.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": ".bridges-neo-5017cd3bc98b120da7be.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": ".bridges-neo-5dab7e3607ba1643392b.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": ".bridges-neo-828575c709a84e0dfe49.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": ".bridges-neo-cb03b1a12cbe98d4c9dc.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "CMakeLists.txt",
+          "bytes": 609,
+          "sha256": "88a39c4e7b064b635b482c122e8ee9c0978e7f1f7c82780a302cd03b50138653"
+        },
+        {
+          "path": "OPTICAL_EYE.md",
+          "bytes": 22678,
+          "sha256": "d0d6b28d16d50a0eb5e85a7367d1ec84155362bf00db54239c44d5bc2bdd86c0"
+        },
+        {
+          "path": "WRIST_FLAP_DEBUG.md",
+          "bytes": 7601,
+          "sha256": "2a5df2d726296cbdb8609b2e368280136c60eb88a696fade4dd7a65b10f6d6b0"
+        },
+        {
+          "path": "docs/.bridges-neo-bf8d2b0c513a384bb6d0.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "docs/深度传感器接口.md",
+          "bytes": 7979,
+          "sha256": "805acf1520cec221b6588c6d20f3d12ab68a5165143505d69af2f1ec041d62a8"
+        },
+        {
+          "path": "include/.bridges-neo-1d662392c8cc38271cbf.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "include/.bridges-neo-264cdadb4d8ff1bddc15.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "include/.bridges-neo-2aadf61d4163f0bdce69.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "include/.bridges-neo-4beb51f237bb1570f2de.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "include/.bridges-neo-57e862df4b8051fe0da8.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "include/.bridges-neo-5bf1ccb2413d222d09a5.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "include/.bridges-neo-5db976f49afd8258ff67.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "include/.bridges-neo-6a3d723d0b66231a0231.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "include/.bridges-neo-7eea9f7163dc2b8ded82.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "include/.bridges-neo-bc5663d525c467795056.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "include/.bridges-neo-f360316b70f1418dd3c5.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "include/board_i2c.h",
+          "bytes": 3191,
+          "sha256": "f70c8814058a0a688f4a104d1a7d4933fc7729d812ac250a07d78fe215c509ec"
+        },
+        {
+          "path": "include/cpu_load.h",
+          "bytes": 665,
+          "sha256": "d4b512aa3eff956dcae5ea0b877d4a2edcb20863280106d1389e680e5061a678"
+        },
+        {
+          "path": "include/depth_sensor.h",
+          "bytes": 1917,
+          "sha256": "b07643adf963741354ec7aff9fc9444bffc36e5ad21f7cc2824eb486d758b887"
+        },
+        {
+          "path": "include/eye_clock.h",
+          "bytes": 930,
+          "sha256": "d6b13982685748df119af8d89aebb2f3c7c79bfd97c5be9629aef25f47f84039"
+        },
+        {
+          "path": "include/navigation_delta.h",
+          "bytes": 790,
+          "sha256": "cf6aab961fa54d3c3dcb277d91594ffabf3b97d8863279dbe06578abca21a670"
+        },
+        {
+          "path": "include/optical_eye.h",
+          "bytes": 3549,
+          "sha256": "217970de3462691351554ef960727ae11418319646fa4de647fadaec4e89e574"
+        },
+        {
+          "path": "include/pool_sample.h",
+          "bytes": 810,
+          "sha256": "b83e07acc78400aaf8baa0dc79cf04708495417eb7a84f4ccbc923e934ead273"
+        },
+        {
+          "path": "include/pool_sample_state.h",
+          "bytes": 3665,
+          "sha256": "d05a02749072f9f83255aa87c65c25e414c8bc4f85d4a59040487aafa709dadf"
+        },
+        {
+          "path": "include/power_monitor.h",
+          "bytes": 2585,
+          "sha256": "b9c38c0a17cf128d1faa68bc57e872f0266a3a2167177ef503adbccb696a28fd"
+        },
+        {
+          "path": "include/sample_timer.h",
+          "bytes": 1425,
+          "sha256": "73356be74aea0fb23a57aa41eac4925a0037b9c92077dce51a55742f9813dfcb"
+        },
+        {
+          "path": "include/servo_current_guard.h",
+          "bytes": 4598,
+          "sha256": "8eb83343a718bd8ecf2701f231f5f4c4852bb61dd68acd9f382f2f4b87bf1089"
+        },
+        {
+          "path": "main/.bridges-neo-0fc17d4ccb2b6517f2e4.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "main/.bridges-neo-15e94b959e158b586f47.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "main/.bridges-neo-18ed4edfb8f2ebbdfcec.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "main/.bridges-neo-1a1e9dabbf689c03f930.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "main/.bridges-neo-25d48f4b32203851d7f2.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "main/.bridges-neo-5dab7e3607ba1643392b.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "main/.bridges-neo-758c68a1fdcb5cfa2d6c.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "main/.bridges-neo-783a9d916fff9c3cccef.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "main/.bridges-neo-7955e4ac61140a861418.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "main/.bridges-neo-88daa2b3144501b86ff5.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "main/.bridges-neo-89374b4611525bae8772.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "main/.bridges-neo-9ec2e0fd073dcded4846.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "main/.bridges-neo-b51ba4d7553929149d31.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "main/.bridges-neo-c0bddc0dd411e30300dc.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "main/.bridges-neo-d43c5d6bbb029daa3104.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "main/.bridges-neo-d952c2ad6277f80cb29a.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "main/CMakeLists.txt",
+          "bytes": 2612,
+          "sha256": "2366e7fd2e90f4e9c39c83a1231415910a3c20a573e696487d2a4e3d4e77f415"
+        },
+        {
+          "path": "main/board_i2c.c",
+          "bytes": 26560,
+          "sha256": "6e75114862bd60f8901abb3386860deaa3f8656a62ad6fe1fabad96e9feee580"
+        },
+        {
+          "path": "main/cpu_load.c",
+          "bytes": 3988,
+          "sha256": "ffeeee78e7c86871ccab362e18452a6388373a69366f7c448461c59ffb4a5d10"
+        },
+        {
+          "path": "main/debug_console.c",
+          "bytes": 63522,
+          "sha256": "836c6b48390cf372817194c5e30dd9e39452ab2cc7315585ab5c2a67b8c40dd4"
+        },
+        {
+          "path": "main/depth_http.c",
+          "bytes": 11144,
+          "sha256": "84cde73519bc6f9f5ad3afa395e2876c047103e9b3ad05bb5250ac97c559b92c"
+        },
+        {
+          "path": "main/depth_sensor.c",
+          "bytes": 17357,
+          "sha256": "234e96618a8bffe5bb4108142e0e889bdbd5cf9db063ac9dbebe8881e1a6cbba"
+        },
+        {
+          "path": "main/eye_clock.c",
+          "bytes": 11664,
+          "sha256": "08a10f2ebc1a16724a69c08f4f2359cc7cdf187ea89c476f3fb72d5cef25a735"
+        },
+        {
+          "path": "main/eye_clock_bus.h",
+          "bytes": 523,
+          "sha256": "87dc3c8b7418fb3297bbd12d50db162eb5e2c6b5e00dc512fdad7cbe5cc285fc"
+        },
+        {
+          "path": "main/navigation.cpp",
+          "bytes": 58951,
+          "sha256": "8fcff8077579285490d0d5a3f2c67f761f21c5aa12abb7c794aa04a83d5fa966"
+        },
+        {
+          "path": "main/navigation_http.c",
+          "bytes": 9644,
+          "sha256": "cac1b8940e4cc9575d0d363fca5d52ec9c7fb136b794a392fa5188c0782dd0dc"
+        },
+        {
+          "path": "main/optical_eye.c",
+          "bytes": 48546,
+          "sha256": "429795a142161e0f784cf2bfe032b8afe8b3b03106d80aae59246fb7d42da16c"
+        },
+        {
+          "path": "main/optical_eye_http.c",
+          "bytes": 26995,
+          "sha256": "c42aa09c6a328032730f0ee07e2dd5ee5d65338c24adbef24ab95d3aa3616752"
+        },
+        {
+          "path": "main/ota_update.c",
+          "bytes": 17296,
+          "sha256": "b67b2dd1e99d87315d24117046a908f6cb16ab2557e575d1009085fd0162fc4e"
+        },
+        {
+          "path": "main/pool_sample.c",
+          "bytes": 34019,
+          "sha256": "a8e96d500ac6b92c92db918d35ef15a38b66dbc5d656fe3487af6ed3c9193e75"
+        },
+        {
+          "path": "main/power_monitor.c",
+          "bytes": 14632,
+          "sha256": "d35e2a57b48f0ee10a114e7336d9c05725d1855235cd54cdd4157a436700f883"
+        },
+        {
+          "path": "main/servo_test.c",
+          "bytes": 39309,
+          "sha256": "7ce19f5e0285a1ecc25c05b8cf3fb5d2cadeded9fb22a21bf8799c475e112a62"
+        },
+        {
+          "path": "sdkconfig.defaults",
+          "bytes": 730,
+          "sha256": "8830d6f3f31446184e3286c662dccb6f688a7d79e4e7b6131ccb48f56c0af5cf"
+        },
+        {
+          "path": "sdkconfig.n8r8.defaults",
+          "bytes": 992,
+          "sha256": "dd77eb4d8d37faca7e10f1d3de21864425b1f3cff340f24ea5219a98ed43a2ef"
+        },
+        {
+          "path": "tests/.bridges-neo-0380c870bb36a5eeb3d9.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tests/.bridges-neo-140790a0c985a09f2cd6.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tests/.bridges-neo-1da04c316b39c5ad49c9.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tests/.bridges-neo-1ff7a26619973297a53e.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tests/.bridges-neo-2361330b7eb18dcedefa.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tests/.bridges-neo-2b04987520d3a0237e43.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tests/.bridges-neo-2caab983862ce932bbd4.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tests/.bridges-neo-421b285504e51b326ae4.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tests/.bridges-neo-468ff96f13e8578790dd.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tests/.bridges-neo-b8dae460eb96e9ae29ba.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tests/.bridges-neo-bbcc1e713649c3f6e38b.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tests/.bridges-neo-c2e5f070dcef29c4fba6.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tests/.bridges-neo-c632c240e64958977fd6.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tests/optical_sdk/.bridges-neo-96d0bbec6f409d88ede9.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tests/optical_sdk/test_sdk.h",
+          "bytes": 5740,
+          "sha256": "17c250b334907416a08d053e212de36fe6be56d69a7384632cf2227463f4c0ad"
+        },
+        {
+          "path": "tests/ptk_sdk/.bridges-neo-96d0bbec6f409d88ede9.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tests/ptk_sdk/test_sdk.h",
+          "bytes": 5549,
+          "sha256": "4d3211f10da75b9bbdd763798821bf7bdf7ca4f8cafbbe94d07019e0a69135a1"
+        },
+        {
+          "path": "tests/test_board_i2c.c",
+          "bytes": 22601,
+          "sha256": "d954c37008ded1e306956b03dd7426400ba27443c747c7ef22d5d0b24eb351a0"
+        },
+        {
+          "path": "tests/test_cpu_load.c",
+          "bytes": 3091,
+          "sha256": "883bcf0a9d6ee3b5ace7d63d7300285101bef41360e42bacf4ea5b7d752c7863"
+        },
+        {
+          "path": "tests/test_depth_http.c",
+          "bytes": 4660,
+          "sha256": "a6ce6c93c1eb074fe1d9817981234da0f7e98409ca6d70484be88b51996ce763"
+        },
+        {
+          "path": "tests/test_depth_sdk.h",
+          "bytes": 2636,
+          "sha256": "3b56eceaf2f680b945fc46161c32f31619fed30782a3d22795cf904b29c3640f"
+        },
+        {
+          "path": "tests/test_depth_state.c",
+          "bytes": 9695,
+          "sha256": "4856a4fa384efca59c718e9705429d89029d4e99b0aa8d70b4bbf9d7d3fde538"
+        },
+        {
+          "path": "tests/test_eye_clock.c",
+          "bytes": 7648,
+          "sha256": "85b7d469f37318b02ad77486ae2775eba866e0a2357faff0d06fdb55603243c7"
+        },
+        {
+          "path": "tests/test_optical_runtime.c",
+          "bytes": 39882,
+          "sha256": "d471ec09bdeb53dc2a4acec2bbcf06dfbfbcad464f6ea936d6e97944ab642479"
+        },
+        {
+          "path": "tests/test_ota_runtime.c",
+          "bytes": 9700,
+          "sha256": "5490f942d2301577988e56395924bca4e8e2182eccdd3eb69032ab43828de737"
+        },
+        {
+          "path": "tests/test_pool_sample_runtime.c",
+          "bytes": 11975,
+          "sha256": "1c1e62b6b6e853a7da75f7a3154b52138ccbb4cb463e55c02790ad05b5c836a5"
+        },
+        {
+          "path": "tests/test_pool_sample_state.c",
+          "bytes": 4196,
+          "sha256": "83e2bfd73251f18db787fba053debfe3072829c23fb9a25c8ce294014aebbf94"
+        },
+        {
+          "path": "tests/test_power_schedule.c",
+          "bytes": 10377,
+          "sha256": "eee670b4e1c8c35f0b3670a25a19b6c32f35070f860e742148f5990f8df2343a"
+        },
+        {
+          "path": "tests/test_servo_group_runtime.c",
+          "bytes": 32119,
+          "sha256": "e43127139e66d55912d3f9e61ccbc8e35f7747036e72acc93ed68b6ad29df424"
+        },
+        {
+          "path": "tests/test_wrist_flap_debug.py",
+          "bytes": 21381,
+          "sha256": "c5998e4065a15b0abe5e7bff3664c90bbf1468530fc805b99f350c30b8503219"
+        },
+        {
+          "path": "tools/.bridges-neo-24b33855def467db6430.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tools/.bridges-neo-24d797c09d9a45840063.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tools/.bridges-neo-28d59f16d7bfabc56d2c.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tools/.bridges-neo-2f2f4559572bba6107df.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tools/.bridges-neo-32bcf9d140b8322b9df7.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tools/.bridges-neo-352b8c42494cab180943.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tools/.bridges-neo-5c45e619978570dd6a42.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tools/.bridges-neo-6d2b5919f6d441ec7f54.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tools/.bridges-neo-7bdcb350ad2cad09ea29.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tools/.bridges-neo-976bb2b77bf8a933f63f.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tools/.bridges-neo-a63e21a76f94ad152947.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tools/.bridges-neo-b42cb2a81e2370f2b4de.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tools/.bridges-neo-bbafcd862e7e3025b5cd.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tools/.bridges-neo-c086ee0fd158d399eb3c.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tools/optical_eye_viewer/.bridges-neo-24ede2f98c3e17d7feb0.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tools/optical_eye_viewer/.bridges-neo-5422aa178eddaf33f3ab.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tools/optical_eye_viewer/.bridges-neo-678b48fe58a483a79940.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tools/optical_eye_viewer/.bridges-neo-f7bf6e13fadf58140613.lock",
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tools/optical_eye_viewer/fusion_runtime.py",
+          "bytes": 21990,
+          "sha256": "7660628f01aeaf43620ffaf9e1deb697f69a7f92c041aad0e10fd26287b6a48e"
+        },
+        {
+          "path": "tools/optical_eye_viewer/joint_capture.py",
+          "bytes": 22138,
+          "sha256": "561e848add3d4966367665f8b8aecbc40c9a3ea65ba5bda847b7c1773be6daf1"
+        },
+        {
+          "path": "tools/optical_eye_viewer/test_joint_capture.py",
+          "bytes": 10231,
+          "sha256": "5a5799cc4710029ec972fd619ed4e3618f6dacb306fc4b9c972b4e90af7bf664"
+        },
+        {
+          "path": "tools/optical_eye_viewer/viewer.py",
+          "bytes": 40488,
+          "sha256": "25264552bb779032e2f1e9a522a8afe3d9a4ab22b938ac75b8277215273342d4"
+        },
+        {
+          "path": "tools/ota_upload.py",
+          "bytes": 5399,
+          "sha256": "245f3f5e433ed8d3d9fc5230a0da0a3fc93cefc20deed92b58824630dd38c110"
+        },
+        {
+          "path": "tools/prepare_i2c_irq_hook.py",
+          "bytes": 1353,
+          "sha256": "c1cb20f4f5f192778607274550d96cd65c6efb97c427bf641fbab94151bd29bd"
+        },
+        {
+          "path": "tools/profile_cpu.py",
+          "bytes": 5070,
+          "sha256": "0076b2ba5807c72d1873163fab941eeb7be16141ff34d9a1c616e6bb35f8ad61"
+        },
+        {
+          "path": "tools/set_eye_clock.py",
+          "bytes": 2985,
+          "sha256": "f902d5b91a9aa1522e694614dc5633998d20baa8d35d70a36bea161d604f0474"
+        },
+        {
+          "path": "tools/simulate_eye250.py",
+          "bytes": 4971,
+          "sha256": "81b53880e822978cbdcc8854b9d9045f55f94b5e027a965587ef7c56c7d46578"
+        },
+        {
+          "path": "tools/test_board_i2c.py",
+          "bytes": 1327,
+          "sha256": "4b277ed67252b6e2244a567ac21176e103c2f840c59b05d719b129d32f565d63"
+        },
+        {
+          "path": "tools/test_cpu_load.py",
+          "bytes": 2855,
+          "sha256": "fb901db8871edec231b15f5f6e6168ecd8182ea1d39db51b8e0c08c1e4259280"
+        },
+        {
+          "path": "tools/test_depth_state.py",
+          "bytes": 996,
+          "sha256": "c8e26764424945f73b8c0445e0c2ea1b5c1ff3422f1d69057e545ffa0f6f230b"
+        },
+        {
+          "path": "tools/test_optical.py",
+          "bytes": 2369,
+          "sha256": "36f3cf5f082ac5d97655941cb864ff1c052141132c507d78718e901fc9b7d5d8"
+        },
+        {
+          "path": "tools/test_ota_upload.py",
+          "bytes": 4847,
+          "sha256": "a8a17e507a9f56b62c30e1f4e0d3028a22ee5bfb3bbb3ca37b2309c1baee6c7f"
+        },
+        {
+          "path": "tools/test_pool_sample_offline.py",
+          "bytes": 4356,
+          "sha256": "5e2f898987412f212fec71f2de5e42f80d8c39a4bdd8f577421e580abb2bf00d"
+        },
+        {
+          "path": "tools/test_power.py",
+          "bytes": 1994,
+          "sha256": "a7ea372ac9d88b0cb06a30ca0fece9208d3884b109ea6cd047744a6d712ed866"
+        },
+        {
+          "path": "tools/verify_eye250.py",
+          "bytes": 15297,
+          "sha256": "e3137a68b6bea0c5084bbc19890f3bdb9f60f28af376eec6d994564f4e39782d"
+        },
+        {
+          "path": "tools/wrist_flap_debug.py",
+          "bytes": 109518,
+          "sha256": "42dc79551dda11716b17f6a2953bd76627d03093fc2a88309e119105afffe4d9"
+        }
+      ]
     }
   ]
 }
