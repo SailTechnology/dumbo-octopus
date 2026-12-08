@@ -1,0 +1,108 @@
+{
+  "date_local": "2026-12-08",
+  "timezone": "Asia/Shanghai",
+  "kind": "local_build_and_causal_replay_only",
+  "hardware_tested": false,
+  "ota_performed": false,
+  "controller_version": "1.1.4-poolrx3-n8r8",
+  "bytes": 1326848,
+  "image_sha256": "3d36e4ed0be324346ad28abfaa35c447f29eca3e0d7e85685229ff62ebb82ab7",
+  "app_elf_sha256": "3dad3b999f431972984b139ed77e4c86bc8165b5889bda6f54eaa062628570ea",
+  "source_sha256": {
+    "main/optical_link_pool.c": "df4dda41acf79e64aeb81814322d26d42f30f67d4e308089dc3cf67f1c14001b",
+    "main/optical_link_decoder.c": "8c2992beb4fbe0b18dc321c4024de95438a5b0ae4c89405a545e7cbb67b49c53",
+    "include/optical_link_pool.h": "1a61d5aef286585662d22ebf2fb871ef99960d2a30565fdbb12d4e1f4ef81261",
+    "include/optical_link_decoder.h": "6b7c376a458fe13ed743f72ac7b646af2273c861fe29cf2fe275cb9292c09eca",
+    "include/optical_link_wire.h": "9e835f682b0a3b66735e6bab44263bcab69424d114b3df69b5cc335b3bef21ac",
+    "tests/optical_pool_stream.c": "4256a36ef062be9bde3dbab47c31ead143f52886be824b762430ed805496d769"
+  },
+  "cases": {
+    "live_baseline": {
+      "raw_sha256": "979646ae390827474058fd7f8e7856a1368f47aba6e6ea2a990de69111b465fe",
+      "replay_count": 40,
+      "offset_zero_packets": 323,
+      "offset_zero_internal_missing": 0,
+      "offset_zero_max_end_interval_us": 184688,
+      "offset_zero_max_ready_interval_us": 185770,
+      "offset_zero_delay_median_us": 150797.0,
+      "common_window_packets_min": 272,
+      "common_window_packets_max": 272,
+      "common_window_missing_total": 0,
+      "common_window_wrong_payload_total": 0,
+      "common_window_order_errors_total": 0
+    },
+    "self_test": {
+      "raw_sha256": "629732513ab9601cb4d1d884c647b683925e2a208922b89b838d9cfb28e66c57",
+      "replay_count": 40,
+      "offset_zero_packets": 323,
+      "offset_zero_internal_missing": 0,
+      "offset_zero_max_end_interval_us": 184532,
+      "offset_zero_max_ready_interval_us": 192382,
+      "offset_zero_delay_median_us": 150832.0,
+      "common_window_packets_min": 272,
+      "common_window_packets_max": 272,
+      "common_window_missing_total": 0,
+      "common_window_wrong_payload_total": 0,
+      "common_window_order_errors_total": 0
+    },
+    "live_improved": {
+      "raw_sha256": "98edec3dd43fda13dc89cb0254a254a9495dde2c577c7bd9122cf3915db1d145",
+      "replay_count": 40,
+      "offset_zero_packets": 312,
+      "offset_zero_internal_missing": 0,
+      "offset_zero_max_end_interval_us": 613284,
+      "offset_zero_max_ready_interval_us": 613451,
+      "offset_zero_delay_median_us": 150821.5,
+      "common_window_packets_min": 268,
+      "common_window_packets_max": 268,
+      "common_window_missing_total": 0,
+      "common_window_wrong_payload_total": 0,
+      "common_window_order_errors_total": 0
+    }
+  },
+  "negative_controls": [
+    {
+      "name": "measured_background",
+      "samples": 23155,
+      "summary": true,
+      "returned": 0,
+      "resets": 0,
+      "headers": 432,
+      "crc_failures": 432,
+      "threshold_rescues": 0,
+      "header_rescues": 0,
+      "ambiguous": 0
+    },
+    {
+      "name": "noise",
+      "samples": 240000,
+      "summary": true,
+      "returned": 0,
+      "resets": 0,
+      "headers": 41905,
+      "crc_failures": 41905,
+      "threshold_rescues": 0,
+      "header_rescues": 0,
+      "ambiguous": 0
+    },
+    {
+      "name": "bad_crc",
+      "samples": 240000,
+      "summary": true,
+      "returned": 0,
+      "resets": 0,
+      "headers": 111308,
+      "crc_failures": 111308,
+      "threshold_rescues": 0,
+      "header_rescues": 0,
+      "ambiguous": 0
+    }
+  ],
+  "validation_window": "first raw + 5 s to first raw + 55 s; identical for every start offset",
+  "limitations": [
+    "No live ESP32 decoder timing measurement",
+    "No Mars4HW SDK input or XYZ protocol implementation",
+    "Beacon 400 bit/s source migration is not included",
+    "Firmware contains local configuration; never upload it to GitHub"
+  ]
+}

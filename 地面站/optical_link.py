@@ -15,6 +15,7 @@ import urllib.request
 ROOT = Path(r"H:\Projects\小飞象章鱼仿生_光回传\outputs\optical_link")
 FORMATS = {"raw": struct.Struct("<QiBBBB"), "packets": struct.Struct("<QQffHHHBBB11s4x"),
            "imu": struct.Struct("<QQQII16f"), "depth": struct.Struct("<QIiiIII")}
+PACKET_READY = struct.Struct("<QQffHHHBBB11sI")
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -55,22 +56,27 @@ def control(base, action, expected=None, **parameters):
     return result
 
 
-def rows_csv(part, source, target):
+def rows_csv(part, source, target, metadata=None):
     fields = {
         "raw": ["read_us", "raw", "eye", "channel", "counter", "flags"],
         "packets": ["start_us", "end_us", "amplitude_counts", "header_error", "source_ms16_unsynced", "x_cm", "y_cm", "sequence", "test", "inverted", "wire_hex"],
         "imu": ["seq", "board_us", "sensor_us", "dt_us", "flags"] + [f"value_{i}" for i in range(16)],
         "depth": ["board_us", "seq", "pressure_pa", "temp_centi_c", "raw_d1", "raw_d2", "reserved"],
     }
+    ready = part == "packets" and bool((metadata or {}).get("packet_ready_time_available"))
+    if ready:
+        fields[part] += ["decode_delay_us", "ready_us"]
     with source.open("rb") as inp, target.open("w", newline="", encoding="utf-8") as out:
         writer = csv.writer(out); writer.writerow(fields[part])
         while True:
             data = inp.read(FORMATS[part].size)
             if not data: break
             if len(data) != FORMATS[part].size: raise ValueError("partial record")
-            row = list(FORMATS[part].unpack(data))
+            row = list((PACKET_READY if ready else FORMATS[part]).unpack(data))
             if part == "packets":
-                row[5] /= 10; row[6] /= 10; row[10] = row[10].hex()
+                if (metadata or {}).get("source_time_available") is False:row[4] = ""
+                row[5] /= 10; row[6] /= 10; row[10] = row[10][:8].hex() if (metadata or {}).get("bitrate") == 400 else row[10].hex()
+                if ready:row.append(row[1]+row[-1])
             writer.writerow(row)
 
 
@@ -83,6 +89,9 @@ def download(base, root=ROOT, expected=None):
     root.mkdir(parents=True, exist_ok=True)
     run = root / (dt.datetime.now().strftime("%Y%m%d_%H%M%S_%f") + "_" + str(meta["session_id"]))
     run.mkdir()
+    # Preserve the actual status before a later interrupted transfer. This is
+    # explicitly partial evidence, never a fabricated completed archive.
+    (run / "capture_metadata.partial.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
     hashes = {}
     for part, fmt in FORMATS.items():
         total, size = meta[part + "_count"], meta[part + "_size"]
@@ -99,8 +108,9 @@ def download(base, root=ROOT, expected=None):
                 out.write(page); digest.update(page)
         if target.stat().st_size != total * size or hashlib.sha256(target.read_bytes()).hexdigest() != digest.hexdigest():
             raise ValueError("download verification failed: " + part)
-        rows_csv(part, target, run / (part + ".csv"))
+        rows_csv(part, target, run / (part + ".csv"), meta)
         hashes[target.name] = digest.hexdigest()
+        (run / "download_progress.partial.json").write_text(json.dumps({"complete": False, "verified_parts": hashes}, indent=2), encoding="utf-8")
     after = status(base)
     if identity(after) != identity(meta) or after.get("state") != "frozen" or any(after[k + "_count"] != meta[k + "_count"] for k in FORMATS):
         raise ValueError("session changed during download")
@@ -108,6 +118,9 @@ def download(base, root=ROOT, expected=None):
     for name in ["metadata.json"] + [part + ".csv" for part in FORMATS]:
         hashes[name] = hashlib.sha256((run / name).read_bytes()).hexdigest()
     (run / "sha256.json").write_text(json.dumps(hashes, indent=2), encoding="utf-8")
+    (run / "download_progress.partial.json").write_text(json.dumps({"complete": True, "verified_parts": hashes}, indent=2), encoding="utf-8")
+    (run / "download_progress.partial.json").rename(run / "download_progress.json")
+    (run / "capture_metadata.partial.json").rename(run / "capture_metadata.json")
     return run
 
 
@@ -235,8 +248,8 @@ def main():
     start.add_argument("--channel", type=int, choices=range(4))
     start.add_argument("--delay-s", type=int, default=30, choices=range(121))
     start.add_argument("--duration-s", type=int, default=60, choices=range(1, 61))
-    start.add_argument("--bitrate", type=int, choices=[25, 50, 100, 125, 250, 500], default=50)
-    start.add_argument("--equalize", action="store_true")
+    start.add_argument("--bitrate", type=int, choices=[25, 50, 100, 125, 250, 400, 500], default=50)
+    start.add_argument("--equalize", action=argparse.BooleanOptionalAction, default=None)
     start.add_argument("--min-amplitude-counts", type=float, default=64)
     start.add_argument("--watch", action="store_true", help="启动后在线显示当前会话并保存状态日志")
     start.add_argument("--download", action="store_true", help="配合 --watch，在冻结后下载完整记录")
@@ -257,7 +270,8 @@ def main():
         if (a.eye is None) != (a.channel is None): p.error("手选时必须同时提供 --eye 和 --channel")
         if a.download and not a.watch: p.error("start 的 --download 须与 --watch 一起使用")
         selection = {"auto_select": True} if a.eye is None else {"eye": a.eye, "channel": a.channel}
-        result = control(a.url, "start", **selection, delay_s=a.delay_s, duration_s=a.duration_s, bitrate=a.bitrate, equalize=a.equalize, min_amplitude_counts=a.min_amplitude_counts)
+        equalize = a.bitrate == 400 if a.equalize is None else a.equalize
+        result = control(a.url, "start", **selection, delay_s=a.delay_s, duration_s=a.duration_s, bitrate=a.bitrate, equalize=equalize, min_amplitude_counts=a.min_amplitude_counts)
         if a.watch:
             print(watch(a.url, a.output, download_on_finish=a.download, expected=result)); return
     elif a.action == "release":
