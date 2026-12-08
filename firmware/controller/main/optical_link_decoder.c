@@ -1,19 +1,84 @@
 #include "optical_link_decoder.h"
 #include <math.h>
 
+enum { NORMAL_INTERVAL_US = 2000, MAX_SHORT_GAP_US = 4000, MIN_CONVERSION_US = 400, NOMINAL_CONVERSION_US = 500 };
+enum { MIN_TOLERANT_BIT_US = 8000, BACKGROUND_PERIOD_US = 10000, PHASE_TABLE_SIZE = 64 };
+
+static float sine_phase(unsigned phase) {
+    static const float quarter[17]={
+        0.f,.09801714f,.19509032f,.29028468f,.38268343f,.47139674f,
+        .55557023f,.63439328f,.70710678f,.77301045f,.83146961f,.88192126f,
+        .92387953f,.95694034f,.98078528f,.99518473f,1.f
+    };
+    unsigned half=phase&31u;
+    float value=quarter[half<=16?half:32-half];
+    return phase&32u?-value:value;
+}
+
+/* The free-running ADC counter marks conversions. I2C read completion moves
+ * around that clock. Track only their relative phase to predict ambient light
+ * at the conversion; raw data and published packet times stay on board time. */
+static uint64_t conversion_time(ol_decoder_t *d,uint64_t us,uint64_t dt,unsigned step) {
+    if(d->initialized && step && dt<=MAX_SHORT_GAP_US) {
+        const float offset=d->conversion_offset_us+step*d->conversion_period_us-(float)dt;
+        if(fabsf(offset)<2*NOMINAL_CONVERSION_US) {
+            d->conversion_period_us-=.00012f*offset/step;
+            d->conversion_offset_us=.97f*offset;
+            return (uint64_t)((int64_t)us+(int)d->conversion_offset_us);
+        }
+    }
+    d->conversion_offset_us=0;
+    return us;
+}
+
+/* Fit the measured 100 Hz background and its first two harmonics in receiver
+ * time. Updating by timestamp keeps skipped conversions out of the estimate.
+ * Keep DC in the returned signal so long runs of equal bits remain visible. */
+static float reject_background(ol_decoder_t *d,uint64_t us,int32_t input) {
+    const float phase=(float)(us%BACKGROUND_PERIOD_US)*(PHASE_TABLE_SIZE/(float)BACKGROUND_PERIOD_US);
+    const unsigned index=(unsigned)phase;
+    const float fraction=phase-index;
+    const float sin0=sine_phase(index),cos0=sine_phase(index+16);
+    const float sine=sin0+fraction*(sine_phase(index+1)-sin0);
+    const float cosine=cos0+fraction*(sine_phase(index+17)-cos0);
+    const float sin2=2.f*sine*cosine,cos2=cosine*cosine-sine*sine;
+    const float basis[6]={cosine,sine,cos2,sin2,
+        cos2*cosine-sin2*sine,sin2*cosine+cos2*sine};
+    if(!d->background_ready) {
+        d->background_dc=input;
+        d->background_ready=true;
+    }
+    float periodic=0;
+    for(unsigned i=0;i<6;i++)periodic+=d->background_coeff[i]*basis[i];
+    const float error=(float)input-d->background_dc-periodic;
+    d->background_dc+=.004f*error;
+    for(unsigned i=0;i<6;i++)d->background_coeff[i]+=.008f*error*basis[i];
+    return (float)input-periodic;
+}
+
 static void clear_phases(ol_decoder_t *d) {
     memset(d->phase,0,sizeof(d->phase));
-    for(unsigned i=0;i<4;i++) d->phase[i].bucket=-1;
+    for(unsigned i=0;i<d->phase_count;i++) d->phase[i].bucket=-1;
 }
 void ol_decoder_init(ol_decoder_t *d,unsigned bitrate,bool equalize,float minimum_amplitude) {
     memset(d,0,sizeof(*d));
     d->bitrate=ol_rate_valid(bitrate)?bitrate:50;
     d->bit_us=1000000u/d->bitrate;
+    d->conversion_period_us=NOMINAL_CONVERSION_US;
+    const bool center_window=d->bit_us>=MIN_TOLERANT_BIT_US;
+    d->phase_count=center_window?OL_MAX_PHASES:4;
+    d->phase_step_us=d->bit_us/d->phase_count;
+    /* Use the middle of each candidate symbol at slower rates. The edges
+     * carry more of the neighboring symbol when the light or ADC settles. */
+    d->window_begin_us=center_window?d->bit_us/8:0;
+    d->window_end_us=d->bit_us-d->window_begin_us;
     d->equalize=equalize;
     d->minimum_amplitude=isfinite(minimum_amplitude)&&minimum_amplitude>0?minimum_amplitude:64;
     clear_phases(d);
 }
 void ol_decoder_gap(ol_decoder_t *d) {
+    if(d->initialized)++d->resets;
+    if(d->initialized && d->bitrate==OL_POOL_RATE)memset(&d->pool,0,sizeof(d->pool));
     d->initialized=d->counter_valid=false;
     clear_phases(d);
 }
@@ -48,11 +113,13 @@ static bool symbol(ol_decoder_t *d,ol_phase_t *p,float value,uint64_t end_us,ol_
     if(p->synced) {
         unsigned b=(value-p->midpoint)*p->contrast>0;
         p->bytes[p->bits/8]|=(uint8_t)(b<<(7-p->bits%8));
-        if(++p->bits==OL_FRAME_BITS) {
+        const unsigned bytes=ol_frame_bytes(d->bitrate);
+        if(++p->bits==bytes*8) {
             p->synced=false;
             ol_packet_t packet;
-            if(!ol_decode(p->bytes,&packet)){++d->crc_failures;return false;}
-            uint16_t crc=ol_get16(p->bytes+9);
+            const bool valid=d->bitrate==OL_POOL_RATE?ol_pool_decode(p->bytes,&packet):ol_decode(p->bytes,&packet);
+            if(!valid){++d->crc_failures;return false;}
+            uint16_t crc=ol_get16(p->bytes+bytes-2);
             if(d->packets && crc==d->last_crc && end_us>=d->last_packet_us &&
                 end_us-d->last_packet_us<2*d->bit_us){++d->duplicates;return false;}
             ++d->packets;d->last_crc=crc;d->last_packet_us=end_us;
@@ -64,8 +131,8 @@ static bool symbol(ol_decoder_t *d,ol_phase_t *p,float value,uint64_t end_us,ol_
             return true;
         }
     } else if(p->hcount==16) {
-        if(header_fit(p,OL_SYNC_LIVE,d->minimum_amplitude) ||
-           header_fit(p,OL_SYNC_TEST,d->minimum_amplitude)) {
+        if(header_fit(p,ol_sync(d->bitrate,false),d->minimum_amplitude) ||
+           header_fit(p,ol_sync(d->bitrate,true),d->minimum_amplitude)) {
             ++d->header_candidates;
             p->start_us=end_us-16ULL*d->bit_us;
         }
@@ -75,34 +142,61 @@ static bool symbol(ol_decoder_t *d,ol_phase_t *p,float value,uint64_t end_us,ol_
 
 bool ol_decoder_feed(ol_decoder_t *d,uint64_t us,int32_t raw,uint8_t counter,ol_decoded_t *out) {
     ++d->samples;
-    bool gap=false;
-    if(d->counter_valid && (uint8_t)(counter-d->last_counter)!=1){++d->counter_gaps;gap=true;}
-    if(d->initialized && (us<=d->last_us || us-d->last_us>2000)){++d->timing_gaps;gap=true;}
-    if(gap)ol_decoder_gap(d);
+    if(d->bitrate==OL_POOL_RATE)return ol_pool_receiver_feed(d,us,raw,counter,out);
+    const uint8_t step=d->counter_valid?(uint8_t)(counter-d->last_counter):1;
+    const uint64_t dt=d->initialized && us>d->last_us?us-d->last_us:0;
+    const bool counter_gap=step!=1;
+    const bool timing_gap=d->initialized && (!dt || dt>NORMAL_INTERVAL_US);
+    if(counter_gap)++d->counter_gaps;
+    if(timing_gap)++d->timing_gaps;
+    const bool gap=counter_gap || timing_gap;
+    if(gap) {
+        /* One conversion interval also elapses between consecutive valid
+         * reads. Bound missing coverage separately from total elapsed time.
+         * A whole empty symbol still discards the candidate below. */
+        const bool pool=d->bitrate==OL_POOL_RATE;
+        const unsigned missing_budget=pool?d->bit_us/2:d->bit_us/4;
+        const unsigned observed_interval=step>1?MIN_CONVERSION_US:0;
+        if((d->bit_us>=MIN_TOLERANT_BIT_US || pool) && dt && dt<=missing_budget+observed_interval &&
+           dt<=MAX_SHORT_GAP_US && step && (uint64_t)(step-1u)*MIN_CONVERSION_US<=dt) {
+            ++d->short_gaps;
+        } else {
+            ol_decoder_gap(d);
+        }
+    }
     d->last_counter=counter;d->counter_valid=true;
-    if(!d->initialized) {
-        d->last_y=d->last_v=raw;d->last_us=us;d->initialized=true;
+    const bool cancel_hum=d->bitrate<=100 || d->bitrate==OL_POOL_RATE;
+    const float sample=cancel_hum?reject_background(d,conversion_time(d,us,dt,step),raw):(float)raw;
+    if(!d->initialized || (gap && d->equalize)) {
+        /* The inverse filter needs adjacent readings. Restart its state
+         * without clearing surviving packet candidates or inventing samples. */
+        d->last_y=d->last_v=sample;d->last_us=us;d->initialized=true;
         return false;
     }
-    double value=raw;
+    double value=sample;
     if(d->equalize) {
         /* Optional nominal RC inverse, based on 220k/4.7nF + 1k/3.3uF.
          * It amplifies noise and is NOT a measured transfer calibration.
-         * Actual read timestamps are used; gaps invalidate all candidates. */
-        double dt=(us-d->last_us)*1e-6;
-        double a=exp(-dt/.001034),b=exp(-dt/.0033);
-        double v=(raw-b*d->last_y)/(1-b);
+         * Use actual read timestamps. */
+        double seconds=dt*1e-6;
+        double a=exp(-seconds/.001034),b=exp(-seconds/.0033);
+        double v=(sample-b*d->last_y)/(1-b);
         value=(v-a*d->last_v)/(1-a);
         d->last_v=v;
     }
-    d->last_y=raw;d->last_us=us;
+    d->last_y=sample;d->last_us=us;
     if(!isfinite(value)){ol_decoder_gap(d);return false;}
     bool decoded=false;
-    for(unsigned i=0;i<4;i++) {
+    /* Share the timestamp division across all phase candidates. */
+    const uint64_t symbol_index=us/d->bit_us;
+    const unsigned symbol_pos=(unsigned)(us-symbol_index*d->bit_us);
+    for(unsigned i=0;i<d->phase_count;i++) {
         ol_phase_t *p=&d->phase[i];
-        uint64_t offset=(uint64_t)i*d->bit_us/4;
-        if(us<offset)continue;
-        int64_t bucket=(int64_t)((us-offset)/d->bit_us);
+        const unsigned offset=i*d->phase_step_us;
+        const bool previous=symbol_pos<offset;
+        if(!symbol_index && previous)continue;
+        const int64_t bucket=(int64_t)symbol_index-previous;
+        const unsigned phase_pos=symbol_pos+(previous?d->bit_us:0)-offset;
         if(p->bucket<0)p->bucket=bucket;
         if(bucket!=p->bucket) {
             if(bucket!=p->bucket+1 || !p->count) {
@@ -116,7 +210,9 @@ bool ol_decoder_feed(ol_decoder_t *d,uint64_t us,int32_t raw,uint8_t counter,ol_
             }
             p->bucket=bucket;p->sum=0;p->count=0;
         }
-        p->sum+=value;++p->count;
+        if(phase_pos>=d->window_begin_us && phase_pos<d->window_end_us) {
+            p->sum+=value;++p->count;
+        }
     }
     return decoded;
 }

@@ -19,7 +19,7 @@ typedef struct { uint64_t board_us; uint32_t seq; int32_t pressure,temp;
     uint32_t d1,d2,reserved; } depth_row;
 typedef struct { uint64_t start_us,end_us; float amplitude,error;
     uint16_t source_ms,x_mm,y_mm; uint8_t sequence,test,inverted,wire[11];
-    uint8_t reserved[4]; } packet_row;
+    uint32_t decode_delay_us; } packet_row;
 _Static_assert(sizeof(optical_link_raw_record_t)==16 && sizeof(imu_row)==96 &&
                sizeof(depth_row)==32 && sizeof(packet_row)==48, "record ABI");
 _Static_assert(__BYTE_ORDER__==__ORDER_LITTLE_ENDIAN__, "little endian required");
@@ -27,6 +27,7 @@ enum { IDLE, SCANNING, LOCKING, DELAY, RECORDING, FROZEN };
 enum { SCAN_CHANNELS=8, SCAN_MIN_PACKETS=2, SCAN_SETTLE_US=20000, SCAN_IO_TIMEOUT_US=2000000 };
 typedef struct {
     uint32_t samples,packets,rails,gaps,timing_gaps;
+    uint32_t short_gaps,decoder_resets,header_candidates,crc_failures;
     double amplitude_sum,error_sum;
     uint64_t begin,end;
     bool qualified;
@@ -42,7 +43,11 @@ typedef struct {
     scan_row scan[SCAN_CHANNELS];
     uint32_t nr,ni,nd,np,raw_cap,imu_cap,depth_cap,packet_cap;
     uint32_t raw_overflow,imu_overflow,depth_overflow,packet_overflow;
-    uint32_t flag_gap,flag_timing,flag_rail,decoder_gap,decoder_timing,crc_fail,duplicates,header_candidates;
+    uint32_t flag_gap,flag_timing,flag_rail,decoder_gap,decoder_timing,short_gaps,decoder_resets;
+    uint32_t crc_fail,duplicates,header_candidates;
+    uint32_t pool_threshold_rescues,pool_header_rescues,pool_ambiguous_candidates,pool_vote_rejects;
+    uint32_t decoder_calls,decoder_max_us;
+    uint64_t decoder_total_us;
     uint32_t imu_unmapped,imu_discontinuities,depth_discontinuities,packet_discontinuities;
     packet_row last_packet; char reason[64];
 } run_t;
@@ -57,7 +62,7 @@ static ol_decoder_t dec;
 
 static bool live(unsigned phase){return phase==SCANNING || phase==LOCKING || phase==DELAY || phase==RECORDING;}
 static uint32_t new_generation(void){uint32_t n=++next_generation;return n?n:++next_generation;}
-static uint64_t packet_period_us(unsigned rate){return OL_FRAME_BITS*1000000ULL/rate+24000;}
+static uint64_t packet_period_us(unsigned rate){return (uint64_t)ol_period_ms(rate)*1000u;}
 static void freeze_locked(const char *reason) {
     if (!live(s.phase)) return;
     if(s.phase==SCANNING && !s.scan[s.scan_index].result[0]) {
@@ -147,7 +152,7 @@ void optical_link_sampler_ready(uint32_t generation,bool ready,const char *reaso
 void optical_link_abort(const char *reason) {portENTER_CRITICAL(&mux);freeze_locked(reason?reason:"aborted");portEXIT_CRITICAL(&mux);}
 
 void optical_link_raw(uint32_t generation,uint64_t us,int32_t raw,uint8_t counter,uint8_t flags) {
-    bool do_decode=false,scanning=false,reset=false;
+    bool do_decode=false,scanning=false,warming=false,reset=false;
     unsigned rate=0;bool equalize=false;float amp=0;
     portENTER_CRITICAL(&mux);advance_locked((uint64_t)esp_timer_get_time());
     if(s.phase==SCANNING && s.ready && !s.switch_pending && generation==s.generation && us>=s.scan_start && us<s.scan_deadline) {
@@ -159,6 +164,9 @@ void optical_link_raw(uint32_t generation,uint64_t us,int32_t raw,uint8_t counte
             if(flags&4)p->rails++;
             s.decoding=true;scanning=do_decode=true;
         }
+    } else if(s.phase==DELAY && s.rate==OL_POOL_RATE && s.ready && generation==s.generation && us<s.begin) {
+        if(s.decoding)freeze_locked("concurrent_raw_producer");
+        else {s.decoding=true;warming=do_decode=true;}
     } else if(s.phase==RECORDING && s.ready && generation==s.generation && us>=s.begin && us<s.end) {
         if(s.nr>=s.raw_cap){s.raw_overflow++;freeze_locked("raw_capacity");}
         else if(s.decoding){s.raw_overflow++;freeze_locked("concurrent_raw_producer");}
@@ -176,24 +184,45 @@ void optical_link_raw(uint32_t generation,uint64_t us,int32_t raw,uint8_t counte
     portEXIT_CRITICAL(&mux);
     if(!do_decode)return;
     if(reset)ol_decoder_init(&dec,rate,equalize,amp);
-    if(flags&7)ol_decoder_gap(&dec);
+    /* The decoder has the actual timestamp and counter. Only rail-clipped
+     * samples are discarded here. */
+    if(flags&4)ol_decoder_gap(&dec);
+    uint64_t decode_started_us=(uint64_t)esp_timer_get_time();
     ol_decoded_t frame;bool valid=!(flags&4) && ol_decoder_feed(&dec,us,raw,counter,&frame);
+    uint64_t decoded_at_us=(uint64_t)esp_timer_get_time();
     portENTER_CRITICAL(&mux);
+    if(warming){s.decoding=false;portEXIT_CRITICAL(&mux);return;}
     if(scanning) {
-        if(valid && generation==s.generation) {
-            scan_row *p=&s.scan[s.scan_index];p->packets++;
-            p->amplitude_sum+=frame.amplitude_counts;p->error_sum+=frame.header_error;
+        if(generation==s.generation) {
+            scan_row *p=&s.scan[s.scan_index];
+            p->short_gaps=dec.short_gaps;p->decoder_resets=dec.resets;
+            p->header_candidates=dec.header_candidates;p->crc_failures=dec.crc_failures;
+            if(valid) {
+                p->packets++;
+                p->amplitude_sum+=frame.amplitude_counts;p->error_sum+=frame.header_error;
+            }
         }
         s.decoding=false;portEXIT_CRITICAL(&mux);return;
     }
     s.decoder_gap=dec.counter_gaps;s.decoder_timing=dec.timing_gaps;s.crc_fail=dec.crc_failures;
+    s.short_gaps=dec.short_gaps;s.decoder_resets=dec.resets;
     s.duplicates=dec.duplicates;s.header_candidates=dec.header_candidates;
-    if(valid && generation==s.generation) {
+    s.pool_threshold_rescues=dec.pool_threshold_rescues;s.pool_header_rescues=dec.pool_header_rescues;
+    s.pool_ambiguous_candidates=dec.pool_ambiguous_candidates;
+    s.pool_vote_rejects=dec.pool_vote_rejects;
+    uint64_t decode_us=decoded_at_us-decode_started_us;
+    s.decoder_calls++;s.decoder_total_us+=decode_us;
+    if(decode_us>s.decoder_max_us)s.decoder_max_us=decode_us>UINT32_MAX?UINT32_MAX:(uint32_t)decode_us;
+    uint64_t ready_us=valid && rate==OL_POOL_RATE?decoded_at_us:0;
+    if(valid && generation==s.generation &&
+       (rate==OL_POOL_RATE?(ready_us>=s.begin && ready_us<s.end && ready_us>=frame.end_us):frame.end_us>=s.begin)) {
         packet_row p={0};p.start_us=frame.start_us;p.end_us=frame.end_us;
+        if(rate==OL_POOL_RATE)p.decode_delay_us=(uint32_t)(ready_us-frame.end_us);
         p.amplitude=frame.amplitude_counts;p.error=frame.header_error;p.source_ms=frame.packet.source_ms;
         p.x_mm=frame.packet.x_mm;p.y_mm=frame.packet.y_mm;p.sequence=frame.packet.sequence;
         p.test=frame.packet.test;p.inverted=frame.inverted;memcpy(p.wire,frame.wire,OL_FRAME_BYTES);
-        if(s.np && (uint8_t)(p.sequence-s.last_packet.sequence)!=1)s.packet_discontinuities++;
+        const unsigned sequence_mask=rate==OL_POOL_RATE?31u:255u;
+        if(s.np && (((unsigned)p.sequence-s.last_packet.sequence)&sequence_mask)!=1)s.packet_discontinuities++;
         s.last_packet=p;if(s.np<s.packet_cap)packet_rows[s.np++]=p;else s.packet_overflow++;
     }
     s.decoding=false;portEXIT_CRITICAL(&mux);
@@ -243,6 +272,7 @@ static const char *start_run(uint32_t delay,uint32_t duration,uint32_t eye,uint3
     /* Three complete packet periods allow two CRC packets at any start phase.
      * Reserve another 100 ms for phase fit and sampling jitter, plus settling. */
     s.scan_window=3*packet_period_us(rate)+100000;
+    if(rate==OL_POOL_RATE)s.scan_window+=350000;
     s.raw_cap=nr;s.imu_cap=ni;s.depth_cap=nd;s.packet_cap=(bytes-used)/sizeof(*packet_rows);
     portEXIT_CRITICAL(&mux);return NULL;
 }
@@ -268,7 +298,7 @@ static esp_err_t status(httpd_req_t *r) {
     NUM("scan_min_packets",SCAN_MIN_PACKETS);NUM("scan_window_ms",x.scan_window/1000);NUM("scan_settle_ms",SCAN_SETTLE_US/1000);
     NUM("scan_deadline_us",x.scan_deadline);
     uint64_t now=x.phase==FROZEN?x.frozen_us:(uint64_t)esp_timer_get_time();
-    uint64_t last=x.np?x.last_packet.end_us:x.begin;
+    uint64_t last=x.np?x.last_packet.end_us+x.last_packet.decode_delay_us:x.begin;
     bool lost=x.locked && now>=x.begin && now>=last && now-last>3*packet_period_us(x.rate);
     cJSON_AddBoolToObject(o,"signal_lost",lost);
     if(x.rate) {
@@ -290,20 +320,36 @@ static esp_err_t status(httpd_req_t *r) {
         cJSON_AddNumberToObject(row,"samples",p->samples);cJSON_AddNumberToObject(row,"packets",p->packets);
         cJSON_AddNumberToObject(row,"near_rail_flags",p->rails);cJSON_AddNumberToObject(row,"counter_gap_flags",p->gaps);
         cJSON_AddNumberToObject(row,"timing_gap_flags",p->timing_gaps);
+        cJSON_AddNumberToObject(row,"decoder_short_gaps",p->short_gaps);
+        cJSON_AddNumberToObject(row,"decoder_resets",p->decoder_resets);
+        cJSON_AddNumberToObject(row,"header_candidates",p->header_candidates);
+        cJSON_AddNumberToObject(row,"crc_failures",p->crc_failures);
         cJSON_AddNumberToObject(row,"amplitude_counts",p->packets?p->amplitude_sum/p->packets:0);
         cJSON_AddNumberToObject(row,"header_error",p->packets?p->error_sum/p->packets:0);
     }
+    cJSON_AddBoolToObject(o,"pool_xy_supported",true);
+    cJSON_AddBoolToObject(o,"packet_ready_time_available",x.rate==OL_POOL_RATE);
+    cJSON_AddBoolToObject(o,"source_time_available",x.rate!=OL_POOL_RATE);
     NUM("raw_count",x.nr);NUM("imu_count",x.ni);NUM("depth_count",x.nd);NUM("packets_count",x.np);
     NUM("raw_size",sizeof(optical_link_raw_record_t));NUM("imu_size",sizeof(imu_row));NUM("depth_size",sizeof(depth_row));NUM("packets_size",sizeof(packet_row));
     NUM("raw_overflow",x.raw_overflow);NUM("imu_overflow",x.imu_overflow);NUM("depth_overflow",x.depth_overflow);NUM("packets_overflow",x.packet_overflow);
     NUM("counter_gap_flags",x.flag_gap);NUM("timing_gap_flags",x.flag_timing);NUM("near_rail_flags",x.flag_rail);
-    NUM("decoder_counter_gaps",x.decoder_gap);NUM("decoder_timing_gaps",x.decoder_timing);NUM("crc_failures",x.crc_fail);NUM("duplicates",x.duplicates);NUM("header_candidates",x.header_candidates);
+    NUM("decoder_counter_gaps",x.decoder_gap);NUM("decoder_timing_gaps",x.decoder_timing);
+    NUM("decoder_short_gaps",x.short_gaps);NUM("decoder_resets",x.decoder_resets);
+    NUM("crc_failures",x.crc_fail);NUM("duplicates",x.duplicates);NUM("header_candidates",x.header_candidates);
+    NUM("pool_threshold_rescues",x.pool_threshold_rescues);NUM("pool_header_rescues",x.pool_header_rescues);
+    NUM("pool_ambiguous_candidates",x.pool_ambiguous_candidates);
+    NUM("pool_vote_rejects",x.pool_vote_rejects);
+    NUM("decoder_calls",x.decoder_calls);NUM("decoder_total_us",x.decoder_total_us);NUM("decoder_max_us",x.decoder_max_us);
+    NUM("decoder_mean_us",x.decoder_calls?(double)x.decoder_total_us/x.decoder_calls:0);
     NUM("imu_unmapped",x.imu_unmapped);NUM("imu_discontinuities",x.imu_discontinuities);NUM("depth_discontinuities",x.depth_discontinuities);NUM("packet_discontinuities",x.packet_discontinuities);
     NUM("first_raw_us",x.first_raw);NUM("last_raw_us",x.last_raw);
     NUM("real_sample_rate_hz",x.nr>1 && x.last_raw>x.first_raw ? (double)(x.nr-1)*1000000.0/(double)(x.last_raw-x.first_raw):0);
     if(x.np){cJSON *p=cJSON_AddObjectToObject(o,"last_packet");cJSON_AddNumberToObject(p,"sequence",x.last_packet.sequence);
-        cJSON_AddNumberToObject(p,"source_ms16",x.last_packet.source_ms);cJSON_AddNumberToObject(p,"x_cm",x.last_packet.x_mm/10.0);cJSON_AddNumberToObject(p,"y_cm",x.last_packet.y_mm/10.0);
-        cJSON_AddBoolToObject(p,"test",x.last_packet.test);cJSON_AddNumberToObject(p,"start_us",x.last_packet.start_us);cJSON_AddNumberToObject(p,"end_us",x.last_packet.end_us);}
+        if(x.rate!=OL_POOL_RATE)cJSON_AddNumberToObject(p,"source_ms16",x.last_packet.source_ms);
+        cJSON_AddNumberToObject(p,"x_cm",x.last_packet.x_mm/10.0);cJSON_AddNumberToObject(p,"y_cm",x.last_packet.y_mm/10.0);
+        cJSON_AddBoolToObject(p,"test",x.last_packet.test);cJSON_AddNumberToObject(p,"start_us",x.last_packet.start_us);cJSON_AddNumberToObject(p,"end_us",x.last_packet.end_us);
+        if(x.rate==OL_POOL_RATE)cJSON_AddNumberToObject(p,"ready_us",x.last_packet.end_us+x.last_packet.decode_delay_us);}
 #undef NUM
     char *json=cJSON_PrintUnformatted(o);cJSON_Delete(o);if(!json)return httpd_resp_send_500(r);
     httpd_resp_set_type(r,"application/json");httpd_resp_set_hdr(r,"Cache-Control","no-store");esp_err_t err=httpd_resp_sendstr(r,json);free(json);return err;
@@ -335,6 +381,7 @@ static esp_err_t post(httpd_req_t *req) {
 #define OPTIONAL_INT(name,target,lo,hi) do{v=cJSON_GetObjectItemCaseSensitive(o,name);if(v&&!u32(v,lo,hi,&target))bad=true;}while(0)
         OPTIONAL_INT("delay_s",delay,0,120);OPTIONAL_INT("duration_s",duration,1,60);OPTIONAL_INT("bitrate",rate,1,500);
 #undef OPTIONAL_INT
+        eq=rate==OL_POOL_RATE;
         const cJSON *eye_arg=cJSON_GetObjectItemCaseSensitive(o,"eye"),*channel_arg=cJSON_GetObjectItemCaseSensitive(o,"channel");
         if(eye_arg||channel_arg) {
             auto_select=false;
