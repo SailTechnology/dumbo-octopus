@@ -140,7 +140,9 @@ class OnlineTest(unittest.TestCase):
         self.control.return_value=state("scanning")
         with patch("sys.argv",["optical_link.py","--url","http://fake","start","--bitrate","400","--switch-margin-pct","25"]):
             mod.main()
-        self.assertEqual(self.control.call_args.kwargs['rescan_interval_s'],10)
+        self.assertEqual(self.control.call_args.kwargs['rescan_interval_s'],2)
+        self.assertEqual(self.control.call_args.kwargs['scan_mode'],'interleaved')
+        self.assertEqual(self.control.call_args.kwargs['crc_bits'],8)
         self.assertEqual(self.control.call_args.kwargs['switch_margin_pct'],25)
 
     def test_manual_route_cannot_silently_enable_rescanning(self):

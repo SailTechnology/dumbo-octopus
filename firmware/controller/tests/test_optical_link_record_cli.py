@@ -126,6 +126,28 @@ class ArchiveTest(unittest.TestCase):
             records=mod.FORMATS['raw'].iter_unpack((run/'raw.bin').read_bytes())
             self.assertTrue(any(row[-1]&8 for row in records))
 
+    def test_fast_crc8_record_survives_verified_download(self):
+        meta=json.loads((fixture/'fast-status.json').read_text())
+        def from_c(base,query=None,body=None):
+            self.assertIsNone(body)
+            if query is None:return json.dumps(meta).encode(),{}
+            stem=f"fast-{query['part']}-{query['offset']}"
+            return (fixture/(stem+'.bin')).read_bytes(),{'X-Optical-Link-Page':(fixture/(stem+'.header')).read_text()}
+        mod.request=from_c
+        with tempfile.TemporaryDirectory(dir=fixture) as tmp:
+            run=mod.download('http://fake',Path(tmp));mod.verify_archive(run,meta)
+            saved=json.loads((run/'metadata.json').read_text())
+            self.assertEqual(saved['crc_bits'],8);self.assertEqual(saved['frame_bytes'],7)
+            self.assertEqual(saved['packet_period_ms'],164);self.assertEqual(saved['scan_mode'],'interleaved')
+            self.assertEqual(saved['rescan_history'],meta['rescan_history'])
+            self.assertEqual([x['result'] for x in saved['rescan_history']],
+                             ['probe_kept_route','switched','candidate_rejected','switched','interrupted'])
+            import csv
+            with (run/'packets.csv').open() as f: rows=list(csv.DictReader(f))
+            self.assertTrue(rows)
+            self.assertTrue(all(len(r['wire_hex'])==14 and int(r['end_us'])-int(r['start_us'])==140000 for r in rows))
+            self.assertTrue(all(r['source_ms16_unsynced']=='' for r in rows))
+
     def test_cli_defaults_to_auto_and_requires_both_manual_arguments(self):
         with patch.object(mod, "control", return_value={}) as control, contextlib.redirect_stdout(io.StringIO()):
             with patch("sys.argv", ["optical_link.py", "--url", "http://fake", "start"]): mod.main()

@@ -1,0 +1,794 @@
+{
+  "date_local": "2026-12-08",
+  "timezone": "Asia/Shanghai",
+  "branch": "codex/optical-rx-repair",
+  "kind": "local_build_simulated_optical_link_and_legacy_adc_replay",
+  "hardware_tested": false,
+  "ota_performed": false,
+  "builds": {
+    "controller": {
+      "version": "1.1.4-poolrx5-n8r8",
+      "bytes": 1334320,
+      "image_sha256": "234b7f4e333a74bfe9d1356bf8db72ce8da4b19677ccfe9dd0f11d68a55e1103",
+      "elf_sha256": "e72f822d40e8cd0ea555dd5365ef6e811cd1fa474b444504d6be448cd793e0f4",
+      "checks": {
+        "two_ota_slots": true,
+        "rollback_enabled": true,
+        "ota_and_optical_api_embedded": true,
+        "source_matches_build_stage": true
+      }
+    },
+    "beacon": {
+      "version": "1.0.3-poolcrc8-n8r8",
+      "bytes": 854832,
+      "image_sha256": "a5a56565b9860fbd0f22c69cefd9a13d224e22328e3dde62c08215749ca1d9c1",
+      "elf_sha256": "6b6f320582647ea8f64b82db515ab356920b09b21d029501fa66d170b2a57097",
+      "checks": {
+        "two_ota_slots": true,
+        "rollback_enabled": true,
+        "ota_and_optical_api_embedded": true,
+        "source_matches_build_stage": true,
+        "beacon_tick_dependencies_in_iram": true
+      }
+    }
+  },
+  "source_sha256": {
+    "firmware/beacon/CMakeLists.txt": "2151c39106a15091b7665dffb24ed7ba1f32199ac2191ef9bdf62ea4915e859d",
+    "firmware/beacon/include/beacon_core.h": "66c89120a2609d6952c69c3a4c433bd041879bee862ea55a1f01ed90fe0dd017",
+    "firmware/beacon/include/optical_link_wire.h": "9c893e978a93a0fe54445b91c64adf1724f1f4f3839ea0906a38e313cf0d494f",
+    "firmware/beacon/main/beacon_core.c": "7bd9b2178856a42367e9d1078a1ac8d02982ab9e5deba73be137dee613e98e54",
+    "firmware/beacon/main/beacon_http.c": "d72734fefb0a766bde934fd78178088962d67e9c9bcafc6b41c24be630307bba",
+    "firmware/beacon/main/beacon_protocol.c": "4ae34032e30f33c99ad952f6dd8ba98c4243de8931cb644b7e89a3359b64a2ba",
+    "firmware/beacon/tests/test_core.c": "59443933c70770ffc7dc77e1a7fec6292955c27aa70784477237933f32fae99b",
+    "firmware/controller/CMakeLists.txt": "d156a8f3604b576d76250aad53950d2a895bceabe5faf47c6388735253ed30c6",
+    "firmware/controller/include/optical_link_decoder.h": "dda38678bbe7f50c3abb705887c7ef84cdd582496c15c1fe7d31bd126f118757",
+    "firmware/controller/include/optical_link_pool.h": "c204afa54334a0fd889f8ed922bc5e2bcd0fd5489299718be679d345cf008d1c",
+    "firmware/controller/include/optical_link_strength.h": "d9dad744a0fde282633cf6ae6cd1ed58e965d3d8f59638244816e17c3145367e",
+    "firmware/controller/include/optical_link_wire.h": "9c893e978a93a0fe54445b91c64adf1724f1f4f3839ea0906a38e313cf0d494f",
+    "firmware/controller/main/CMakeLists.txt": "c8a0a7589783acb87f155a5a6915227c4d8508e834a8480d806840a17992fb44",
+    "firmware/controller/main/optical_link.c": "6b661a1252396f6d57e89b5c6bb999b7ffc205527e26b45d22d737bee3427827",
+    "firmware/controller/main/optical_link_decoder.c": "a197320dfb0ccbf84806a09d930f394c39d816382072503d8c206224c803874a",
+    "firmware/controller/main/optical_link_pool.c": "4cbe119090eb1bf5695769101ea124cf19fb6bed780452f5a78a566238e2ecb3",
+    "firmware/controller/main/optical_link_strength.c": "85e0da88428d6452b4031702bed8e1659abbde77b5ff6e60819e86e4fc2a240b",
+    "firmware/controller/tests/optical_pool_stream.c": "ffa5fad9d4e35469f27b0d7709280f29268f205556e466d3801fb1c7bffc288a",
+    "firmware/controller/tests/test_optical_crc8_stream.py": "88a9aa53e4e68bc3e78d398cefd3b4aa739d4e3dad8082f38f17d071bbac272e",
+    "firmware/controller/tests/test_optical_link_end_to_end.c": "32af656ccdd120b52214bfeb77573ae3d7e1ecc2673d691f1309756a9a84a0e2",
+    "firmware/controller/tests/test_optical_link_host.py": "6fcced0ef2873e08aa4d939dc09c8c3083d76b75e084179bdd3d98f61aebb877",
+    "firmware/controller/tests/test_optical_link_record.c": "e16ced21df1cfce1acbb0904d96e7853b948220340b8a8af95454be771d3cb14",
+    "firmware/controller/tests/test_optical_link_record_cli.py": "58aaf7b87f9c3c09caeca5ce3fb19273a5c32b89af97a29b993d1e76f0a47cde",
+    "firmware/controller/tests/test_optical_link_record_runner.py": "d65dec38b3703b364a86503a51a692b46bcb18bdbd9c38d812ca59eb57d77979",
+    "firmware/controller/tests/test_optical_link_strength.c": "dc6b5e69d201be22741d42f8c79075e6bdcf367bb8369620d092ec131427dac4",
+    "firmware/controller/tests/test_optical_pool_decisions.c": "9b68652112888898cd5b6d91ed2bb0401cf6ae3044ab779040074feecc294a3c",
+    "地面站/optical_link.py": "fd9eb368b233b9e4d6fdca00bc2a2fcc71795003d45907dd32e5b9f8fef585c5",
+    "地面站/optical_link_beacon.py": "700dfe830bb8d4ddda1f6b6fde353473413868940e9a0dec4368c01707e90cc0",
+    "地面站/tests/test_optical_link_beacon.py": "848134ddb9b75d05c0c296bc4c354830e9fbf3e3db3b9decb3a20dda0a9c9e36",
+    "地面站/tests/test_optical_link_online.py": "9546caa4aaea4fa1840acbba20bde8188d9150f8a0298023467ffed8d8ec13ee",
+    "地面站/tests/test_optical_pool_archive.py": "a709d49d16b76a13088de59fe6f9d7f3ed71e5fa1786cfe0c62c37c648ca7192"
+  },
+  "wire_headers_identical": true,
+  "protocol": {
+    "crc_bits": 8,
+    "bytes": 7,
+    "frame_ms": 140,
+    "period_ms": 164,
+    "continuous_packets_per_s": 6.097560975609756,
+    "startup": "first candidate withheld; successor sequence and 164ms +/-5ms required"
+  },
+  "checks": {
+    "single_double_bit_errors_rejected": 204288,
+    "host_suites": {
+      "decoder": "pass",
+      "decisions": "pass",
+      "strength": "pass",
+      "end_to_end": "pass"
+    },
+    "beacon_test_groups": 15,
+    "station_tests": 27,
+    "production_archive_tests": 9,
+    "ota_upload_tests": 6,
+    "ota_offline_pass": true,
+    "sampler_maintenance_pass": true,
+    "crc8_stream_positive": [
+      {
+        "name": "clean",
+        "skip": 0,
+        "samples": 132000,
+        "positive": true,
+        "wrong": 0,
+        "missing": 0,
+        "summary": true,
+        "returned": 398,
+        "resets": 0,
+        "headers": 30917,
+        "crc_failures": 19847,
+        "threshold_rescues": 0,
+        "header_rescues": 0,
+        "ambiguous": 1,
+        "continuity_rejects": 1
+      },
+      {
+        "name": "clean",
+        "skip": 127,
+        "samples": 132000,
+        "positive": true,
+        "wrong": 0,
+        "missing": 0,
+        "summary": true,
+        "returned": 398,
+        "resets": 0,
+        "headers": 30793,
+        "crc_failures": 19737,
+        "threshold_rescues": 0,
+        "header_rescues": 0,
+        "ambiguous": 2,
+        "continuity_rejects": 1
+      },
+      {
+        "name": "clean",
+        "skip": 1024,
+        "samples": 132000,
+        "positive": true,
+        "wrong": 0,
+        "missing": 0,
+        "summary": true,
+        "returned": 395,
+        "resets": 0,
+        "headers": 30787,
+        "crc_failures": 19877,
+        "threshold_rescues": 0,
+        "header_rescues": 0,
+        "ambiguous": 1,
+        "continuity_rejects": 1
+      },
+      {
+        "name": "background",
+        "skip": 0,
+        "samples": 132000,
+        "positive": true,
+        "wrong": 0,
+        "missing": 0,
+        "summary": true,
+        "returned": 398,
+        "resets": 0,
+        "headers": 30901,
+        "crc_failures": 19837,
+        "threshold_rescues": 0,
+        "header_rescues": 0,
+        "ambiguous": 1,
+        "continuity_rejects": 1
+      },
+      {
+        "name": "background",
+        "skip": 127,
+        "samples": 132000,
+        "positive": true,
+        "wrong": 0,
+        "missing": 0,
+        "summary": true,
+        "returned": 398,
+        "resets": 0,
+        "headers": 30794,
+        "crc_failures": 19735,
+        "threshold_rescues": 0,
+        "header_rescues": 0,
+        "ambiguous": 2,
+        "continuity_rejects": 1
+      },
+      {
+        "name": "background",
+        "skip": 1024,
+        "samples": 132000,
+        "positive": true,
+        "wrong": 0,
+        "missing": 0,
+        "summary": true,
+        "returned": 395,
+        "resets": 0,
+        "headers": 30787,
+        "crc_failures": 19890,
+        "threshold_rescues": 0,
+        "header_rescues": 0,
+        "ambiguous": 1,
+        "continuity_rejects": 1
+      },
+      {
+        "name": "background_read_gaps",
+        "skip": 0,
+        "samples": 120526,
+        "positive": true,
+        "wrong": 0,
+        "missing": 0,
+        "summary": true,
+        "returned": 398,
+        "resets": 0,
+        "headers": 30574,
+        "crc_failures": 19744,
+        "threshold_rescues": 0,
+        "header_rescues": 0,
+        "ambiguous": 0,
+        "continuity_rejects": 1
+      },
+      {
+        "name": "background_read_gaps",
+        "skip": 127,
+        "samples": 120526,
+        "positive": true,
+        "wrong": 0,
+        "missing": 0,
+        "summary": true,
+        "returned": 398,
+        "resets": 0,
+        "headers": 30489,
+        "crc_failures": 19563,
+        "threshold_rescues": 0,
+        "header_rescues": 0,
+        "ambiguous": 0,
+        "continuity_rejects": 1
+      },
+      {
+        "name": "background_read_gaps",
+        "skip": 1024,
+        "samples": 120526,
+        "positive": true,
+        "wrong": 0,
+        "missing": 0,
+        "summary": true,
+        "returned": 395,
+        "resets": 0,
+        "headers": 30269,
+        "crc_failures": 19482,
+        "threshold_rescues": 0,
+        "header_rescues": 0,
+        "ambiguous": 1,
+        "continuity_rejects": 1
+      },
+      {
+        "name": "mixed_bad_crc",
+        "skip": 0,
+        "samples": 132000,
+        "positive": true,
+        "wrong": 0,
+        "missing": 57,
+        "summary": true,
+        "returned": 341,
+        "resets": 0,
+        "headers": 36676,
+        "crc_failures": 27163,
+        "threshold_rescues": 0,
+        "header_rescues": 0,
+        "ambiguous": 1,
+        "continuity_rejects": 2
+      },
+      {
+        "name": "mixed_bad_crc",
+        "skip": 127,
+        "samples": 132000,
+        "positive": true,
+        "wrong": 0,
+        "missing": 57,
+        "summary": true,
+        "returned": 341,
+        "resets": 0,
+        "headers": 36567,
+        "crc_failures": 27085,
+        "threshold_rescues": 0,
+        "header_rescues": 0,
+        "ambiguous": 2,
+        "continuity_rejects": 2
+      },
+      {
+        "name": "mixed_bad_crc",
+        "skip": 1024,
+        "samples": 132000,
+        "positive": true,
+        "wrong": 0,
+        "missing": 56,
+        "summary": true,
+        "returned": 339,
+        "resets": 0,
+        "headers": 36394,
+        "crc_failures": 27021,
+        "threshold_rescues": 0,
+        "header_rescues": 0,
+        "ambiguous": 1,
+        "continuity_rejects": 1
+      }
+    ],
+    "crc8_negative": [
+      {
+        "name": "bad_crc",
+        "skip": 0,
+        "samples": 132000,
+        "positive": false,
+        "wrong": 0,
+        "missing": 0,
+        "summary": true,
+        "returned": 0,
+        "resets": 0,
+        "headers": 71760,
+        "crc_failures": 71693,
+        "threshold_rescues": 0,
+        "header_rescues": 0,
+        "ambiguous": 0,
+        "continuity_rejects": 8
+      },
+      {
+        "name": "noise",
+        "skip": 0,
+        "samples": 132000,
+        "positive": false,
+        "wrong": 0,
+        "missing": 0,
+        "summary": true,
+        "returned": 0,
+        "resets": 0,
+        "headers": 17214,
+        "crc_failures": 17186,
+        "threshold_rescues": 0,
+        "header_rescues": 0,
+        "ambiguous": 0,
+        "continuity_rejects": 3
+      },
+      {
+        "name": "legacy_crc16_mismatch",
+        "sha256": "979646ae390827474058fd7f8e7856a1368f47aba6e6ea2a990de69111b465fe",
+        "positive": false,
+        "summary": true,
+        "returned": 0,
+        "resets": 0,
+        "headers": 29499,
+        "crc_failures": 29467,
+        "threshold_rescues": 0,
+        "header_rescues": 0,
+        "ambiguous": 0,
+        "continuity_rejects": 4
+      },
+      {
+        "name": "legacy_crc16_mismatch",
+        "sha256": "629732513ab9601cb4d1d884c647b683925e2a208922b89b838d9cfb28e66c57",
+        "positive": false,
+        "summary": true,
+        "returned": 0,
+        "resets": 0,
+        "headers": 7835,
+        "crc_failures": 7828,
+        "threshold_rescues": 0,
+        "header_rescues": 0,
+        "ambiguous": 0,
+        "continuity_rejects": 0
+      },
+      {
+        "name": "legacy_crc16_mismatch",
+        "sha256": "98edec3dd43fda13dc89cb0254a254a9495dde2c577c7bd9122cf3915db1d145",
+        "positive": false,
+        "summary": true,
+        "returned": 0,
+        "resets": 0,
+        "headers": 27162,
+        "crc_failures": 27096,
+        "threshold_rescues": 0,
+        "header_rescues": 0,
+        "ambiguous": 0,
+        "continuity_rejects": 9
+      },
+      {
+        "name": "measured_background",
+        "sha256": "97d95d35b1e157ffdca8f92d987dc9609f528d8cd270f17a5061aa8233081559",
+        "positive": false,
+        "summary": true,
+        "returned": 0,
+        "resets": 0,
+        "headers": 742,
+        "crc_failures": 742,
+        "threshold_rescues": 0,
+        "header_rescues": 0,
+        "ambiguous": 0,
+        "continuity_rejects": 0
+      }
+    ],
+    "legacy_real_replay_runs": 120,
+    "legacy_failures": []
+  },
+  "model_timing": {
+    "weak_probe_us": 101400,
+    "ready_to_ready_gap_with_reacquisition_us": 656400,
+    "uninterrupted_5hz_verified": false
+  },
+  "rescan_history": [
+    {
+      "begin_us": 244175800,
+      "end_us": 244277200,
+      "previous_route": 4,
+      "selected_route": 4,
+      "result": "probe_kept_route",
+      "trigger": "periodic",
+      "kind": "strength_probe",
+      "routes": [
+        {
+          "route": 0,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        },
+        {
+          "route": 1,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        },
+        {
+          "route": 2,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        },
+        {
+          "route": 3,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        },
+        {
+          "route": 4,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        },
+        {
+          "route": 5,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": true
+        },
+        {
+          "route": 6,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        },
+        {
+          "route": 7,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        }
+      ]
+    },
+    {
+      "begin_us": 246277200,
+      "end_us": 247095800,
+      "previous_route": 4,
+      "selected_route": 6,
+      "result": "switched",
+      "trigger": "periodic",
+      "kind": "strength_probe",
+      "routes": [
+        {
+          "route": 0,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        },
+        {
+          "route": 1,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        },
+        {
+          "route": 2,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        },
+        {
+          "route": 3,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        },
+        {
+          "route": 4,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        },
+        {
+          "route": 5,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        },
+        {
+          "route": 6,
+          "packets": 2,
+          "amplitude_counts": 151675.921875,
+          "qualified": true,
+          "probe_strength": 81908.8046875,
+          "probe_valid": true
+        },
+        {
+          "route": 7,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        }
+      ]
+    },
+    {
+      "begin_us": 249095800,
+      "end_us": 250159900,
+      "previous_route": 6,
+      "selected_route": 6,
+      "result": "candidate_rejected",
+      "trigger": "periodic",
+      "kind": "strength_probe",
+      "routes": [
+        {
+          "route": 0,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        },
+        {
+          "route": 1,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        },
+        {
+          "route": 2,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        },
+        {
+          "route": 3,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        },
+        {
+          "route": 4,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        },
+        {
+          "route": 5,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        },
+        {
+          "route": 6,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        },
+        {
+          "route": 7,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 450445.15625,
+          "probe_valid": true
+        }
+      ]
+    },
+    {
+      "begin_us": 251159900,
+      "end_us": 252671900,
+      "previous_route": 6,
+      "selected_route": 1,
+      "result": "switched",
+      "trigger": "signal_loss",
+      "kind": "strength_sweep",
+      "routes": [
+        {
+          "route": 0,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": true
+        },
+        {
+          "route": 1,
+          "packets": 2,
+          "amplitude_counts": 82849.28125,
+          "qualified": true,
+          "probe_strength": 39890.48046875,
+          "probe_valid": true
+        },
+        {
+          "route": 2,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": true
+        },
+        {
+          "route": 3,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": true
+        },
+        {
+          "route": 4,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": true
+        },
+        {
+          "route": 5,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": true
+        },
+        {
+          "route": 6,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": true
+        },
+        {
+          "route": 7,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": true
+        }
+      ]
+    },
+    {
+      "begin_us": 302125800,
+      "end_us": 302175800,
+      "previous_route": 1,
+      "selected_route": 255,
+      "result": "interrupted",
+      "trigger": "signal_loss",
+      "kind": "strength_sweep",
+      "routes": [
+        {
+          "route": 0,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        },
+        {
+          "route": 1,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        },
+        {
+          "route": 2,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        },
+        {
+          "route": 3,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        },
+        {
+          "route": 4,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        },
+        {
+          "route": 5,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        },
+        {
+          "route": 6,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        },
+        {
+          "route": 7,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false,
+          "probe_strength": 0,
+          "probe_valid": false
+        }
+      ]
+    }
+  ],
+  "record_duration_us": 60000000,
+  "log_sha256": {
+    "crc8-host-final.log": "df60174a32fbf85b9dfb1e5965482ec7d3c5da1d8b92694cb5d0cd559875da90",
+    "crc8-recorder-final.log": "c69b4fb28c96c287c2c1a14c2a24bcd4aad008812f684b550c11392de0548949",
+    "crc8-station-final.log": "2253b0179d7c9313ec161efc8eedfdd1b57329d488f5e29ae12f575e74d98d2b",
+    "crc8-beacon-final.log": "efda0db600870ecd63751a141e46ab9627749692a08ee3d529f78df9d39eb3cb",
+    "crc8-stream-final.log": "c1235ce342592a2de24ba02202da1edffe9871ec04a54e09a9c5e3ee801b9f12",
+    "poolrx5-final-legacy.log": "a3b50619c42dbfe00c390eaa23efb2a043b0eb3548042790a6672a2604ef4126",
+    "poolrx5-ota.log": "cb9a19ca4537d89645bd48785a35cccc84bc2518ad5bcbe9e0a961bb285447cd",
+    "poolrx5-uploader.log": "78edc8ca6dac7b405cf968fae5e43b772baf8db02193c645732effe3bae676f2",
+    "poolrx5-optical-maintenance.log": "3f8fa9bb9b0a59f250e2d7322ff2e7e4ab90443161bc8b1d84e70f57c2a1223e",
+    "poolrx5-final-build.log": "96cafea82a32fbf339842e4cdcd82813fe79218504381c8b9a283e073bf6a3ff"
+  },
+  "limitations": [
+    "CRC8 remains weaker than CRC16",
+    "new CRC8 and moving routes have not been tested on hardware",
+    "no Z or source clock in the compact payload",
+    "Mars4HW input not integrated",
+    "PSRAM recording requires power until download"
+  ]
+}

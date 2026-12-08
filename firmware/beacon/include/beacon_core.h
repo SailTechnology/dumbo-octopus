@@ -38,7 +38,7 @@ typedef struct {
     uint8_t identify_channel; /* zero based */
     beacon_channel_t channels[BEACON_CHANNELS];
     uint16_t bitrate, source_ms16, x_mm, y_mm, expiry_ms;
-    uint8_t optical_channel;
+    uint8_t optical_channel, crc_bits;
     bool optical_test, offline;
 } beacon_command_t;
 
@@ -54,7 +54,7 @@ typedef struct {
     bool running, identifying, timing_fault;
     beacon_stop_t last_stop;
     bool optical_active, optical_test, optical_offline, optical_frame, optical_valid, optical_pending;
-    uint8_t optical_channel, optical_seq, optical_bit, optical_frame_data[OL_FRAME_BYTES];
+    uint8_t optical_channel, optical_seq, optical_bit, optical_crc_bits, optical_frame_bytes, optical_frame_data[OL_FRAME_BYTES];
     uint16_t optical_bitrate, optical_expiry_ms, optical_source_ms, optical_x, optical_y;
     uint16_t optical_pending_source, optical_pending_x, optical_pending_y;
     uint32_t optical_period_ms, optical_bit_period_us, optical_sent;

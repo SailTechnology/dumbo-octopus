@@ -38,6 +38,9 @@ typedef struct {
     float period_us, angle_us, read_offset_us, previous_clean[2];
     ol_pool_candidate_t candidates[4];
     uint64_t candidate_end_us, candidate_due_us;
+    uint64_t crc8_pending_end_us;
+    uint8_t crc8_pending_sequence,crc8_last_sequence;
+    bool crc8_pending_valid,crc8_confirmed;
     uint8_t candidate_count;
     bool candidate_overflow;
 } ol_pool_receiver_t;

@@ -198,6 +198,8 @@ static esp_err_t optical_get(httpd_req_t *req)
     cJSON_AddBoolToObject(root,"offline",c->optical_offline);
     cJSON_AddNumberToObject(root,"channel",c->optical_channel+1);
     cJSON_AddNumberToObject(root,"bitrate",c->optical_bitrate);
+    cJSON_AddNumberToObject(root,"crc_bits",c->optical_crc_bits);
+    cJSON_AddBoolToObject(root,"pool_crc8_supported",true);
     cJSON_AddNumberToObject(root,"period_ms",c->optical_period_ms);
     cJSON_AddNumberToObject(root,"expiry_ms",c->optical_expiry_ms);
     cJSON_AddNumberToObject(root,"lease_remaining_ms",remaining_ms(c->run_deadline_us,now));

@@ -24,6 +24,7 @@ exe = out / "test_recorder"
 subprocess.run([a.cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-I", str(root / "include"), "-I", str(sdk),
                 str(root / "tests/test_optical_link_record.c"), str(root / "main/optical_link_decoder.c"),
                 str(root / "main/optical_link_pool.c"),
+                str(root / "main/optical_link_strength.c"),
                 a.cjson_link, "-lm", "-o", str(exe)], check=True, env=env)
 subprocess.run([str(exe), str(out)], check=True, env=env)
 subprocess.run([sys.executable, str(root / "tests/test_optical_link_record_cli.py")], check=True, env=env)

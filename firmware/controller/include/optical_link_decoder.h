@@ -23,7 +23,7 @@ typedef struct {
 enum { OL_MAX_PHASES = 8 };
 
 typedef struct {
-    unsigned bitrate, bit_us, phase_count, phase_step_us;
+    unsigned bitrate, bit_us, phase_count, phase_step_us, crc_bits;
     unsigned window_begin_us, window_end_us;
     bool equalize, initialized, counter_valid, background_ready;
     uint8_t last_counter;
@@ -35,12 +35,13 @@ typedef struct {
     uint32_t samples, counter_gaps, timing_gaps, short_gaps, resets;
     uint32_t header_candidates, crc_failures, duplicates, packets;
     uint32_t pool_threshold_rescues, pool_header_rescues, pool_ambiguous_candidates;
-    uint32_t pool_vote_rejects;
+    uint32_t pool_vote_rejects, pool_continuity_rejects;
     ol_phase_t phase[OL_MAX_PHASES];
     ol_pool_receiver_t pool;
 } ol_decoder_t;
 
 void ol_decoder_init(ol_decoder_t *d,unsigned bitrate,bool equalize,float minimum_amplitude);
+void ol_decoder_init_crc(ol_decoder_t *d,unsigned bitrate,bool equalize,float minimum_amplitude,unsigned crc_bits);
 /* Use only actual ADC readings and receiver timestamps. A short low-rate gap
  * can preserve candidates. Invalid timing and larger gaps reset them. */
 bool ol_decoder_feed(ol_decoder_t *d,uint64_t us,int32_t raw,uint8_t counter,ol_decoded_t *out);

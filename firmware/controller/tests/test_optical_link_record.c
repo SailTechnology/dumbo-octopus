@@ -56,16 +56,18 @@ static void illuminate(uint32_t gen,uint64_t end,int dc,int amplitude,int kind) 
         uint64_t t=clock_us+13751,frame_no=t/period,within=t%period;
         ol_packet_t packet={.sequence=(uint8_t)frame_no,.source_ms=(uint16_t)(frame_no*period/1000),.x_mm=3456,.y_mm=7890,.test=true};
         uint8_t wire[OL_FRAME_BYTES];
-        if(s.rate==OL_POOL_RATE)ol_pool_encode(&packet,wire);else ol_encode(&packet,wire);
-        ol_balance_bytes(wire,ol_frame_bytes(s.rate));
+        if(s.rate==OL_POOL_RATE)ol_pool_encode_crc(&packet,wire,s.crc_bits);else ol_encode(&packet,wire);
+        ol_balance_bytes(wire,ol_frame_bytes_for_crc(s.rate,s.crc_bits));
         unsigned b=(unsigned)(within/bit_us);
-        bool on=b<8*ol_frame_bytes(s.rate) && ((wire[b/8]>>(7-b%8))&1);
+        bool on=b<8*ol_frame_bytes_for_crc(s.rate,s.crc_bits) && ((wire[b/8]>>(7-b%8))&1);
         if(kind==1)on=(t/bit_us)%2; /* Bright flicker with no target preamble/CRC. */
+        if(kind==2)on=(t/3649)%2; /* Non-target flicker with large fast score. */
         double input=dc+(on?amplitude:-amplitude);
         first=input+(first-input)*exp(-.0005/.001034);
         last=first+(last-first)*exp(-.0005/.0033);
         int32_t raw=(int32_t)last;uint8_t flags=(raw<=-8300000||raw>=8300000)?4:0;
         optical_link_raw(gen,clock_us,raw,counter++,flags);
+        if(gen!=s.generation || !s.ready || s.switch_pending || s.phase==FROZEN){clock_us+=500;break;}
     }
 }
 static void scan_all(bool missing_first_eye,bool signal,unsigned rate) {
@@ -170,7 +172,7 @@ static void moving_begin(void) {
 }
 static void periodic_rescan_tests(const char *dir) {
     assert(!leased&&s.phase==IDLE);
-    httpd_req_t r=action("start",",\"bitrate\":400,\"delay_s\":0,\"duration_s\":60,\"rescan_interval_s\":2");
+    httpd_req_t r=action("start",",\"bitrate\":400,\"crc_bits\":16,\"delay_s\":0,\"duration_s\":60,\"rescan_interval_s\":2,\"scan_mode\":\"full\"");
     assert(!r.status&&s.rescan_interval==2&&s.switch_margin==20);
     const int initial[]={0,0,0,0,60000,0,0,0};moving_scan(initial);
     uint64_t begin=s.begin,end=s.end;uint32_t id=s.id;
@@ -216,8 +218,98 @@ static void periodic_rescan_tests(const char *dir) {
     assert(!r.status&&s.rescan_interval==0);release_run();
     r=action("start",",\"bitrate\":400,\"eye\":0,\"channel\":0,\"rescan_interval_s\":2");
     assert(r.status==400&&!leased);
-    r=action("start",",\"bitrate\":400");assert(!r.status&&s.rescan_interval==10);release_run();
+    r=action("start",",\"bitrate\":400");assert(!r.status&&s.rescan_interval==2&&s.interleaved);release_run();
     puts("PASS periodic 400-bit rescans: real decoder amplitudes, hysteresis, handover, loss retry, raw/IMU/depth retention, stale callbacks, unchanged deadline and history");
+}
+/* Drive the actual restore/configure callbacks and actual decoder. The
+ * channel model supplies only raw samples, never expected candidates. */
+static void fast_scan(const int gains[8],const int kinds[8]) {
+    unsigned visits=0;
+    while(s.phase==SCANNING) {
+        assert(++visits<=24 && !s.switch_pending);
+        unsigned route=s.eye*4+s.channel;uint32_t gen;
+        assert(optical_link_sampling_request(&gen,NULL,NULL));
+        clock_us+=700;optical_link_sampler_ready(gen,true,"continuous_ready");
+        illuminate(gen,s.scan_deadline,1000000,gains[route],kinds[route]);optical_link_tick(clock_us);
+        assert(s.switch_pending || s.phase==FROZEN);
+        optical_link_sampler_ready(gen,false,"standard_restored");
+    }
+    if(s.phase==LOCKING) {
+        uint32_t gen;assert(optical_link_sampling_request(&gen,NULL,NULL));
+        clock_us+=700;optical_link_sampler_ready(gen,true,"continuous_ready");
+        assert(s.phase==RECORDING && s.locked);
+    }
+}
+static void fast_rescan_tests(const char *dir) {
+    assert(!leased);httpd_req_t r;
+    const char *bad[]={",\"bitrate\":400,\"crc_bits\":12",",\"bitrate\":500,\"crc_bits\":8",
+        ",\"scan_mode\":\"interleaved\"",",\"bitrate\":400,\"eye\":0,\"channel\":0,\"scan_mode\":\"interleaved\""};
+    for(unsigned i=0;i<sizeof(bad)/sizeof(*bad);i++){r=action("start",bad[i]);assert(r.status==400&&!leased);}
+    r=action("start",",\"bitrate\":400,\"delay_s\":0,\"duration_s\":60");
+    assert(!r.status && s.crc_bits==8 && s.interleaved && s.scan_window==80000 && s.verify_window==942000);
+    const int kinds[8]={0},initial[8]={0,0,0,0,60000,0,0,0};
+    uint64_t search_begin=clock_us;fast_scan(initial,kinds);
+    assert(s.eye==1 && s.channel==0 && s.verified_mask==(1u<<4) && s.scan[4].qualified);
+    assert(s.locked_us-search_begin<2000000);
+    uint64_t begin=s.begin,end=s.end;uint32_t id=s.id;
+    illuminate(s.generation,s.next_rescan,1000000,60000,0);optical_link_tick(clock_us);moving_begin();
+    assert(s.scan_stage==SCAN_FAST_ONE && s.scan_index==5);
+    uint32_t before=s.np;uint64_t last_ready=packet_rows[before-1].end_us+packet_rows[before-1].decode_delay_us;
+    navigation_frame_t imu={.seq=1,.board_time_us=clock_us,.flags=NAV_FRAME_TIMEBASE_READY};
+    optical_link_imu(&imu);optical_link_depth(clock_us,1,100,20,0,0);
+    fast_scan(initial,kinds);
+    assert(s.rescan_count==1 && rescan_rows[0].outcome==RESCAN_PROBED && s.eye==1 && s.channel==0);
+    assert(rescan_rows[0].end-rescan_rows[0].begin<105000 && rescan_rows[0].kind==SCAN_FAST_ONE);
+    r=call_get(NULL);assert(strstr(r.reply,"\"current_packet_available\":false"));
+    illuminate(s.generation,s.next_rescan,1000000,60000,0);assert(s.np>before);
+    uint64_t first_ready=packet_rows[before].end_us+packet_rows[before].decode_delay_us;
+    printf("interleaved model: weak probe %llu us; packet-ready gap including reacquisition %llu us\n",
+        (unsigned long long)(rescan_rows[0].end-rescan_rows[0].begin),(unsigned long long)(first_ready-last_ready));
+    optical_link_tick(clock_us);moving_begin();assert(s.scan_index==6);
+    const int stronger[8]={0,0,0,0,60000,0,180000,0};fast_scan(stronger,kinds);
+    assert(s.eye==1 && s.channel==2 && s.rescan_count==2 && rescan_rows[1].outcome==RESCAN_SWITCHED);
+    assert(rescan_rows[1].qualified_mask==(1u<<6) && s.probe_cursor==0);
+    illuminate(s.generation,s.next_rescan,1000000,180000,0);optical_link_tick(clock_us);moving_begin();
+    assert(s.scan_index==7);
+    const int noise[8]={0,0,0,0,0,0,180000,1500000},noise_kind[8]={0,0,0,0,0,0,0,2};
+    fast_scan(noise,noise_kind);
+    assert(s.eye==1 && s.channel==2 && s.rescan_count==3 && rescan_rows[2].outcome==RESCAN_REJECTED);
+    assert(rescan_rows[2].qualified_mask==0 && rescan_rows[2].packets[7]==0);
+    /* Loss requests a complete strength sweep, followed by CRC validation. */
+    clock_us=s.locked_us+1000000;optical_link_tick(clock_us);moving_begin();
+    assert(s.rescan_from_loss && s.scan_stage==SCAN_FAST_ALL);
+    const int moved[8]={0,100000,0,0,0,0,0,0};fast_scan(moved,kinds);
+    assert(s.eye==0 && s.channel==1 && s.rescan_count==4 && rescan_rows[3].from_loss);
+    assert(s.begin==begin && s.end==end && s.id==id && s.ni==1 && s.nd==1);
+    bool scan_raw=false;for(unsigned i=0;i<s.nr;i++)scan_raw|=(raw_rows[i].flags&8)!=0;assert(scan_raw);
+    for(unsigned i=0;i<s.np;i++) {
+        assert(packet_rows[i].x_mm==3456 && packet_rows[i].y_mm==7890);
+        assert(packet_rows[i].end_us-packet_rows[i].start_us==140000);
+        for(unsigned j=7;j<11;j++)assert(packet_rows[i].wire[j]==0);
+    }
+    clock_us=end-50000;optical_link_tick(clock_us);moving_begin();
+    uint32_t gen;assert(optical_link_sampling_request(&gen,NULL,NULL));
+    clock_us=end;optical_link_tick(clock_us);assert(s.phase==FROZEN && s.rescan_count==5 && s.end==end);
+    optical_link_sampler_ready(gen,true,"continuous_ready");assert(s.phase==FROZEN);
+    optical_link_sampler_ready(gen,false,"standard_restored");
+    if(dir) {
+        r=call_get(NULL);save_fixture(dir,"fast-status.json",r.reply,r.len);
+        const char *parts[]={"raw","packets","imu","depth"};uint32_t counts[]={s.nr,s.np,s.ni,s.nd};
+        for(unsigned p=0;p<4;p++)for(uint32_t offset=0;offset<counts[p];offset+=512) {
+            char query[200],name[80];uint32_t limit=counts[p]-offset;if(limit>512)limit=512;
+            snprintf(query,sizeof(query),"part=%s&device_id=001122334455&boot_id=17&session_id=%u&offset=%u&limit=%u",parts[p],s.id,offset,limit);
+            r=call_get(query);assert(!r.status);
+            snprintf(name,sizeof(name),"fast-%s-%u.bin",parts[p],offset);save_fixture(dir,name,r.reply,r.len);
+            snprintf(name,sizeof(name),"fast-%s-%u.header",parts[p],offset);save_fixture(dir,name,r.identity,strlen(r.identity));
+        }
+    }
+    release_run();
+    /* Initial darkness must not spend eight extra CRC windows. */
+    r=action("start",",\"bitrate\":400,\"delay_s\":0");assert(!r.status);search_begin=clock_us;
+    const int dark[8]={0};fast_scan(dark,kinds);
+    assert(s.phase==FROZEN && !strcmp(s.reason,"no_qualified_channel") && clock_us-search_begin<850000);
+    release_run();
+    puts("PASS interleaved CRC8: initial sweep, weak probe, stronger handover, bright non-target rejection, loss sweep, deadlines, records and darkness");
 }
 int main(int argc,char **argv){
     const char *start="{\"action\":\"start\",\"device_id\":\"001122334455\",\"boot_id\":17,\"session_id\":0,\"eye\":1,\"channel\":2,\"delay_s\":1,\"duration_s\":1}";
@@ -280,5 +372,5 @@ int main(int argc,char **argv){
         }
     }
     puts("PASS production recorder lifecycle, HTTP, pool and restore");
-    autolock_tests(argc>1?argv[1]:NULL);periodic_rescan_tests(argc>1?argv[1]:NULL);return 0;
+    autolock_tests(argc>1?argv[1]:NULL);periodic_rescan_tests(argc>1?argv[1]:NULL);fast_rescan_tests(argc>1?argv[1]:NULL);return 0;
 }

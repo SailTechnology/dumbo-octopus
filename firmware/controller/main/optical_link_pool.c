@@ -123,6 +123,31 @@ static void stage_candidate(ol_decoder_t *d,const ol_pool_phase_t *p,uint64_t en
     }
 }
 
+/* CRC8 has fewer check bits. Use the transmitted sequence and fixed cadence
+ * to reject isolated matches without adding wire bytes or predicting XY.
+ * Initial acquisition/reacquisition discards the first candidate and requires
+ * its successor. Once acquired, a single freshly decoded frame can publish;
+ * bounded skipped slots are allowed. All coordinates remain received values. */
+static bool crc8_continuity(ol_decoder_t *d,uint64_t end,uint8_t sequence) {
+    ol_pool_receiver_t *r=&d->pool;
+    const uint64_t period=ol_period_ms_for_crc(OL_POOL_RATE,8)*1000u,tolerance=2*BIT_US;
+    bool accept=false;
+    if(r->crc8_confirmed && d->packets && end>d->last_packet_us) {
+        uint64_t dt=end-d->last_packet_us,steps=(dt+period/2)/period;
+        if(steps && steps<=31) {
+            uint64_t expected=steps*period,error=dt>expected?dt-expected:expected-dt;
+            accept=error<=tolerance && ((sequence-r->crc8_last_sequence)&31u)==steps;
+        }
+    }
+    if(!accept && r->crc8_pending_valid && end>r->crc8_pending_end_us) {
+        uint64_t dt=end-r->crc8_pending_end_us;
+        accept=dt>=period-tolerance && dt<=period+tolerance && ((sequence-r->crc8_pending_sequence)&31u)==1;
+    }
+    r->crc8_pending_valid=true;r->crc8_pending_end_us=end;r->crc8_pending_sequence=sequence;
+    if(accept){r->crc8_last_sequence=sequence;r->crc8_confirmed=true;}
+    else d->pool_continuity_rejects++;
+    return accept;
+}
 static bool finish_candidate(ol_decoder_t *d,uint64_t now,ol_decoded_t *out) {
     ol_pool_receiver_t *r=&d->pool;
     if(!r->candidate_count || now<r->candidate_due_us)return false;
@@ -136,11 +161,12 @@ static bool finish_candidate(ol_decoder_t *d,uint64_t now,ol_decoded_t *out) {
     r->candidate_count=0;r->candidate_overflow=false;
     if(reject){d->pool_vote_rejects++;return false;}
     ol_packet_t packet;
-    if(!ol_pool_decode(candidate.wire,&packet))return false;
+    if(!ol_pool_decode_crc(candidate.wire,&packet,d->crc_bits))return false;
+    if(d->crc_bits==8 && !crc8_continuity(d,candidate.end_us,packet.sequence))return false;
     d->last_packet_us=candidate.end_us;d->last_crc=ol_get16(candidate.wire+6);d->packets++;
     if(candidate.threshold_rescue)d->pool_threshold_rescues++;
     if(candidate.header_rescue)d->pool_header_rescues++;
-    *out=(ol_decoded_t){.packet=packet,.start_us=candidate.end_us-64*BIT_US,.end_us=candidate.end_us,
+    *out=(ol_decoded_t){.packet=packet,.start_us=candidate.end_us-ol_frame_bytes_for_crc(OL_POOL_RATE,d->crc_bits)*8*BIT_US,.end_us=candidate.end_us,
         .inverted=candidate.inverted,.header_error=candidate.error,.amplitude_counts=candidate.amplitude};
     memcpy(out->wire,candidate.wire,OL_POOL_FRAME_BYTES);
     return true;
@@ -149,10 +175,15 @@ static bool finish_candidate(ol_decoder_t *d,uint64_t now,ol_decoded_t *out) {
 static bool packet_at(ol_decoder_t *d,const ol_pool_phase_t *p,uint64_t end,ol_decoded_t *out) {
     (void)out;
     uint64_t separation=end>=d->last_packet_us?end-d->last_packet_us:d->last_packet_us-end;
-    if(d->packets && separation<62*BIT_US)return false;
+    const unsigned frame_bits=ol_frame_bytes_for_crc(OL_POOL_RATE,d->crc_bits)*8;
+    if(d->packets && separation<(frame_bits-2)*BIT_US)return false;
+    if(d->crc_bits==8 && d->pool.crc8_pending_valid) {
+        uint64_t previous=d->pool.crc8_pending_end_us;
+        if((end>=previous?end-previous:previous-end)<(frame_bits-2)*BIT_US)return false;
+    }
     /* Both frame types begin with 0x55. Reject improbable preambles before
      * fitting both rails or assembling a 64-bit word. */
-    const unsigned pos=p->pos;
+    const unsigned pos=(p->pos+64-frame_bits)&63u;
     float even=0,odd=0;
     for(unsigned i=0;i<8;i+=2) {
         even+=p->levels[(pos+i)&63];odd+=p->levels[(pos+i+1)&63];
@@ -166,7 +197,7 @@ static bool packet_at(ol_decoder_t *d,const ol_pool_phase_t *p,uint64_t end,ol_d
     }
     if(mistakes>1)return false;
     for(unsigned test=0;test<=1;test++) {
-        const unsigned header=0x5500u|ol_sync(OL_POOL_RATE,test);
+        const unsigned header=0x5500u|ol_sync_for_crc(OL_POOL_RATE,test,d->crc_bits);
         float sum[2]={0};unsigned count[2]={0};
         for(unsigned i=0;i<16;i++) {
             unsigned bit=(header>>(15-i))&1u;
@@ -210,11 +241,11 @@ static bool packet_at(ol_decoder_t *d,const ol_pool_phase_t *p,uint64_t end,ol_d
             if(!header_ok)continue;
             d->header_candidates++;
             uint8_t trial_wire[OL_FRAME_BYTES]={0x55,(uint8_t)header};
-            for(unsigned i=16;i<64;i++) {
+            for(unsigned i=16;i<frame_bits;i++) {
                 if((p->levels[(pos+i)&63]-threshold)*gain>0)trial_wire[i/8]|=0x80u>>(i&7u);
             }
             ol_packet_t trial_packet;
-            if(!ol_pool_decode(trial_wire,&trial_packet)){d->crc_failures++;continue;}
+            if(!ol_pool_decode_crc(trial_wire,&trial_packet,d->crc_bits)){d->crc_failures++;continue;}
             if(accepted && memcmp(wire,trial_wire,OL_POOL_FRAME_BYTES)){ambiguous=true;break;}
             if(!accepted)selected_trial=trial;
             memcpy(wire,trial_wire,OL_POOL_FRAME_BYTES);accepted=true;
@@ -241,7 +272,7 @@ static bool add_symbol(ol_decoder_t *d,ol_pool_phase_t *p,float level,uint64_t e
     p->levels[p->pos]=level;
     p->pos=(p->pos+1)&63u;
     if(p->filled<64)p->filled++;
-    return p->filled==64 && packet_at(d,p,end,out);
+    return p->filled>=ol_frame_bytes_for_crc(OL_POOL_RATE,d->crc_bits)*8 && packet_at(d,p,end,out);
 }
 
 /* Integrate the linear segment between two observed samples over the part of

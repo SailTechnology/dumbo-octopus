@@ -28,6 +28,11 @@ def status(base):
 
 def execute(base, action, **parameters):
     before = status(base)
+    expected_crc = parameters.get("crc_bits",8 if parameters.get("bitrate")==400 else 16)
+    if action == "start" and not before.get("pool_crc8_supported"):
+        if parameters.get("bitrate") == 400 or expected_crc != 16:
+            raise ValueError("信标固件不支持池模式与 CRC 配置，请升级灯板固件")
+        parameters.pop("crc_bits", None)  # Preserve the earlier 88-bit API.
     body = {"action": action, "device_id": before["device_id"], **parameters}
     ack = request(base, body)
     if ack.get("device_id") != before["device_id"] or ack.get("accepted") is not True:
@@ -40,6 +45,8 @@ def execute(base, action, **parameters):
     if action == "start" and (not after.get("active") or
             any(after.get(k) != parameters[k] for k in ("channel", "mode", "offline", "bitrate"))):
         raise ValueError("信标实际运行参数与请求不一致")
+    if action == "start" and after.get("crc_bits",16) != expected_crc:
+        raise ValueError("信标 CRC 配置回读不一致")
     if action == "stop" and after.get("active"):
         raise ValueError("信标尚未停止")
     return {"request": body, "acknowledgement": ack, "readback": after}
@@ -60,7 +67,8 @@ def main():
     sub.add_parser("status")
     start = sub.add_parser("start")
     start.add_argument("--channel", type=int, choices=range(1, 11), required=True)
-    start.add_argument("--bitrate", type=int, choices=[25, 50, 100, 125, 250, 500], default=50)
+    start.add_argument("--bitrate", type=int, choices=[25, 50, 100, 125, 250, 400, 500], default=50)
+    start.add_argument("--crc-bits", type=int, choices=[8, 16])
     start.add_argument("--mode", choices=["test", "live"], default="test")
     start.add_argument("--offline", action="store_true", help="允许断 Wi-Fi 后运行至原租约结束")
     start.add_argument("--lease-s", type=int, default=120)
@@ -75,7 +83,10 @@ def main():
     if args.action == "start":
         if not 1 <= args.lease_s <= 3600 or not 500 <= args.expiry_ms <= 5000:
             parser.error("租约须为1..3600秒，数据有效期须为500..5000毫秒")
-        value = execute(args.url, "start", channel=args.channel, bitrate=args.bitrate,
+        crc_bits = args.crc_bits if args.crc_bits is not None else (8 if args.bitrate == 400 else 16)
+        if crc_bits == 8 and args.bitrate != 400:
+            parser.error("CRC8 仅适用于 400 bit/s 池模式")
+        value = execute(args.url, "start", channel=args.channel, bitrate=args.bitrate, crc_bits=crc_bits,
                         mode=args.mode, offline=args.offline, lease_ms=args.lease_s * 1000,
                         expiry_ms=args.expiry_ms)
     elif args.action == "update":

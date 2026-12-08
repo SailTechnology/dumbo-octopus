@@ -48,4 +48,24 @@ class PoolArchiveTest(unittest.TestCase):
                 mod.control('http://fake','start',auto_select=True,rescan_interval_s=10)
         request.assert_not_called()
 
+    def test_crc8_archive_has_seven_wire_bytes(self):
+        raw=self.root/'packets.bin';dest=self.root/'packets.csv'
+        raw.write_bytes(mod.PACKET_READY.pack(1000000,1140000,100.,.1,0,9000,5000,31,0,0,b'1234567\0\0\0\0',150000))
+        mod.rows_csv('packets',raw,dest,{'bitrate':400,'crc_bits':8,'packet_ready_time_available':True,'source_time_available':False})
+        with dest.open(encoding='utf-8') as f:row=next(csv.DictReader(f))
+        self.assertEqual(row['wire_hex'],b'1234567'.hex());self.assertEqual(row['ready_us'],'1290000')
+
+    def test_crc8_is_not_silently_sent_to_old_receiver(self):
+        with patch.object(mod,'status',return_value={'protocol':'optical_link_v1'}),patch.object(mod,'request') as request:
+            with self.assertRaisesRegex(ValueError,'CRC8'):
+                mod.control('http://fake','start',bitrate=400,crc_bits=8)
+        request.assert_not_called()
+
+    def test_crc_mode_is_read_back(self):
+        meta={'protocol':'optical_link_v1','device_id':'001122334455','boot_id':1,'session_id':0,'crc8_supported':True}
+        wrong={**meta,'session_id':1,'crc_bits':16}
+        with patch.object(mod,'status',return_value=meta),patch.object(mod,'request',return_value=(json.dumps(wrong).encode(),{})):
+            with self.assertRaisesRegex(ValueError,'readback'):
+                mod.control('http://fake','start',bitrate=400,crc_bits=8)
+
 if __name__=='__main__':unittest.main()

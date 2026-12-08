@@ -251,10 +251,38 @@ static void trace(const char *path)
     }
     fclose(f);
 }
+static void test_pool_tx(void)
+{
+    for (unsigned crc=8; crc<=16; crc+=8) {
+        beacon_core_t c=fresh();
+        beacon_command_t cmd={.action=BEACON_OPT_START,.bitrate=400,.crc_bits=crc,.lease_ms=5000,.expiry_ms=1000,.optical_test=true};
+        assert(beacon_core_apply(&c,&cmd)==BEACON_OK);
+        assert(c.optical_frame_bytes==(crc==8?7:8) && c.optical_period_ms==(crc==8?164:184));
+        c.optical_sent=5999; c.optical_seq=31; advance(&c,500);
+        uint8_t wire[OL_FRAME_BYTES]={0};
+        for (unsigned bit=0;bit<c.optical_frame_bytes*8u;bit++) {
+            if(c.light_mask) wire[bit/8] |= 0x80u>>(bit%8);
+            advance(&c,2500);
+        }
+        ol_packet_t p; assert(ol_pool_decode_crc(wire,&p,crc));
+        assert(p.sequence==31 && p.x_mm==6999 && p.y_mm==7999 && c.optical_seq==0);
+        wire[3]^=1; assert(!ol_pool_decode_crc(wire,&p,crc));
+        beacon_core_stop(&c,BEACON_STOP_OTA); assert(!c.optical_active && !c.light_mask);
+    }
+    beacon_core_t c=fresh(); beacon_command_t cmd={.action=BEACON_OPT_START,.bitrate=400,.lease_ms=2000,.expiry_ms=1000};
+    assert(beacon_core_apply(&c,&cmd)==BEACON_OK && c.optical_crc_bits==8);
+    cmd=(beacon_command_t){.action=BEACON_OPT_UPDATE,.x_mm=10001,.y_mm=0};
+    assert(beacon_core_apply(&c,&cmd)==BEACON_INVALID && !c.optical_pending);
+    cmd.x_mm=10000; cmd.y_mm=8000; assert(beacon_core_apply(&c,&cmd)==BEACON_OK);
+    const char *err; beacon_command_t parsed;
+    const char *s="{\"action\":\"start\",\"device_id\":\"abc\",\"channel\":1,\"bitrate\":400,\"mode\":\"test\",\"offline\":true}";
+    assert(beacon_parse_optical(s,strlen(s),"abc",&parsed,&err) && parsed.crc_bits==8);
+    pass("pool_crc8_crc16_wire_timing_bounds_and_sequence");
+}
 int main(int argc, char **argv)
 {
     test_boot_and_polarity(); test_parser(); test_config_atomicity(); test_waveform();
-    test_leases_and_restore(); test_stop_and_fault(); test_long_uptime(); test_optical();
+    test_leases_and_restore(); test_stop_and_fault(); test_long_uptime(); test_optical(); test_pool_tx();
     if (argc == 2) trace(argv[1]);
     printf("%u C test groups passed\n", tests);
     return 0;

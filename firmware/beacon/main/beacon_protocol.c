@@ -95,8 +95,8 @@ bool beacon_parse_optical(const char *body, size_t length, const char *device_id
     *error="invalid_optical_command";
     const char *end=NULL; cJSON *root=cJSON_ParseWithLengthOpts(body,length+1,&end,true);
     if (!cJSON_IsObject(root) || end!=body+length) { cJSON_Delete(root); return false; }
-    static const char *const keys[]={"action","device_id","channel","bitrate","lease_ms","mode","offline","expiry_ms","source_ms16","x_mm","y_mm"};
-    if (!known_keys(root,keys,11)) goto bad;
+    static const char *const keys[]={"action","device_id","channel","bitrate","lease_ms","mode","offline","expiry_ms","source_ms16","x_mm","y_mm","crc_bits"};
+    if (!known_keys(root,keys,12)) goto bad;
     cJSON *a=cJSON_GetObjectItemCaseSensitive(root,"action"), *id=cJSON_GetObjectItemCaseSensitive(root,"device_id");
     if (!cJSON_IsString(a) || !cJSON_IsString(id) || strcmp(id->valuestring,device_id)) goto bad;
     *cmd=(beacon_command_t){0};
@@ -104,19 +104,21 @@ bool beacon_parse_optical(const char *body, size_t length, const char *device_id
     cJSON *lease=cJSON_GetObjectItemCaseSensitive(root,"lease_ms"), *mode=cJSON_GetObjectItemCaseSensitive(root,"mode");
     cJSON *offline=cJSON_GetObjectItemCaseSensitive(root,"offline"), *expiry=cJSON_GetObjectItemCaseSensitive(root,"expiry_ms");
     cJSON *t=cJSON_GetObjectItemCaseSensitive(root,"source_ms16"), *x=cJSON_GetObjectItemCaseSensitive(root,"x_mm"), *y=cJSON_GetObjectItemCaseSensitive(root,"y_mm");
+    cJSON *crc=cJSON_GetObjectItemCaseSensitive(root,"crc_bits");
     if (!strcmp(a->valuestring,"start")) {
         if (!integer(channel,1,10) || !integer(rate,25,500) || !ol_rate_valid(rate->valueint) ||
             (lease && !integer(lease,1,BEACON_MAX_LEASE_MS)) || !cJSON_IsString(mode) ||
             (strcmp(mode->valuestring,"test") && strcmp(mode->valuestring,"live")) || !cJSON_IsBool(offline) ||
-            (expiry && !integer(expiry,500,5000)) || t || x || y) goto bad;
+            (expiry && !integer(expiry,500,5000)) || (crc && (!integer(crc,8,16) || !ol_crc_bits_valid(rate->valueint,crc->valueint))) || t || x || y) goto bad;
         cmd->action=BEACON_OPT_START; cmd->optical_channel=channel->valueint-1; cmd->bitrate=rate->valueint;
         cmd->lease_ms=lease?lease->valueint:120000; cmd->optical_test=!strcmp(mode->valuestring,"test");
         cmd->offline=cJSON_IsTrue(offline); cmd->expiry_ms=expiry?expiry->valueint:1000;
+        cmd->crc_bits=crc?crc->valueint:(rate->valueint==OL_POOL_RATE?8:16);
     } else if (!strcmp(a->valuestring,"update")) {
-        if (channel || rate || lease || mode || offline || expiry || !integer(t,0,65535) || !integer(x,0,65535) || !integer(y,0,65535)) goto bad;
+        if (channel || rate || lease || mode || offline || expiry || crc || !integer(t,0,65535) || !integer(x,0,65535) || !integer(y,0,65535)) goto bad;
         cmd->action=BEACON_OPT_UPDATE; cmd->source_ms16=t->valueint; cmd->x_mm=x->valueint; cmd->y_mm=y->valueint;
     } else if (!strcmp(a->valuestring,"stop")) {
-        if (channel || rate || lease || mode || offline || expiry || t || x || y) goto bad;
+        if (channel || rate || lease || mode || offline || expiry || crc || t || x || y) goto bad;
         cmd->action=BEACON_OPT_STOP;
     } else goto bad;
     cJSON_Delete(root); return true;

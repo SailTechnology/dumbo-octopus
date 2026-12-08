@@ -61,8 +61,12 @@ static void clear_phases(ol_decoder_t *d) {
     for(unsigned i=0;i<d->phase_count;i++) d->phase[i].bucket=-1;
 }
 void ol_decoder_init(ol_decoder_t *d,unsigned bitrate,bool equalize,float minimum_amplitude) {
+    ol_decoder_init_crc(d,bitrate,equalize,minimum_amplitude,16);
+}
+void ol_decoder_init_crc(ol_decoder_t *d,unsigned bitrate,bool equalize,float minimum_amplitude,unsigned crc_bits) {
     memset(d,0,sizeof(*d));
     d->bitrate=ol_rate_valid(bitrate)?bitrate:50;
+    d->crc_bits=ol_crc_bits_valid(d->bitrate,crc_bits)?crc_bits:16;
     d->bit_us=1000000u/d->bitrate;
     d->conversion_period_us=NOMINAL_CONVERSION_US;
     const bool center_window=d->bit_us>=MIN_TOLERANT_BIT_US;

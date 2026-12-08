@@ -47,6 +47,13 @@ def control(base, action, expected=None, **parameters):
         raise ValueError("主板固件不支持自动选路，请升级 1.1.4-optlock 版本")
     if action == "start" and parameters.get("rescan_interval_s", 0) and not before.get("periodic_rescan_supported"):
         raise ValueError("主板固件不支持周期重扫，请升级 1.1.4-poolrx4 版本")
+    if action == "start" and parameters.get("scan_mode") == "interleaved" and not before.get("fast_scan_supported"):
+        raise ValueError("主板固件不支持穿插快扫，请升级 1.1.4-poolrx5 版本")
+    expected_crc = parameters.get("crc_bits", 8 if parameters.get("bitrate") == 400 else 16)
+    if action == "start" and not before.get("crc8_supported"):
+        if expected_crc == 8:
+            raise ValueError("主板固件不支持CRC8，请升级1.1.4-poolrx5，或两端显式使用CRC16对照")
+        parameters.pop("crc_bits", None)
     if expected is not None and identity(before) != identity(expected):
         raise ValueError("session changed before control")
     data, _ = request(base, body={**identity(before), "action": action, **parameters})
@@ -55,6 +62,8 @@ def control(base, action, expected=None, **parameters):
         raise ValueError("device or boot changed during control")
     if action != "start" and result.get("session_id") != before["session_id"]:
         raise ValueError("session changed during control")
+    if action == "start" and result.get("crc_bits", 16) != expected_crc:
+        raise ValueError("receiver CRC mode readback mismatch")
     return result
 
 
@@ -77,7 +86,10 @@ def rows_csv(part, source, target, metadata=None):
             row = list((PACKET_READY if ready else FORMATS[part]).unpack(data))
             if part == "packets":
                 if (metadata or {}).get("source_time_available") is False:row[4] = ""
-                row[5] /= 10; row[6] /= 10; row[10] = row[10][:8].hex() if (metadata or {}).get("bitrate") == 400 else row[10].hex()
+                row[5] /= 10; row[6] /= 10
+                meta = metadata or {}
+                wire_bytes = (7 if meta.get("crc_bits", 16) == 8 else 8) if meta.get("bitrate") == 400 else 11
+                row[10] = row[10][:wire_bytes].hex()
                 if ready:row.append(row[1]+row[-1])
             writer.writerow(row)
 
@@ -152,9 +164,13 @@ def online_line(meta):
         rows = meta.get("scan_results", [])
         row = rows[index] if isinstance(index, int) and 0 <= index < len(rows) else {}
         stage = "恢复/切换" if meta.get("scan_restore_pending") else "观察"
-        label = "运动重扫" if meta.get("rescan_active") else "扫描"
-        return (f"{label} {meta.get('scan_channels_completed', 0)}/8 | {route} {stage} | "
-                f"本路有效包 {row.get('packets', 0)} | 调制幅值 {row.get('amplitude_counts', 0):.1f} counts")
+        kind = meta.get("scan_stage")
+        label = {"strength_sweep":"快速测强度", "strength_probe":"穿插测强度", "candidate_verification":"验证候选通道"}.get(
+            kind,"运动重扫" if meta.get("rescan_active") else "扫描")
+        target = meta.get("scan_channels_target",8)
+        strength = (f"强度估计 {row.get('probe_strength', 0):.1f} counts" if kind in ("strength_sweep","strength_probe")
+                    else f"本路有效包 {row.get('packets', 0)} | 调制幅值 {row.get('amplitude_counts', 0):.1f} counts")
+        return f"{label} {meta.get('scan_channels_completed', 0)}/{target} | {route} {stage} | {strength}"
     labels = {"locking": "配置所选通道", "countdown": "准备", "recording": "记录", "frozen": "已冻结", "idle": "空闲"}
     text = f"{labels.get(state, state)} | {route} | 有效包 {meta.get('packets_count', 0)}"
     if meta.get("rescan_active"):
@@ -256,7 +272,9 @@ def main():
     start.add_argument("--delay-s", type=int, default=30, choices=range(121))
     start.add_argument("--duration-s", type=int, default=60, choices=range(1, 61))
     start.add_argument("--bitrate", type=int, choices=[25, 50, 100, 125, 250, 400, 500], default=50)
-    start.add_argument("--rescan-interval-s", type=int, help="自动选路后接收多少秒再重扫；400 bit/s默认10，0为关闭")
+    start.add_argument("--crc-bits", type=int, choices=[8, 16], help="400bit/s默认CRC8；旧池协议对照选16；其他速率只支持16")
+    start.add_argument("--scan-mode", choices=["interleaved", "full"], help="400 bit/s自动模式默认穿插快扫；full为逐路完整验证")
+    start.add_argument("--rescan-interval-s", type=int, help="锁定接收多少秒后再探测；穿插默认2，full默认10，0关闭周期扫描")
     start.add_argument("--switch-margin-pct", type=int, help="新通道至少增强百分之多少才换路，默认20；0..100")
     start.add_argument("--equalize", action=argparse.BooleanOptionalAction, default=None)
     start.add_argument("--min-amplitude-counts", type=float, default=64)
@@ -279,8 +297,14 @@ def main():
         if (a.eye is None) != (a.channel is None): p.error("手选时必须同时提供 --eye 和 --channel")
         if a.download and not a.watch: p.error("start 的 --download 须与 --watch 一起使用")
         selection = {"auto_select": True} if a.eye is None else {"eye": a.eye, "channel": a.channel}
+        scan_mode = a.scan_mode
+        if scan_mode is None and a.eye is None and a.bitrate == 400: scan_mode = "interleaved"
+        if scan_mode is not None:
+            if scan_mode == "interleaved" and (a.eye is not None or a.bitrate != 400):
+                p.error("穿插快扫只用于400 bit/s自动选路")
+            selection["scan_mode"] = scan_mode
         rescan = a.rescan_interval_s
-        if rescan is None and a.eye is None and a.bitrate == 400: rescan = 10
+        if rescan is None and a.eye is None and a.bitrate == 400: rescan = 2 if scan_mode == "interleaved" else 10
         if rescan is not None:
             if not 0 <= rescan <= 3600: p.error("重扫间隔须为0..3600秒")
             if rescan and a.eye is not None: p.error("周期重扫需要自动选路，不能同时手选眼/通道")
@@ -289,7 +313,9 @@ def main():
             if not 0 <= a.switch_margin_pct <= 100: p.error("换路门限须为0..100%")
             selection["switch_margin_pct"] = a.switch_margin_pct
         equalize = a.bitrate == 400 if a.equalize is None else a.equalize
-        result = control(a.url, "start", **selection, delay_s=a.delay_s, duration_s=a.duration_s, bitrate=a.bitrate, equalize=equalize, min_amplitude_counts=a.min_amplitude_counts)
+        crc_bits = a.crc_bits if a.crc_bits is not None else (8 if a.bitrate == 400 else 16)
+        if crc_bits == 8 and a.bitrate != 400: p.error("CRC8只支持400bit/s池协议")
+        result = control(a.url, "start", **selection, delay_s=a.delay_s, duration_s=a.duration_s, bitrate=a.bitrate, equalize=equalize, min_amplitude_counts=a.min_amplitude_counts, crc_bits=crc_bits)
         if a.watch:
             print(watch(a.url, a.output, download_on_finish=a.download, expected=result)); return
     elif a.action == "release":
