@@ -55,9 +55,11 @@ static void illuminate(uint32_t gen,uint64_t end,int dc,int amplitude,int kind) 
     for(;clock_us<end;clock_us+=500) {
         uint64_t t=clock_us+13751,frame_no=t/period,within=t%period;
         ol_packet_t packet={.sequence=(uint8_t)frame_no,.source_ms=(uint16_t)(frame_no*period/1000),.x_mm=3456,.y_mm=7890,.test=true};
-        uint8_t wire[OL_FRAME_BYTES];ol_encode(&packet,wire);ol_balance(wire);
+        uint8_t wire[OL_FRAME_BYTES];
+        if(s.rate==OL_POOL_RATE)ol_pool_encode(&packet,wire);else ol_encode(&packet,wire);
+        ol_balance_bytes(wire,ol_frame_bytes(s.rate));
         unsigned b=(unsigned)(within/bit_us);
-        bool on=b<OL_FRAME_BITS && ((wire[b/8]>>(7-b%8))&1);
+        bool on=b<8*ol_frame_bytes(s.rate) && ((wire[b/8]>>(7-b%8))&1);
         if(kind==1)on=(t/bit_us)%2; /* Bright flicker with no target preamble/CRC. */
         double input=dc+(on?amplitude:-amplitude);
         first=input+(first-input)*exp(-.0005/.001034);
@@ -141,6 +143,82 @@ static void autolock_tests(const char *dir) {
     optical_link_sampler_ready(gen,false,"standard_restored");assert(s.phase==FROZEN&&!s.switch_pending);release_run();
     puts("PASS autolock: CRC amplitude ranking, bright flicker, saturation, missing eye, 50/500 bit/s, no-signal, timeout, cancellation, stale callbacks, single-channel recording and loss without rescan");
 }
+static void moving_scan(const int gains[8]) {
+    assert(s.phase==SCANNING && !s.switch_pending);
+    for(unsigned i=0;i<8;i++) {
+        uint32_t gen;uint8_t eye,ch;
+        assert(optical_link_sampling_request(&gen,&eye,&ch)&&eye==i/4&&ch==i%4);
+        clock_us+=700;optical_link_sampler_ready(gen,true,"continuous_ready");
+        illuminate(gen,s.scan_deadline,1000000,gains[i],0);optical_link_tick(clock_us);
+        assert(s.switch_pending&&!optical_link_sampling_request(NULL,NULL,NULL));
+        optical_link_sampler_ready(gen,false,"standard_restored");
+    }
+    assert(s.phase==LOCKING);
+    uint32_t gen;assert(optical_link_sampling_request(&gen,NULL,NULL));
+    clock_us+=700;optical_link_sampler_ready(gen,true,"continuous_ready");
+    assert(s.phase==RECORDING&&s.locked);
+}
+static void moving_begin(void) {
+    uint32_t old=s.generation,nr=s.nr;
+    assert(s.phase==SCANNING&&s.rescanning&&s.scan_entry_pending&&s.switch_pending);
+    assert(!optical_link_sampling_request(NULL,NULL,NULL));
+    optical_link_raw(old,clock_us,123,0,0);assert(s.nr==nr);
+    optical_link_sampler_ready(old+99,false,"standard_restored");assert(s.switch_pending);
+    optical_link_sampler_ready(old,false,"standard_restored");
+    assert(!s.switch_pending&&s.generation!=old&&s.scanned==0);
+    optical_link_sampler_ready(old,true,"continuous_ready");assert(!s.ready);
+}
+static void periodic_rescan_tests(const char *dir) {
+    assert(!leased&&s.phase==IDLE);
+    httpd_req_t r=action("start",",\"bitrate\":400,\"delay_s\":0,\"duration_s\":60,\"rescan_interval_s\":2");
+    assert(!r.status&&s.rescan_interval==2&&s.switch_margin==20);
+    const int initial[]={0,0,0,0,60000,0,0,0};moving_scan(initial);
+    uint64_t begin=s.begin,end=s.end;uint32_t id=s.id;
+    illuminate(s.generation,s.next_rescan,1000000,60000,0);assert(s.np>0);
+    optical_link_tick(clock_us);assert(s.rescan_from_loss==false);moving_begin();
+    navigation_frame_t imu={.seq=1,.board_time_us=clock_us,.flags=NAV_FRAME_TIMEBASE_READY};
+    optical_link_imu(&imu);optical_link_depth(clock_us,1,100,20,0,0);assert(s.ni==1&&s.nd==1);
+    const int similar[]={0,0,0,0,60000,65000,0,0};moving_scan(similar);
+    assert(s.eye==1&&s.channel==0&&s.rescan_count==1&&rescan_rows[0].outcome==RESCAN_HELD);
+    assert(s.id==id&&s.begin==begin&&s.end==end&&s.rescan_total_us>8000000);
+    bool scan_raw=false;for(unsigned i=0;i<s.nr;i++)scan_raw|=(raw_rows[i].flags&8)!=0;assert(scan_raw);
+    r=call_get(NULL);assert(strstr(r.reply,"\"current_packet_available\":false"));
+    illuminate(s.generation,s.next_rescan,1000000,60000,0);optical_link_tick(clock_us);moving_begin();
+    const int stronger[]={0,0,0,0,60000,120000,0,0};moving_scan(stronger);
+    assert(s.eye==1&&s.channel==1&&s.rescan_count==2&&rescan_rows[1].outcome==RESCAN_SWITCHED);
+    assert(s.begin==begin&&s.end==end&&s.id==id);
+    /* No fresh coordinate on the new route: loss triggers before 2 s. */
+    clock_us=s.locked_us+1000000;optical_link_tick(clock_us);assert(s.rescan_from_loss);moving_begin();
+    const int dark[8]={0};moving_scan(dark);
+    assert(s.eye==1&&s.channel==1&&s.rescan_count==3&&rescan_rows[2].outcome==RESCAN_NO_SIGNAL);
+    r=call_get(NULL);assert(strstr(r.reply,"\"current_packet_available\":false"));
+    /* Ending during a rescan freezes at the original deadline. */
+    clock_us=end-500000;optical_link_tick(clock_us);moving_begin();
+    uint32_t gen=s.generation;assert(optical_link_sampling_request(NULL,NULL,NULL));
+    clock_us=end;optical_link_tick(clock_us);
+    assert(s.phase==FROZEN&&s.end==end&&s.rescan_count==4&&rescan_rows[3].outcome==RESCAN_INTERRUPTED);
+    optical_link_sampler_ready(gen,true,"continuous_ready");assert(s.phase==FROZEN);
+    optical_link_sampler_ready(gen,false,"standard_restored");assert(s.restored);
+    r=call_get(NULL);assert(strstr(r.reply,"\"rescan_history\":["));
+    if(dir) {
+        save_fixture(dir,"moving-status.json",r.reply,r.len);
+        const char *parts[]={"raw","packets","imu","depth"};uint32_t counts[]={s.nr,s.np,s.ni,s.nd};
+        for(unsigned p=0;p<4;p++)for(uint32_t offset=0;offset<counts[p];offset+=512) {
+            char query[200],name[80];uint32_t limit=counts[p]-offset;if(limit>512)limit=512;
+            snprintf(query,sizeof(query),"part=%s&device_id=001122334455&boot_id=17&session_id=%u&offset=%u&limit=%u",parts[p],s.id,offset,limit);
+            r=call_get(query);assert(!r.status);
+            snprintf(name,sizeof(name),"moving-%s-%u.bin",parts[p],offset);save_fixture(dir,name,r.reply,r.len);
+            snprintf(name,sizeof(name),"moving-%s-%u.header",parts[p],offset);save_fixture(dir,name,r.identity,strlen(r.identity));
+        }
+    }
+    release_run();
+    r=action("start",",\"bitrate\":400,\"delay_s\":0,\"rescan_interval_s\":0");
+    assert(!r.status&&s.rescan_interval==0);release_run();
+    r=action("start",",\"bitrate\":400,\"eye\":0,\"channel\":0,\"rescan_interval_s\":2");
+    assert(r.status==400&&!leased);
+    r=action("start",",\"bitrate\":400");assert(!r.status&&s.rescan_interval==10);release_run();
+    puts("PASS periodic 400-bit rescans: real decoder amplitudes, hysteresis, handover, loss retry, raw/IMU/depth retention, stale callbacks, unchanged deadline and history");
+}
 int main(int argc,char **argv){
     const char *start="{\"action\":\"start\",\"device_id\":\"001122334455\",\"boot_id\":17,\"session_id\":0,\"eye\":1,\"channel\":2,\"delay_s\":1,\"duration_s\":1}";
     httpd_req_t r=call_post("{\"action\":\"start\",\"action\":\"start\",\"device_id\":\"001122334455\",\"boot_id\":17,\"session_id\":0,\"eye\":1,\"channel\":2}");assert(r.status==400&&!leased);
@@ -202,5 +280,5 @@ int main(int argc,char **argv){
         }
     }
     puts("PASS production recorder lifecycle, HTTP, pool and restore");
-    autolock_tests(argc>1?argv[1]:NULL);return 0;
+    autolock_tests(argc>1?argv[1]:NULL);periodic_rescan_tests(argc>1?argv[1]:NULL);return 0;
 }

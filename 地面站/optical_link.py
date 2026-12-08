@@ -45,6 +45,8 @@ def control(base, action, expected=None, **parameters):
     before = status(base)
     if action == "start" and parameters.get("auto_select") and not before.get("auto_select_supported"):
         raise ValueError("主板固件不支持自动选路，请升级 1.1.4-optlock 版本")
+    if action == "start" and parameters.get("rescan_interval_s", 0) and not before.get("periodic_rescan_supported"):
+        raise ValueError("主板固件不支持周期重扫，请升级 1.1.4-poolrx4 版本")
     if expected is not None and identity(before) != identity(expected):
         raise ValueError("session changed before control")
     data, _ = request(base, body={**identity(before), "action": action, **parameters})
@@ -150,12 +152,17 @@ def online_line(meta):
         rows = meta.get("scan_results", [])
         row = rows[index] if isinstance(index, int) and 0 <= index < len(rows) else {}
         stage = "恢复/切换" if meta.get("scan_restore_pending") else "观察"
-        return (f"扫描 {meta.get('scan_channels_completed', 0)}/8 | {route} {stage} | "
+        label = "运动重扫" if meta.get("rescan_active") else "扫描"
+        return (f"{label} {meta.get('scan_channels_completed', 0)}/8 | {route} {stage} | "
                 f"本路有效包 {row.get('packets', 0)} | 调制幅值 {row.get('amplitude_counts', 0):.1f} counts")
     labels = {"locking": "配置所选通道", "countdown": "准备", "recording": "记录", "frozen": "已冻结", "idle": "空闲"}
     text = f"{labels.get(state, state)} | {route} | 有效包 {meta.get('packets_count', 0)}"
-    if meta.get("signal_lost"):
-        text += " | 光信号丢失，仍保留原通道"
+    if meta.get("rescan_active"):
+        text += " | 重扫后配置通道，等待新光包"
+    elif meta.get("signal_lost"):
+        text += " | 光信号丢失，等待重新选路" if meta.get("rescan_interval_s") else " | 光信号丢失，仍保留原通道"
+    elif state != "frozen" and meta.get("current_packet_available") is False:
+        text += " | 等待本次锁定后的新光包"
     else:
         packet = meta.get("last_packet")
         if packet:
@@ -249,6 +256,8 @@ def main():
     start.add_argument("--delay-s", type=int, default=30, choices=range(121))
     start.add_argument("--duration-s", type=int, default=60, choices=range(1, 61))
     start.add_argument("--bitrate", type=int, choices=[25, 50, 100, 125, 250, 400, 500], default=50)
+    start.add_argument("--rescan-interval-s", type=int, help="自动选路后接收多少秒再重扫；400 bit/s默认10，0为关闭")
+    start.add_argument("--switch-margin-pct", type=int, help="新通道至少增强百分之多少才换路，默认20；0..100")
     start.add_argument("--equalize", action=argparse.BooleanOptionalAction, default=None)
     start.add_argument("--min-amplitude-counts", type=float, default=64)
     start.add_argument("--watch", action="store_true", help="启动后在线显示当前会话并保存状态日志")
@@ -270,6 +279,15 @@ def main():
         if (a.eye is None) != (a.channel is None): p.error("手选时必须同时提供 --eye 和 --channel")
         if a.download and not a.watch: p.error("start 的 --download 须与 --watch 一起使用")
         selection = {"auto_select": True} if a.eye is None else {"eye": a.eye, "channel": a.channel}
+        rescan = a.rescan_interval_s
+        if rescan is None and a.eye is None and a.bitrate == 400: rescan = 10
+        if rescan is not None:
+            if not 0 <= rescan <= 3600: p.error("重扫间隔须为0..3600秒")
+            if rescan and a.eye is not None: p.error("周期重扫需要自动选路，不能同时手选眼/通道")
+            selection["rescan_interval_s"] = rescan
+        if a.switch_margin_pct is not None:
+            if not 0 <= a.switch_margin_pct <= 100: p.error("换路门限须为0..100%")
+            selection["switch_margin_pct"] = a.switch_margin_pct
         equalize = a.bitrate == 400 if a.equalize is None else a.equalize
         result = control(a.url, "start", **selection, delay_s=a.delay_s, duration_s=a.duration_s, bitrate=a.bitrate, equalize=equalize, min_amplitude_counts=a.min_amplitude_counts)
         if a.watch:

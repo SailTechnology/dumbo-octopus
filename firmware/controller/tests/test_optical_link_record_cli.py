@@ -107,6 +107,25 @@ class ArchiveTest(unittest.TestCase):
             mod.verify_archive(archive, meta)
             self.assertEqual((archive / "raw.bin").stat().st_size, 20000 * 16)
 
+    def test_periodic_rescan_history_survives_verified_download(self):
+        meta=json.loads((fixture/'moving-status.json').read_text())
+        def from_c(base,query=None,body=None):
+            self.assertIsNone(body)
+            if query is None:return json.dumps(meta).encode(),{}
+            stem=f"moving-{query['part']}-{query['offset']}"
+            return (fixture/(stem+'.bin')).read_bytes(),{'X-Optical-Link-Page':(fixture/(stem+'.header')).read_text()}
+        mod.request=from_c
+        with tempfile.TemporaryDirectory(dir=fixture) as tmp:
+            run=mod.download('http://fake',Path(tmp));mod.verify_archive(run,meta)
+            saved=json.loads((run/'metadata.json').read_text())
+            self.assertEqual(saved['rescan_history'],meta['rescan_history'])
+            self.assertEqual([x['result'] for x in saved['rescan_history']],
+                             ['held_by_margin','switched','no_qualified_signal','interrupted'])
+            self.assertEqual(saved['end_us']-saved['begin_us'],60000000)
+            self.assertIn('ready_us',(run/'packets.csv').read_text().splitlines()[0])
+            records=mod.FORMATS['raw'].iter_unpack((run/'raw.bin').read_bytes())
+            self.assertTrue(any(row[-1]&8 for row in records))
+
     def test_cli_defaults_to_auto_and_requires_both_manual_arguments(self):
         with patch.object(mod, "control", return_value={}) as control, contextlib.redirect_stdout(io.StringIO()):
             with patch("sys.argv", ["optical_link.py", "--url", "http://fake", "start"]): mod.main()

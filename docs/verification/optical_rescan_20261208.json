@@ -1,0 +1,272 @@
+{
+  "date_local": "2026-12-08",
+  "timezone": "Asia/Shanghai",
+  "controller_version": "1.1.4-poolrx4-n8r8",
+  "kind": "local_build_and_simulated_route_changes",
+  "hardware_tested": false,
+  "ota_performed": false,
+  "bytes": 1329376,
+  "image_sha256": "b561c275fe4302784cdd1449dd12a343219f8370c5e25660f52f48f09ce33513",
+  "app_elf_sha256": "b6e391c39812dbbd1edd80d0cf16e6954627b84f05d07713c4597faa2c4a35ce",
+  "source_sha256": {
+    "firmware/controller/CMakeLists.txt": "79c576e6db47d646411250004a0ece21b88855fabb0e469dad7355f505640b2f",
+    "firmware/controller/include/optical_link.h": "f73ae0a445160e2a2802332e7155b2b310b33141fb421a5c8a5f8125bb47b7ab",
+    "firmware/controller/main/optical_link.c": "20a452980cc5238ea0f02a66a33b8c8bd96db45b4900224df1b329ae6e3e80c0",
+    "firmware/controller/tests/test_optical_link_record.c": "22f430b436e4c16893555b078a5f8e731da9493c84fef2a9af828bcbdf3ceb64",
+    "firmware/controller/tests/test_optical_link_record_cli.py": "720813acb84670e3d677a326f0e72af79e81d653ab49a3863e6fd158bca1067a",
+    "地面站/optical_link.py": "37ad89228bec706bfb858dd9fcce470b3387305fb3a18c2364beda4718594cc1",
+    "地面站/tests/test_optical_link_online.py": "1a23b838ec86e1b49aca64ca1014da3e98db5bfb9001b0fa1e89bffa20bb4ca8",
+    "地面站/tests/test_optical_pool_archive.py": "b35983d50f48cc9ea33616eb372130cf9be3d7f327381118e12ed333a098b555"
+  },
+  "decoder_replay_source_unchanged": true,
+  "decoder_replay_receipt": "optical_rx_20261208.json",
+  "recording_duration_us": 60000000,
+  "model_rescan_history": [
+    {
+      "begin_us": 182629300,
+      "end_us": 190811600,
+      "previous_route": 4,
+      "selected_route": 4,
+      "result": "held_by_margin",
+      "trigger": "periodic",
+      "routes": [
+        {
+          "route": 0,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false
+        },
+        {
+          "route": 1,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false
+        },
+        {
+          "route": 2,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false
+        },
+        {
+          "route": 3,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false
+        },
+        {
+          "route": 4,
+          "packets": 3,
+          "amplitude_counts": 48166.48828125,
+          "qualified": true
+        },
+        {
+          "route": 5,
+          "packets": 4,
+          "amplitude_counts": 51642.48828125,
+          "qualified": true
+        },
+        {
+          "route": 6,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false
+        },
+        {
+          "route": 7,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false
+        }
+      ]
+    },
+    {
+      "begin_us": 192811600,
+      "end_us": 200993900,
+      "previous_route": 4,
+      "selected_route": 5,
+      "result": "switched",
+      "trigger": "periodic",
+      "routes": [
+        {
+          "route": 0,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false
+        },
+        {
+          "route": 1,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false
+        },
+        {
+          "route": 2,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false
+        },
+        {
+          "route": 3,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false
+        },
+        {
+          "route": 4,
+          "packets": 4,
+          "amplitude_counts": 49361.84375,
+          "qualified": true
+        },
+        {
+          "route": 5,
+          "packets": 4,
+          "amplitude_counts": 97895.3359375,
+          "qualified": true
+        },
+        {
+          "route": 6,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false
+        },
+        {
+          "route": 7,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false
+        }
+      ]
+    },
+    {
+      "begin_us": 201993900,
+      "end_us": 210176200,
+      "previous_route": 5,
+      "selected_route": 5,
+      "result": "no_qualified_signal",
+      "trigger": "signal_loss",
+      "routes": [
+        {
+          "route": 0,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false
+        },
+        {
+          "route": 1,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false
+        },
+        {
+          "route": 2,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false
+        },
+        {
+          "route": 3,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false
+        },
+        {
+          "route": 4,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false
+        },
+        {
+          "route": 5,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false
+        },
+        {
+          "route": 6,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false
+        },
+        {
+          "route": 7,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false
+        }
+      ]
+    },
+    {
+      "begin_us": 240129300,
+      "end_us": 240629300,
+      "previous_route": 5,
+      "selected_route": 255,
+      "result": "interrupted",
+      "trigger": "signal_loss",
+      "routes": [
+        {
+          "route": 0,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false
+        },
+        {
+          "route": 1,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false
+        },
+        {
+          "route": 2,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false
+        },
+        {
+          "route": 3,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false
+        },
+        {
+          "route": 4,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false
+        },
+        {
+          "route": 5,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false
+        },
+        {
+          "route": 6,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false
+        },
+        {
+          "route": 7,
+          "packets": 0,
+          "amplitude_counts": 0,
+          "qualified": false
+        }
+      ]
+    }
+  ],
+  "tests": {
+    "station_tests": 21,
+    "production_page_archive_tests": 8,
+    "production_recorder_and_real_decoder": "pass",
+    "adc_worker_regression": "pass",
+    "ota_runtime_fault_injection": "pass",
+    "ota_uploader_tests": 6
+  },
+  "limits": [
+    "Nominal full scan 8.176 s plus ADC switching at 400 bit/s",
+    "No continuous 5 Hz guarantee during motion/rescanning",
+    "No live timing, range, trajectory or Mars4HW SDK validation",
+    "No new optical transmitter firmware or XYZ/high-rate format implemented"
+  ]
+}

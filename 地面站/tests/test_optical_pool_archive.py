@@ -41,4 +41,11 @@ class PoolArchiveTest(unittest.TestCase):
         self.assertEqual(json.loads((run/'capture_metadata.json').read_text()),meta)
         self.assertFalse(list(run.glob('*.partial.json')))
 
+    def test_periodic_rescan_rejects_old_receiver_before_post(self):
+        meta={'protocol':'optical_link_v1','auto_select_supported':True}
+        with patch.object(mod,'status',return_value=meta),patch.object(mod,'request') as request:
+            with self.assertRaisesRegex(ValueError,'poolrx4'):
+                mod.control('http://fake','start',auto_select=True,rescan_interval_s=10)
+        request.assert_not_called()
+
 if __name__=='__main__':unittest.main()

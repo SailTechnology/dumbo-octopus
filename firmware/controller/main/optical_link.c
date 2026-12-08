@@ -25,6 +25,14 @@ _Static_assert(sizeof(optical_link_raw_record_t)==16 && sizeof(imu_row)==96 &&
 _Static_assert(__BYTE_ORDER__==__ORDER_LITTLE_ENDIAN__, "little endian required");
 enum { IDLE, SCANNING, LOCKING, DELAY, RECORDING, FROZEN };
 enum { SCAN_CHANNELS=8, SCAN_MIN_PACKETS=2, SCAN_SETTLE_US=20000, SCAN_IO_TIMEOUT_US=2000000 };
+enum { RESCAN_CAPACITY=64 };
+enum { RESCAN_SWITCHED, RESCAN_HELD, RESCAN_NO_SIGNAL, RESCAN_INTERRUPTED };
+typedef struct {
+    uint64_t begin,end;
+    float amplitude[SCAN_CHANNELS];
+    uint32_t packets[SCAN_CHANNELS];
+    uint8_t qualified_mask,previous_route,selected_route,outcome,from_loss;
+} rescan_row;
 typedef struct {
     uint32_t samples,packets,rails,gaps,timing_gaps;
     uint32_t short_gaps,decoder_resets,header_candidates,crc_failures;
@@ -37,6 +45,10 @@ typedef struct {
     uint32_t id,generation,phase,delay,duration,rate;
     uint8_t eye,channel,scan_index,scanned;
     bool equalize,ready,restored,decoding,auto_select,switch_pending,locked,reset_decoder;
+    bool rescanning,scan_entry_pending,rescan_from_loss;
+    uint8_t previous_route,rescan_outcome;
+    uint32_t rescan_interval,switch_margin,rescan_count,route_packets;
+    uint64_t next_rescan,rescan_begin,rescan_total_us,route_last_us;
     float min_amp;
     uint64_t begin,end,first_raw,last_raw,accepted,locked_us,frozen_us,setup_deadline,switch_deadline;
     uint64_t scan_window,scan_start,scan_deadline;
@@ -58,11 +70,30 @@ static optical_link_raw_record_t *raw_rows;
 static imu_row *imu_rows;
 static depth_row *depth_rows;
 static packet_row *packet_rows;
+static rescan_row *rescan_rows;
 static ol_decoder_t dec;
 
 static bool live(unsigned phase){return phase==SCANNING || phase==LOCKING || phase==DELAY || phase==RECORDING;}
 static uint32_t new_generation(void){uint32_t n=++next_generation;return n?n:++next_generation;}
 static uint64_t packet_period_us(unsigned rate){return (uint64_t)ol_period_ms(rate)*1000u;}
+static void save_rescan_locked(uint64_t now,unsigned outcome) {
+    if(!s.rescanning)return;
+    if(now>s.end)now=s.end;
+    if(s.rescan_count<RESCAN_CAPACITY) {
+        rescan_row *r=&rescan_rows[s.rescan_count];memset(r,0,sizeof(*r));
+        r->begin=s.rescan_begin;r->end=now;r->previous_route=s.previous_route;
+        r->from_loss=s.rescan_from_loss;
+        r->selected_route=outcome==RESCAN_INTERRUPTED?255:s.eye*4+s.channel;r->outcome=outcome;
+        for(unsigned i=0;i<SCAN_CHANNELS;i++) {
+            r->packets[i]=s.scan[i].packets;
+            r->amplitude[i]=s.scan[i].packets?s.scan[i].amplitude_sum/s.scan[i].packets:0;
+            if(s.scan[i].qualified)r->qualified_mask|=1u<<i;
+        }
+        s.rescan_count++;
+    }
+    if(now>=s.rescan_begin)s.rescan_total_us+=now-s.rescan_begin;
+    s.rescanning=false;
+}
 static void freeze_locked(const char *reason) {
     if (!live(s.phase)) return;
     if(s.phase==SCANNING && !s.scan[s.scan_index].result[0]) {
@@ -70,6 +101,7 @@ static void freeze_locked(const char *reason) {
         s.scan[s.scan_index].end=(uint64_t)esp_timer_get_time();
     }
     s.frozen_us=(uint64_t)esp_timer_get_time();
+    save_rescan_locked(s.frozen_us,RESCAN_INTERRUPTED);
     s.phase=FROZEN;
     snprintf(s.reason,sizeof(s.reason),"%s",reason?reason:"stopped");
 }
@@ -79,7 +111,9 @@ static void freeze_locked(const char *reason) {
 static void next_scan_locked(uint64_t now) {
     if(!s.switch_pending || !s.restored || s.decoding)return;
     s.switch_pending=false;s.ready=false;s.scan_start=s.scan_deadline=0;
-    if(++s.scanned<SCAN_CHANNELS) {
+    if(s.scan_entry_pending) {
+        s.scan_entry_pending=false;s.scanned=s.scan_index=s.eye=s.channel=0;
+    } else if(++s.scanned<SCAN_CHANNELS) {
         s.scan_index=s.scanned;s.eye=s.scan_index/4;s.channel=s.scan_index%4;
     } else {
         int best=-1;
@@ -87,6 +121,15 @@ static void next_scan_locked(uint64_t now) {
             const scan_row *p=&s.scan[i];
             if(p->qualified && (best<0 || p->amplitude_sum/p->packets>
                 s.scan[best].amplitude_sum/s.scan[best].packets))best=(int)i;
+        }
+        if(s.rescanning) {
+            const scan_row *old=&s.scan[s.previous_route];
+            s.rescan_outcome=RESCAN_SWITCHED;
+            if(best<0){best=s.previous_route;s.rescan_outcome=RESCAN_NO_SIGNAL;}
+            else if(old->qualified && s.scan[best].amplitude_sum/s.scan[best].packets<=
+                    old->amplitude_sum/old->packets*(1.f+s.switch_margin/100.f)) {
+                best=s.previous_route;s.rescan_outcome=RESCAN_HELD;
+            } else if(best==s.previous_route)s.rescan_outcome=RESCAN_HELD;
         }
         if(best<0){freeze_locked("no_qualified_channel");return;}
         s.eye=(unsigned)best/4;s.channel=(unsigned)best%4;s.phase=LOCKING;
@@ -101,8 +144,19 @@ static void finish_scan_locked(uint64_t now,const char *failure) {
     s.ready=false;s.switch_pending=true;s.switch_deadline=now+SCAN_IO_TIMEOUT_US;
     next_scan_locked(now);
 }
+static void begin_rescan_locked(uint64_t now,bool lost) {
+    if(s.rescan_count>=RESCAN_CAPACITY){freeze_locked("rescan_history_capacity");return;}
+    s.previous_route=s.eye*4+s.channel;s.rescanning=true;s.rescan_from_loss=lost;
+    s.rescan_begin=now;s.scan_entry_pending=true;s.locked=false;s.ready=false;
+    s.switch_pending=true;s.switch_deadline=now+SCAN_IO_TIMEOUT_US;
+    s.scanned=0;s.scan_index=0;s.scan_start=s.scan_deadline=0;
+    memset(s.scan,0,sizeof(s.scan));s.phase=SCANNING;
+    /* Keep the old generation until the ADC acknowledges its restoration. */
+}
 static void advance_locked(uint64_t now) {
     if (!live(s.phase)) return;
+    /* Rescans are inside the original wall-clock recording interval. */
+    if(s.end && now>=s.end){freeze_locked("completed");return;}
     if(s.phase==SCANNING) {
         if(s.switch_pending) {
             next_scan_locked(now);
@@ -114,8 +168,14 @@ static void advance_locked(uint64_t now) {
         return;
     }
     if(s.phase==LOCKING){if(now>=s.setup_deadline)freeze_locked("sampler_not_ready");return;}
-    if(now>=s.end) freeze_locked(s.ready?"completed":"sampler_not_ready");
-    else if(now>=s.begin) s.phase=RECORDING;
+    if(now>=s.begin)s.phase=RECORDING;
+    if(s.phase==RECORDING && s.ready && !s.decoding && s.auto_select && s.rescan_interval) {
+        uint64_t last=s.route_last_us?s.route_last_us:(s.locked_us>s.begin?s.locked_us:s.begin);
+        uint64_t loss_wait=3*packet_period_us(s.rate);
+        if(loss_wait<1000000)loss_wait=1000000;
+        bool lost=now>=last && now-last>=loss_wait;
+        if(now>=s.next_rescan || lost)begin_rescan_locked(now,lost);
+    }
 }
 bool optical_link_busy(void) { bool b;portENTER_CRITICAL(&mux);b=s.phase!=IDLE;portEXIT_CRITICAL(&mux);return b; }
 void optical_link_tick(uint64_t now) {portENTER_CRITICAL(&mux);advance_locked(now);portEXIT_CRITICAL(&mux);}
@@ -128,14 +188,23 @@ void optical_link_sampler_ready(uint32_t generation,bool ready,const char *reaso
     portENTER_CRITICAL(&mux);
     if(s.phase!=IDLE && generation==s.generation) {
         uint64_t now=(uint64_t)esp_timer_get_time();
+        advance_locked(now);
+        if(generation!=s.generation){portEXIT_CRITICAL(&mux);return;}
         if(ready && live(s.phase) && !s.switch_pending && !s.ready) {
             s.ready=true;
             if(s.phase==SCANNING) {
                 s.scan_start=now+SCAN_SETTLE_US;s.scan_deadline=s.scan_start+s.scan_window;
                 s.scan[s.scan_index].begin=s.scan_start;
             } else if(s.phase==LOCKING) {
-                s.locked=true;s.locked_us=now;s.begin=now+(uint64_t)s.delay*1000000;
-                s.end=s.begin+(uint64_t)s.duration*1000000;s.phase=s.delay?DELAY:RECORDING;
+                s.locked=true;s.locked_us=now;s.route_packets=0;s.route_last_us=0;
+                if(s.rescanning) {
+                    save_rescan_locked(now,s.rescan_outcome);s.phase=RECORDING;
+                    s.next_rescan=now+(uint64_t)s.rescan_interval*1000000;
+                } else {
+                    s.begin=now+(uint64_t)s.delay*1000000;
+                    s.end=s.begin+(uint64_t)s.duration*1000000;s.phase=s.delay?DELAY:RECORDING;
+                    s.next_rescan=s.begin+(uint64_t)s.rescan_interval*1000000;
+                }
                 s.reset_decoder=true;
             }
         } else if(!ready && reason && !strcmp(reason,"standard_restored")) {
@@ -155,6 +224,19 @@ void optical_link_raw(uint32_t generation,uint64_t us,int32_t raw,uint8_t counte
     bool do_decode=false,scanning=false,warming=false,reset=false;
     unsigned rate=0;bool equalize=false;float amp=0;
     portENTER_CRITICAL(&mux);advance_locked((uint64_t)esp_timer_get_time());
+    if((s.phase==RECORDING || (s.phase==SCANNING && s.rescanning)) && s.ready &&
+       !s.switch_pending && generation==s.generation && us>=s.begin && us<s.end) {
+        if(s.nr>=s.raw_cap){s.raw_overflow++;freeze_locked("raw_capacity");}
+        else if(s.decoding){s.raw_overflow++;freeze_locked("concurrent_raw_producer");}
+        else {
+            raw_rows[s.nr++]=(optical_link_raw_record_t){us,raw,s.eye,s.channel,counter,(uint8_t)(flags|(s.rescanning?8:0))};
+            if(s.nr==1)s.first_raw=us;
+            s.last_raw=us;
+            if(flags&1)s.flag_gap++;
+            if(flags&2)s.flag_timing++;
+            if(flags&4)s.flag_rail++;
+        }
+    }
     if(s.phase==SCANNING && s.ready && !s.switch_pending && generation==s.generation && us>=s.scan_start && us<s.scan_deadline) {
         if(s.decoding)freeze_locked("concurrent_raw_producer");
         else {
@@ -168,17 +250,7 @@ void optical_link_raw(uint32_t generation,uint64_t us,int32_t raw,uint8_t counte
         if(s.decoding)freeze_locked("concurrent_raw_producer");
         else {s.decoding=true;warming=do_decode=true;}
     } else if(s.phase==RECORDING && s.ready && generation==s.generation && us>=s.begin && us<s.end) {
-        if(s.nr>=s.raw_cap){s.raw_overflow++;freeze_locked("raw_capacity");}
-        else if(s.decoding){s.raw_overflow++;freeze_locked("concurrent_raw_producer");}
-        else {
-            raw_rows[s.nr++]=(optical_link_raw_record_t){us,raw,s.eye,s.channel,counter,flags};
-            if(s.nr==1)s.first_raw=us;
-            s.last_raw=us;
-            if(flags&1)s.flag_gap++;
-            if(flags&2)s.flag_timing++;
-            if(flags&4)s.flag_rail++;
-            s.decoding=true;do_decode=true;
-        }
+        s.decoding=true;do_decode=true;
     }
     if(do_decode){reset=s.reset_decoder;s.reset_decoder=false;rate=s.rate;equalize=s.equalize;amp=s.min_amp;}
     portEXIT_CRITICAL(&mux);
@@ -202,7 +274,7 @@ void optical_link_raw(uint32_t generation,uint64_t us,int32_t raw,uint8_t counte
                 p->amplitude_sum+=frame.amplitude_counts;p->error_sum+=frame.header_error;
             }
         }
-        s.decoding=false;portEXIT_CRITICAL(&mux);return;
+        if(!s.rescanning){s.decoding=false;portEXIT_CRITICAL(&mux);return;}
     }
     s.decoder_gap=dec.counter_gaps;s.decoder_timing=dec.timing_gaps;s.crc_fail=dec.crc_failures;
     s.short_gaps=dec.short_gaps;s.decoder_resets=dec.resets;
@@ -224,6 +296,7 @@ void optical_link_raw(uint32_t generation,uint64_t us,int32_t raw,uint8_t counte
         const unsigned sequence_mask=rate==OL_POOL_RATE?31u:255u;
         if(s.np && (((unsigned)p.sequence-s.last_packet.sequence)&sequence_mask)!=1)s.packet_discontinuities++;
         s.last_packet=p;if(s.np<s.packet_cap)packet_rows[s.np++]=p;else s.packet_overflow++;
+        if(!scanning){s.route_packets++;s.route_last_us=decoded_at_us;}
     }
     s.decoding=false;portEXIT_CRITICAL(&mux);
 }
@@ -231,7 +304,7 @@ void optical_link_imu(const navigation_frame_t *r) {
     if(!r)return;
     uint64_t t=(r->flags&NAV_FRAME_TIMEBASE_READY)&&r->board_time_us?r->board_time_us:r->fifo_read_us;
     portENTER_CRITICAL(&mux);advance_locked((uint64_t)esp_timer_get_time());
-    if(s.phase==RECORDING && t>=s.begin && t<s.end) {
+    if(live(s.phase) && s.end && t>=s.begin && t<s.end) {
         if(s.ni>=s.imu_cap)s.imu_overflow++;
         else {if(!(r->flags&NAV_FRAME_TIMEBASE_READY)||!r->board_time_us)s.imu_unmapped++;
             if(s.ni && r->seq!=imu_rows[s.ni-1].seq+1)s.imu_discontinuities++;
@@ -241,14 +314,14 @@ void optical_link_imu(const navigation_frame_t *r) {
 }
 void optical_link_depth(uint64_t us,uint32_t seq,int32_t pressure,int32_t temp,uint32_t d1,uint32_t d2) {
     portENTER_CRITICAL(&mux);advance_locked((uint64_t)esp_timer_get_time());
-    if(s.phase==RECORDING && us>=s.begin && us<s.end) {
+    if(live(s.phase) && s.end && us>=s.begin && us<s.end) {
         if(s.nd>=s.depth_cap)s.depth_overflow++;
         else {if(s.nd && seq!=depth_rows[s.nd-1].seq+1)s.depth_discontinuities++;depth_rows[s.nd++]=(depth_row){us,seq,pressure,temp,d1,d2,0};}
     }portEXIT_CRITICAL(&mux);
 }
 
 static const char *start_run(uint32_t delay,uint32_t duration,uint32_t eye,uint32_t channel,
-                             uint32_t rate,bool eq,float amp,bool auto_select) {
+                             uint32_t rate,bool eq,float amp,bool auto_select,uint32_t rescan_interval,uint32_t switch_margin) {
     void *arena;size_t bytes;
     if(ota_update_is_busy())return "OTA active";
     if(!ota_update_boot_confirmed())return "boot not confirmed";
@@ -257,10 +330,10 @@ static const char *start_run(uint32_t delay,uint32_t duration,uint32_t eye,uint3
     if(!eyes.started||eyes.paused||eyes.eyes[0].capture_kind||eyes.eyes[1].capture_kind)return "optical sampler unavailable or calibrating";
     if(!navigation_pool_borrow(&arena,&bytes))return "navigation pool unavailable or prior record retained";
     size_t nr=2100u*duration,ni=848u*duration+2,nd=52u*duration+2;
-    size_t used=nr*sizeof(*raw_rows)+ni*sizeof(*imu_rows)+nd*sizeof(*depth_rows);
+    size_t used=nr*sizeof(*raw_rows)+ni*sizeof(*imu_rows)+nd*sizeof(*depth_rows)+RESCAN_CAPACITY*sizeof(*rescan_rows);
     if(bytes<used+sizeof(*packet_rows)){navigation_pool_release();return "insufficient pool";}
     raw_rows=arena;imu_rows=(imu_row *)(raw_rows+nr);depth_rows=(depth_row *)(imu_rows+ni);
-    packet_rows=(packet_row *)(depth_rows+nd);
+    rescan_rows=(rescan_row *)(depth_rows+nd);packet_rows=(packet_row *)(rescan_rows+RESCAN_CAPACITY);
     ol_decoder_init(&dec,rate,eq,amp);
     uint64_t now=(uint64_t)esp_timer_get_time();
     portENTER_CRITICAL(&mux);
@@ -268,6 +341,7 @@ static const char *start_run(uint32_t delay,uint32_t duration,uint32_t eye,uint3
     s.generation=new_generation();
     s.phase=auto_select?SCANNING:LOCKING;s.restored=true;s.delay=delay;s.duration=duration;
     s.eye=eye;s.channel=channel;s.rate=rate;s.equalize=eq;s.min_amp=amp;s.auto_select=auto_select;
+    s.rescan_interval=rescan_interval;s.switch_margin=switch_margin;
     s.accepted=now;s.setup_deadline=now+SCAN_IO_TIMEOUT_US;s.reset_decoder=true;
     /* Three complete packet periods allow two CRC packets at any start phase.
      * Reserve another 100 ms for phase fit and sampling jitter, plus settling. */
@@ -293,18 +367,44 @@ static esp_err_t status(httpd_req_t *r) {
     cJSON_AddBoolToObject(o,"equalize",x.equalize);NUM("min_amplitude_counts",x.min_amp);NUM("begin_us",x.begin);NUM("end_us",x.end);
     cJSON_AddBoolToObject(o,"auto_select_supported",true);cJSON_AddBoolToObject(o,"auto_select",x.auto_select);
     cJSON_AddBoolToObject(o,"channel_locked",x.locked);cJSON_AddBoolToObject(o,"scan_restore_pending",x.switch_pending);
+    cJSON_AddBoolToObject(o,"periodic_rescan_supported",true);cJSON_AddBoolToObject(o,"rescan_active",x.rescanning);
+    NUM("rescan_interval_s",x.rescan_interval);NUM("switch_margin_pct",x.switch_margin);
+    NUM("rescan_count",x.rescan_count);NUM("next_rescan_us",x.next_rescan);NUM("rescan_total_us",x.rescan_total_us);
+    cJSON_AddStringToObject(o,"decoder_counters_scope","since_current_route_configuration");
     NUM("accepted_us",x.accepted);NUM("locked_us",x.locked_us);NUM("frozen_us",x.frozen_us);
     NUM("scan_channels_completed",x.scanned);NUM("scan_channel_index",x.scan_index);
     NUM("scan_min_packets",SCAN_MIN_PACKETS);NUM("scan_window_ms",x.scan_window/1000);NUM("scan_settle_ms",SCAN_SETTLE_US/1000);
     NUM("scan_deadline_us",x.scan_deadline);
     uint64_t now=x.phase==FROZEN?x.frozen_us:(uint64_t)esp_timer_get_time();
-    uint64_t last=x.np?x.last_packet.end_us+x.last_packet.decode_delay_us:x.begin;
+    uint64_t last=x.route_last_us?x.route_last_us:(x.locked_us>x.begin?x.locked_us:x.begin);
     bool lost=x.locked && now>=x.begin && now>=last && now-last>3*packet_period_us(x.rate);
     cJSON_AddBoolToObject(o,"signal_lost",lost);
+    cJSON_AddBoolToObject(o,"current_packet_available",x.locked && x.ready && x.route_packets && !lost && !x.rescanning);
     if(x.rate) {
         uint64_t budget=(x.auto_select?SCAN_CHANNELS*(x.scan_window+SCAN_SETTLE_US+2ULL*SCAN_IO_TIMEOUT_US):0)+
             SCAN_IO_TIMEOUT_US+(x.delay+x.duration)*1000000ULL+15000000;
         NUM("recommended_tx_lease_s",(budget+999999)/1000000);
+    }
+    cJSON *history=cJSON_AddArrayToObject(o,"rescan_history");
+    if(!history){cJSON_Delete(o);return httpd_resp_send_500(r);}
+    for(unsigned i=0;i<x.rescan_count;i++) {
+        /* Completed rows are immutable until this session is released. */
+        const rescan_row *p=&rescan_rows[i];cJSON *row=cJSON_CreateObject();
+        if(!row){cJSON_Delete(o);return httpd_resp_send_500(r);}cJSON_AddItemToArray(history,row);
+        cJSON_AddNumberToObject(row,"begin_us",p->begin);cJSON_AddNumberToObject(row,"end_us",p->end);
+        cJSON_AddNumberToObject(row,"previous_route",p->previous_route);
+        cJSON_AddNumberToObject(row,"selected_route",p->selected_route);
+        const char *result=p->outcome==RESCAN_SWITCHED?"switched":p->outcome==RESCAN_HELD?"held_by_margin":
+                           p->outcome==RESCAN_NO_SIGNAL?"no_qualified_signal":"interrupted";
+        cJSON_AddStringToObject(row,"result",result);cJSON_AddStringToObject(row,"trigger",p->from_loss?"signal_loss":"periodic");
+        cJSON *routes=cJSON_AddArrayToObject(row,"routes");
+        if(!routes){cJSON_Delete(o);return httpd_resp_send_500(r);}
+        for(unsigned j=0;j<SCAN_CHANNELS;j++) {
+            cJSON *route=cJSON_CreateObject();if(!route){cJSON_Delete(o);return httpd_resp_send_500(r);}
+            cJSON_AddItemToArray(routes,route);cJSON_AddNumberToObject(route,"route",j);
+            cJSON_AddNumberToObject(route,"packets",p->packets[j]);cJSON_AddNumberToObject(route,"amplitude_counts",p->amplitude[j]);
+            cJSON_AddBoolToObject(route,"qualified",(p->qualified_mask&(1u<<j))!=0);
+        }
     }
     cJSON *scans=cJSON_AddArrayToObject(o,"scan_results");
     if(!scans){cJSON_Delete(o);return httpd_resp_send_500(r);}
@@ -367,7 +467,7 @@ static esp_err_t post(httpd_req_t *req) {
     char buf[512],device[13];if(!req->content_len||req->content_len>=sizeof(buf))return fail(req,"400 Bad Request","invalid body size");
     size_t n=0;while(n<req->content_len){int k=httpd_req_recv(req,buf+n,req->content_len-n);if(k<=0)return ESP_FAIL;n+=k;}buf[n]=0;
     if(memchr(buf,0,n))return fail(req,"400 Bad Request","invalid body");
-    cJSON *o=cJSON_ParseWithOpts(buf,NULL,true);const char *const keys[]={"action","device_id","boot_id","session_id","delay_s","duration_s","eye","channel","bitrate","equalize","min_amplitude_counts","auto_select"};
+    cJSON *o=cJSON_ParseWithOpts(buf,NULL,true);const char *const keys[]={"action","device_id","boot_id","session_id","delay_s","duration_s","eye","channel","bitrate","equalize","min_amplitude_counts","auto_select","rescan_interval_s","switch_margin_pct"};
     if(!o||!keys_ok(o,keys,sizeof(keys)/sizeof(*keys))){cJSON_Delete(o);return fail(req,"400 Bad Request","invalid fields");}
     const cJSON *a=cJSON_GetObjectItemCaseSensitive(o,"action"),*d=cJSON_GetObjectItemCaseSensitive(o,"device_id");uint32_t boot,id;
     navigation_device_id(device);run_t x=snapshot();
@@ -390,9 +490,13 @@ static esp_err_t post(httpd_req_t *req) {
         v=cJSON_GetObjectItemCaseSensitive(o,"auto_select");
         if(v){if(!cJSON_IsBool(v))bad=true;else auto_select=cJSON_IsTrue(v);}
         if((auto_select&&(eye_arg||channel_arg))||(!auto_select&&(!eye_arg||!channel_arg))||!ol_rate_valid(rate))bad=true;
+        uint32_t rescan_interval=auto_select && rate==OL_POOL_RATE?10:0,switch_margin=20;
+        v=cJSON_GetObjectItemCaseSensitive(o,"rescan_interval_s");if(v&&!u32(v,0,3600,&rescan_interval))bad=true;
+        v=cJSON_GetObjectItemCaseSensitive(o,"switch_margin_pct");if(v&&!u32(v,0,100,&switch_margin))bad=true;
+        if(rescan_interval && !auto_select)bad=true;
         v=cJSON_GetObjectItemCaseSensitive(o,"equalize");if(v){if(!cJSON_IsBool(v))bad=true;else eq=cJSON_IsTrue(v);}
         v=cJSON_GetObjectItemCaseSensitive(o,"min_amplitude_counts");if(v){if(!cJSON_IsNumber(v)||!isfinite(v->valuedouble)||v->valuedouble<=0||v->valuedouble>3.4e38)bad=true;else {amp=(float)v->valuedouble;if(!isfinite(amp)||amp<=0)bad=true;}}
-        if(!bad)err=start_run(delay,duration,eye,channel,rate,eq,amp,auto_select);
+        if(!bad)err=start_run(delay,duration,eye,channel,rate,eq,amp,auto_select,rescan_interval,switch_margin);
     } else if(!strcmp(a->valuestring,"stop")||!strcmp(a->valuestring,"release")){
         const char *const control_keys[]={"action","device_id","boot_id","session_id"};
         if(!keys_ok(o,control_keys,4))bad=true;

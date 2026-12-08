@@ -129,6 +129,26 @@ class OnlineTest(unittest.TestCase):
         self.assertIn("光信号丢失", line)
         self.assertNotIn("123.4", line)
 
+    def test_rescan_and_relock_hide_previous_route_coordinates(self):
+        for changes in ({"state":"scanning","rescan_active":True},
+                        {"state":"locking","rescan_active":True},
+                        {"state":"recording","current_packet_available":False}):
+            with self.subTest(changes=changes):
+                self.assertNotIn("123.4",mod.online_line(state(**changes)))
+
+    def test_400_start_requests_periodic_rescan_and_margin(self):
+        self.control.return_value=state("scanning")
+        with patch("sys.argv",["optical_link.py","--url","http://fake","start","--bitrate","400","--switch-margin-pct","25"]):
+            mod.main()
+        self.assertEqual(self.control.call_args.kwargs['rescan_interval_s'],10)
+        self.assertEqual(self.control.call_args.kwargs['switch_margin_pct'],25)
+
+    def test_manual_route_cannot_silently_enable_rescanning(self):
+        with patch("sys.argv",["optical_link.py","--url","http://fake","start","--eye","0","--channel","1","--rescan-interval-s","2"]), \
+                contextlib.redirect_stderr(io.StringIO()),self.assertRaises(SystemExit):
+            mod.main()
+        self.control.assert_not_called()
+
     def test_invalid_polling_parameters_do_not_contact_device(self):
         with patch.object(mod, "status") as status:
             for options in ({"interval": 0}, {"interval": float("nan")}, {"timeout_s": 0}):
