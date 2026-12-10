@@ -293,7 +293,11 @@ def hardware_check(root,r,m):
     setup=r['setup']
     require(setup['fin_id'] in FIN_IDS and setup['wrist_state']=='entire_wrist_removed' and setup['support']=='H6',
             '本批只限 A55/R66 整腕拆除、H6 工装')
-    require(r['setup']['geometry_inventory_sha256'] and r['setup']['immersion_mm'] and r['setup']['fixture_reinstall_id'],'装夹和几何身份缺失')
+    require(setup['geometry_inventory_sha256'] and setup['fixture_reinstall_id'],'装夹和几何身份缺失')
+    depth = setup['immersion_mm']
+    require(type(depth) in (int, float) and math.isfinite(depth) and
+            (depth > 0 or (depth == 0 and m.get('rehearsal') is True)),
+            '请填写实测浸深（mm）；仅四组岸测允许填写 0')
     required=release_template(setup['fin_id'])['evidence']
     require(required.keys()<=r['evidence'].keys(),'放行记录缺必需实物证据')
     for key,e in r['evidence'].items():

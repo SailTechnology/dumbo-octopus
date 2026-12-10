@@ -4,6 +4,8 @@
 
 `batch.py template --fin R66 --out <配置.json>` 生成 R66 背偏圆耳、H6、倒置安装的实机配置。`compile --rehearsal` 选取 0.75、1、1.25、1.5 Hz 四组岸测波形。正式编译沿用四档 83 组顺序。R66 的实物验收 JSON 需要记录 `verified`、`fin_id`、`wrist_state`、`support`、`body`、`fixture_reinstall_id`、`geometry_step_sha256`、`wave_sha256`、`joint_calibration_sha256` 和 `full_motion_envelope_sha256`，对应本次实装及编译结果。侧视是按倒置装夹绘制的 CAD 指令轨迹。
 
+四组水外试跑填 `setup.immersion_mm=0`。正式水下批次填写实测正浸深。完成板端快照和四轴标定后，可先编译到独立目录，读取预览 `manifest.json` 的 `wave_sha256` 并核对波形行程。现场验收后补齐证据和哈希，再编译到本次会话的 `批次` 目录。
+
 地面站「三维力监控」启动本轮 USB 采集后，使用 `arm --root <会话/批次> --board <机器人地址> --force-monitor http://127.0.0.1:8879 --force-session <会话名>`，默认倒计时 60 秒。水下由板端执行并记录 IMU，电脑独立记录力。失联时按时间表标示预计组次，重连后由板端日志确认。结束后保持机器人供电，先停止 USB 采集，再用地面站「回收并整理」导出分组索引和原始日志清单。ARM 与 USB 触发提供粗对齐，使用同钟光标才能独立测量时钟漂移和分析拍内相位。
 
 以下是既有 A55 台架流程。
