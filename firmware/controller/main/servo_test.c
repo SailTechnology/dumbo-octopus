@@ -1,5 +1,6 @@
 #include "parameter_store.h"
 #include "fin_bench.h"
+#include "fin_batch.h"
 #include "installation_motion.h"
 #include <math.h>
 #include "board_config.h"
@@ -595,6 +596,7 @@ static void servo_task(void *argument)
         navigation_snapshot_t nav; navigation_get(&nav);
         xSemaphoreTakeRecursive(s_mutex, portMAX_DELAY);
         const uint64_t now = esp_timer_get_time() / 1000;
+        if(fin_batch_live())fin_batch_imu(esp_timer_get_time(),&nav);
         s_group.pack_v = power.pack_v;
         s_group.cell_v[0] = power.midpoint_v;
         s_group.cell_v[1] = power.upper_cell_v;

@@ -29,8 +29,10 @@
 static constexpr double PI = 3.14159265358979323846;
 static constexpr unsigned int RATE = 800;
 static_assert(sizeof(vqf_real_t) == 4, "VQF quaternion path must use the ESP32-S3 float FPU");
-// Cover 60 s at the fastest accepted relative clock (time scale .95).
-static constexpr size_t CAPACITY = RATE * 60 * 106 / 100 + 2;
+// This branch runs the A55 offline batch. Its compact, whole-batch IMU log
+// lives in fin_batch; retaining the normal 60 s full-rate navigation arena
+// would consume ~7.3 MiB and leave no room for the 83-group batch.
+static constexpr size_t CAPACITY = 2;
 static const char *TAG = "navigation";
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static navigation_snapshot_t s_snapshot = [] { navigation_snapshot_t value{}; value.state = "starting"; return value; }();

@@ -27,6 +27,8 @@ FRAME_COLUMNS = ['frame_index','time_us',*[f's{i}_us' for i in range(5)]]
 POWER_COLUMNS = ['observed_us','adc_sample_ms','pack_v','cell0_v','cell1_v','valid_mask',
                  *[x for i in range(5) for x in (f's{i}_sample_ms',f's{i}_bus_v',f's{i}_current_a')]]
 EVENT_COLUMNS = ['observed_us','event_type','group','value','nominal_group_us']
+IMU_COLUMNS = ['time_us','roll_cdeg','pitch_cdeg','yaw_cdeg','gyro_x_ddeg_s','gyro_y_ddeg_s','gyro_z_ddeg_s',
+               'accel_x_mm_s2','accel_y_mm_s2','accel_z_mm_s2']
 NOTES = {
  'C068':'180度侧相位抵消公式侧2的负号，两侧关节指令同号同相；不能仅凭指令推出空间鳍运动或力矩方向。仍保留在圆周相位轴。',
  'C069':'270度等价-90度；反号相位对照为C067的90度，不是C066的45度。',
@@ -252,12 +254,13 @@ def collect(root,url):
     dest=root/'collected'
     if dest.exists():
         old=read(dest/'board.json')
-        stable=('device_id','boot_id','trial_boot','run_id','wave_sha256','manifest_sha256','frames','power_rows','event_rows','group_records','marker_us')
+        stable=('device_id','boot_id','trial_boot','run_id','wave_sha256','manifest_sha256','frames','power_rows','event_rows','imu_rows','group_records','marker_us')
         require(all(old[k]==s[k] for k in stable),'回收中板端数据发生变化；保留已有文件')
     else:
         dest=output_dir(dest);save(dest/'board.json',s)
     require(s['trace_available'],'重启/断电使PSRAM数据丢失，保留失败票，不推测补齐')
-    for kind,key,columns in [('frames','frames',FRAME_COLUMNS),('power','power_rows',POWER_COLUMNS),('events','event_rows',EVENT_COLUMNS)]:
+    for kind,key,columns in [('frames','frames',FRAME_COLUMNS),('power','power_rows',POWER_COLUMNS),
+                             ('events','event_rows',EVENT_COLUMNS),('imu','imu_rows',IMU_COLUMNS)]:
         if (dest/(kind+'.csv')).exists():
             with (dest/(kind+'.csv')).open(encoding='utf-8-sig',newline='') as f:
                 reader=csv.reader(f);require(next(reader)==columns and sum(1 for _ in reader)==s[key],'已回收文件不完整；保留并更名后再回收')
@@ -272,7 +275,7 @@ def collect(root,url):
     receipt=dict(run_id=m['run_id'],files={p.name:filehash(p) for p in dest.iterdir() if p.is_file() and p.name!='manifest.json'})
     if (dest/'manifest.json').exists():require(read(dest/'manifest.json')==receipt,'回收文件已变化')
     else:save(dest/'manifest.json',receipt)
-    return dict(state=s['state'],saved=str(dest),frames=s['frames'],archive='确认回收后用archive命令清账；不要先断电')
+    return dict(state=s['state'],saved=str(dest),frames=s['frames'],imu_rows=s.get('imu_rows'),archive='确认回收后用archive命令清账；不要先断电')
 
 def archive(root,url):
     root=Path(root);m,r=bundle(root);require(m['mode']=='real','合成包不联板')

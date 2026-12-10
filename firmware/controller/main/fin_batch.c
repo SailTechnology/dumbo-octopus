@@ -26,6 +26,8 @@
 #define B_FRAMES 160000U
 #define B_POWER 24032U
 #define B_EVENTS 2048U
+#define B_IMU 90000U
+#define B_IMU_INTERVAL_US 20000ULL
 #define B_MAX_US 2400000000ULL
 #define B_GAP_US 10000000ULL
 enum {B_EMPTY,B_LOADING,B_READY,B_DELAY,B_STARTING,B_RUN,B_GAP,B_DONE,B_FAILED,B_ARCHIVED};
@@ -44,6 +46,10 @@ typedef struct {
     uint32_t valid;
 } b_power_t;
 typedef struct {
+    uint32_t us;
+    int16_t rpy_cdeg[3],gyro_ddeg_s[3],accel_mm_s2[3];
+} b_imu_t;
+typedef struct {
     uint32_t version,state,boot,completed;
     char run[33],manifest[65],wave[65],reason[64];
 } b_journal_t;
@@ -53,10 +59,12 @@ static struct {
     uint32_t *frame_us;
     b_power_t *power;
     b_event_t *events;
+    b_imu_t *imu;
     b_group_t groups[B_GROUPS];
     uint64_t marks[B_GROUPS+2],armed_us,stop_us,last_guard,last_power;
-    uint32_t dt,count,received,ngroups,loaded,current,frames,npower,nevents,delay_s;
+    uint32_t dt,count,received,ngroups,loaded,current,frames,npower,nevents,delay_s,nimu,imu_dropped;
     uint32_t revision,session,drops;
+    uint64_t last_imu;
     float lo,hi;
     motion_config_t cfg;
     bool sealed,dirty,available;
@@ -77,7 +85,28 @@ static void *b_alloc(size_t n,size_t size){
 bool fin_batch_live(void){return __atomic_load_n(&b_live,__ATOMIC_ACQUIRE);}
 static bool b_is_live(unsigned s){return s>=B_DELAY&&s<=B_GAP;}
 static void b_state(unsigned s){bj.state=s;__atomic_store_n(&b_live,b_is_live(s),__ATOMIC_RELEASE);}
-static void b_free(void){free(b.wave);free(b.frame_us);free(b.power);free(b.events);memset(&b,0,sizeof b);}
+static void b_free(void){free(b.wave);free(b.frame_us);free(b.power);free(b.events);free(b.imu);memset(&b,0,sizeof b);}
+static int16_t b_i16(double value,double scale){
+    if(!isfinite(value))return 0;
+    double scaled=value*scale;
+    if(scaled>32767)return 32767;
+    if(scaled<-32768)return -32768;
+    return (int16_t)lrint(scaled);
+}
+void fin_batch_imu(uint64_t us,const navigation_snapshot_t *nav){
+    if(!fin_batch_live()||!b.imu||!nav||!nav->sensor_ready)return;
+    uint64_t now_ms=us/1000;
+    if(!nav->updated_ms||now_ms<nav->updated_ms||now_ms-nav->updated_ms>100)return;
+    if(b.last_imu&&us-b.last_imu<B_IMU_INTERVAL_US)return;
+    b.last_imu=us;
+    if(b.nimu>=B_IMU){++b.imu_dropped;return;}
+    b_imu_t *row=&b.imu[b.nimu++];row->us=us>=b.armed_us?(uint32_t)(us-b.armed_us):0;
+    for(unsigned i=0;i<3;i++){
+        row->rpy_cdeg[i]=b_i16(nav->euler_deg[i],100.);
+        row->gyro_ddeg_s[i]=b_i16(nav->gyro_rps[i]*57.29577951308232,10.);
+        row->accel_mm_s2[i]=b_i16(nav->accel_mps2[i],1000.);
+    }
+}
 static bool b_event(unsigned kind,uint64_t us,unsigned value,unsigned target){
     if(!b.events||b.nevents>=B_EVENTS)return false;
     b.events[b.nevents++]=(b_event_t){us,kind,b.current+1,value,target};return true;
@@ -268,6 +297,7 @@ static bool b_handle(cJSON *o){
     if(!strcmp(op,"archive")){
         if((bj.state!=B_DONE&&bj.state!=B_FAILED&&bj.state!=B_READY&&bj.state!=B_LOADING)||strcmp(run,bj.run)||!servo_installation_idle())return false;
         unsigned prev=bj.state;b_state(B_ARCHIVED);if(b_save()!=ESP_OK){b_state(prev);return false;}
+        b_free();b.available=true;
         control_invalidate_locked();return true;
     }
     if(fin_bench_live()||!ctrl.ready||ctrl.locked_out||!servo_installation_idle()||control_service_pending()||
@@ -280,9 +310,9 @@ static bool b_handle(cJSON *o){
         motion_config_t cfg=m.config;cfg.stabilize=cfg.autonomous=cfg.inertial_assist=false;cfg.amplitude_us=cfg.twist_us=0;
         if(!motion_config_valid(&cfg))return false;
         uint16_t *w=b_alloc((size_t)n,10);uint32_t *f=b_alloc((size_t)n,4);
-        b_power_t *p=b_alloc(B_POWER,sizeof *p);b_event_t *e=b_alloc(B_EVENTS,sizeof *e);
-        if(!w||!f||!p||!e){free(w);free(f);free(p);free(e);return false;}
-        b_free();b.available=true;b.wave=w;b.frame_us=f;b.power=p;b.events=e;b.cfg=cfg;b.revision=m.parameter_revision;
+        b_power_t *p=b_alloc(B_POWER,sizeof *p);b_event_t *e=b_alloc(B_EVENTS,sizeof *e);b_imu_t *u=b_alloc(B_IMU,sizeof *u);
+        if(!w||!f||!p||!e||!u){free(w);free(f);free(p);free(e);free(u);return false;}
+        b_free();b.available=true;b.wave=w;b.frame_us=f;b.power=p;b.events=e;b.imu=u;b.cfg=cfg;b.revision=m.parameter_revision;
         b.count=(unsigned)n;b.ngroups=(unsigned)groups;b.dt=(unsigned)dt;
         memset(&bj,0,sizeof bj);bj.version=1;bj.boot=navigation_board_boot_id();
         strlcpy(bj.run,run,sizeof bj.run);strlcpy(bj.manifest,manifest,sizeof bj.manifest);strlcpy(bj.wave,wave,sizeof bj.wave);b_state(B_LOADING);
@@ -343,7 +373,8 @@ static cJSON *b_status(void){
     BN("dt_ms",s.pwm_frequency_hz?1000U/s.pwm_frequency_hz:0);BN("count",b.count);BN("received",b.received);BN("groups",b.ngroups);
     BN("loaded_groups",b.loaded);BN("completed_groups",bj.completed);BN("frames",b.frames);BN("power_rows",b.npower);BN("event_rows",b.nevents);
     BN("drop_count",b.drops);BN("armed_us",b.armed_us);BN("delay_s",b.delay_s);BN("max_frames",B_FRAMES);BN("max_groups",B_GROUPS);
-    BN("allocated_bytes",b.wave?b.count*14+B_POWER*sizeof(b_power_t)+B_EVENTS*sizeof(b_event_t):0);
+    BN("imu_rows",b.nimu);BN("imu_dropped",b.imu_dropped);BN("imu_rate_hz",1000000./B_IMU_INTERVAL_US);
+    BN("allocated_bytes",b.wave?b.count*14+B_POWER*sizeof(b_power_t)+B_EVENTS*sizeof(b_event_t)+B_IMU*sizeof(b_imu_t):0);
 #ifdef ESP_PLATFORM
     BN("free_spiram_bytes",heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     BN("largest_spiram_block",heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
@@ -389,7 +420,8 @@ static esp_err_t b_log_http(httpd_req_t *r){
     unsigned long off=strtoul(a,NULL,10),n=strtoul(c,NULL,10);
     if(off>B_FRAMES||!n||n>64)return httpd_resp_send_err(r,HTTPD_400_BAD_REQUEST,"invalid page");
     if(!servo_control_enter())return ESP_ERR_INVALID_STATE;
-    unsigned total=!strcmp(kind,"frames")?b.frames:!strcmp(kind,"power")?b.npower:!strcmp(kind,"events")?b.nevents:UINT32_MAX;
+    unsigned total=!strcmp(kind,"frames")?b.frames:!strcmp(kind,"power")?b.npower:!strcmp(kind,"events")?b.nevents:
+        !strcmp(kind,"imu")?b.nimu:UINT32_MAX;
     bool ok=!fin_batch_live()&&b.wave&&total!=UINT32_MAX&&off<=total;
     cJSON *o=cJSON_CreateObject();cJSON_AddStringToObject(o,"run_id",bj.run);cJSON_AddStringToObject(o,"wave_sha256",bj.wave);
     cJSON_AddNumberToObject(o,"boot_id",navigation_board_boot_id());cJSON_AddNumberToObject(o,"offset",off);cJSON_AddNumberToObject(o,"total",ok?total:0);
@@ -400,6 +432,11 @@ static esp_err_t b_log_http(httpd_req_t *r){
             v[size++]=i;v[size++]=(double)(b.armed_us+b.frame_us[i]);for(unsigned j=0;j<5;j++)v[size++]=b.wave[5*i+j];
         }else if(!strcmp(kind,"events")){
             const b_event_t *e=&b.events[i];v[size++]=(double)e->us;v[size++]=e->kind;v[size++]=e->group;v[size++]=e->value;v[size++]=e->target_us;
+        }else if(!strcmp(kind,"imu")){
+            const b_imu_t *u=&b.imu[i];v[size++]=u->us;
+            for(unsigned j=0;j<3;j++)v[size++]=u->rpy_cdeg[j];
+            for(unsigned j=0;j<3;j++)v[size++]=u->gyro_ddeg_s[j];
+            for(unsigned j=0;j<3;j++)v[size++]=u->accel_mm_s2[j];
         }else{
             const b_power_t *p=&b.power[i];v[size++]=(double)p->us;v[size++]=(double)p->adc_ms;v[size++]=p->pack;
             v[size++]=p->cell[0];v[size++]=p->cell[1];v[size++]=p->valid;
