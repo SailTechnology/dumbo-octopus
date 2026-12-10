@@ -1,3 +1,4 @@
+import csv
 import hashlib
 import json
 import struct
@@ -7,8 +8,9 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 from force_monitor import ForceMonitor, ForceTail, Watch, envelope, schedule
-from force_archive import LOGS, export_session, recover_board, sha
+from force_archive import LOGS, LOG_PAGE_ROWS, export_session, recover_board, sha
 
 
 FMT=dict(axes=["A","B","C"],time="T",encoding="utf-8-sig",delimiter=",",time_unit="ms",unit="N",
@@ -142,24 +144,47 @@ class TestForceMonitor(unittest.TestCase):
                group_records=[[1,1,0,401,12000000,0,1,0,0,0,0]])
         for _,key,_,_ in LOGS:
             s[key]=1
+        s["imu_rows"] = LOG_PAGE_ROWS + 1
         def request(path):
             if path=="/api/fin-batch":
                 return s
-            kind=path.split("kind=")[1].split("&")[0]
-            cols=next(cols for name,_,_,cols in LOGS if name==kind)
-            return dict(run_id=s["run_id"],boot_id=7,wave_sha256=s["wave_sha256"],offset=0,total=1,rows=[[0]*len(cols)])
+            query = parse_qs(urlsplit(path).query)
+            kind = query["kind"][0]
+            offset = int(query["offset"][0])
+            key, cols = next((key, cols) for name, key, _, cols in LOGS if name == kind)
+            rows = [[i] + [0] * (len(cols) - 1) for i in range(offset, min(offset + LOG_PAGE_ROWS, s[key]))]
+            return dict(run_id=s["run_id"], boot_id=7, wave_sha256=s["wave_sha256"],
+                        offset=offset, total=s[key], rows=rows)
         def bad_request(path):
             response=request(path)
             return dict(response,boot_id=8) if path.startswith("/api/fin-batch-log") else response
         with self.assertRaisesRegex(ValueError,"身份"):
             recover_board(batch,bad_request)
         self.assertFalse((batch/"collected").exists())
-        self.assertEqual(recover_board(batch,request),s)
+        def interrupted_request(path):
+            response = request(path)
+            if response.get("offset") == LOG_PAGE_ROWS:
+                raise TimeoutError("Wi-Fi interrupted")
+            return response
+        with self.assertRaises(TimeoutError):
+            recover_board(batch, interrupted_request)
+        self.assertFalse((batch / "collected").exists())
+        def changed_board(path):
+            return dict(request(path), boot_id=8, trial_boot=8)
+        with self.assertRaisesRegex(ValueError, "身份"):
+            recover_board(batch, changed_board)
+        def resume_request(path):
+            self.assertNotIn("kind=imu&offset=0", path)
+            return request(path)
+        self.assertEqual(recover_board(batch, resume_request), s)
+        with (batch / "collected" / "imu.csv").open(encoding="utf-8-sig", newline="") as file:
+            rows = list(csv.DictReader(file))
+        self.assertEqual([int(row["time_us"]) for row in rows], list(range(s["imu_rows"])))
         self.assertEqual(recover_board(batch,None),s)
         (session/"测力配置.json").write_text("{}")
         self.file.write_text("T,Fx,Fy,Fz\n0,1,2,3\n")
         receipt=export_session(session,s,vendor_file=self.file)
         self.assertEqual(receipt["state"],"failed")
-        self.assertEqual(receipt["imu_rows"],1)
+        self.assertEqual(receipt["imu_rows"],s["imu_rows"])
         self.assertEqual(receipt["alignment"]["method"],"unavailable")
         self.assertEqual(export_session(session,s),receipt)

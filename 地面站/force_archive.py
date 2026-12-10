@@ -5,7 +5,9 @@ import json
 import math
 import os
 import shutil
+import sqlite3
 import tempfile
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
@@ -21,6 +23,7 @@ LOGS = (
 )
 TERMINAL = ("complete", "failed", "archived")
 DAQ_FILES = ("metadata.json", "samples.csv", "adc_payload.bin", "usb_transfers.bin", "transfers.jsonl")
+LOG_PAGE_ROWS = 64
 
 
 def require(ok, message):
@@ -72,31 +75,58 @@ def recover_board(batch, request):
             "批次未结束，或连接的机器人运行身份不符")
     require(board.get("trace_available") and board.get("boot_id") == board.get("trial_boot"),
             "板端易失日志不可用，请保留测力原始记录")
-    with tempfile.TemporaryDirectory(prefix=".collected-", dir=batch) as temp:
+    cache_path = batch / ".fin-batch-download.sqlite3"
+    identity = json.dumps({key: board[key] for key in (
+        "run_id", "device_id", "manifest_sha256", "wave_sha256", "boot_id",
+        "trial_boot", "armed_us", "completed_groups", "group_records",
+        *(key for _, key, _, _ in LOGS),
+    )}, sort_keys=True, separators=(",", ":"))
+    with closing(sqlite3.connect(cache_path)) as cache, tempfile.TemporaryDirectory(prefix=".collected-", dir=batch) as temp:
+        with cache:
+            cache.execute("CREATE TABLE IF NOT EXISTS batch (id INTEGER PRIMARY KEY, identity TEXT NOT NULL)")
+            cache.execute("INSERT OR IGNORE INTO batch VALUES (1, ?)", (identity,))
+            require(cache.execute("SELECT identity FROM batch WHERE id = 1").fetchone() == (identity,),
+                    "板端日志身份或记录数量已变化，已保留上次下载")
+            cache.execute("CREATE TABLE IF NOT EXISTS pages (kind TEXT, offset INTEGER, rows TEXT NOT NULL, "
+                          "PRIMARY KEY (kind, offset))")
         stage = Path(temp) / "collected"
         stage.mkdir()
         save(stage / "board.json", board)
-        for kind, key, limit, columns in LOGS:
+        # Recover the IMU and timing events ahead of the larger PWM log.
+        for kind, key, limit, columns in reversed(LOGS):
             count = board[key]
             require(type(count) is int and 0 <= count <= limit, f"{kind} 行数无效")
             with (stage / f"{kind}.csv").open("w", encoding="utf-8-sig", newline="") as file:
                 writer = csv.writer(file)
                 writer.writerow(columns)
-                for offset in range(0, count, 64):
-                    page = request(f"/api/fin-batch-log?kind={kind}&offset={offset}&count=64")
-                    require(all(page.get(k) == board[k] for k in ("boot_id", "run_id", "wave_sha256")) and
-                            page.get("offset") == offset and page.get("total") == count and
-                            len(page["rows"]) == min(64, count-offset), f"{kind} 日志身份或页长度不符")
-                    for row in page["rows"]:
+                for offset in range(0, count, LOG_PAGE_ROWS):
+                    cached = cache.execute("SELECT rows FROM pages WHERE kind = ? AND offset = ?",
+                                           (kind, offset)).fetchone()
+                    if cached is None:
+                        page = request(f"/api/fin-batch-log?kind={kind}&offset={offset}&count={LOG_PAGE_ROWS}")
+                        require(all(page.get(k) == board[k] for k in ("boot_id", "run_id", "wave_sha256")) and
+                                page.get("offset") == offset and page.get("total") == count,
+                                f"{kind} 日志身份或总行数不符")
+                        rows = page["rows"]
+                    else:
+                        rows = json.loads(cached[0])
+                    require(isinstance(rows, list) and len(rows) == min(LOG_PAGE_ROWS, count - offset),
+                            f"{kind} 日志页长度不符")
+                    for row in rows:
                         require(isinstance(row, list) and len(row) == len(columns) and
                                 all((v is None and kind == "power") or
                                     (type(v) in (int, float) and math.isfinite(v)) for v in row), f"{kind} 日志列异常")
-                        writer.writerow(row)
+                    if cached is None:
+                        with cache:
+                            cache.execute("INSERT INTO pages VALUES (?, ?, ?)",
+                                          (kind, offset, json.dumps(rows, separators=(",", ":"))))
+                    writer.writerows(rows)
                 file.flush()
                 os.fsync(file.fileno())
         save(stage / "manifest.json", dict(run_id=manifest["run_id"],
              files={name: sha(stage / name) for name in sorted(expected_files)}))
         stage.rename(dest)
+    cache_path.unlink(missing_ok=True)
     return board
 
 
