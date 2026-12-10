@@ -1,4 +1,4 @@
-"""A55 四档、83组专用台架工具。默认离线；inspect/upload/arm/collect才联网。"""
+"""A55 / R66 四档、83 组台架工具。编译与分析在本机运行。"""
 from __future__ import annotations
 import argparse
 import copy
@@ -8,14 +8,16 @@ import json
 import math
 import shutil
 import sys
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parents[1]
-LEGACY = PROJECT / '步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架'
+LEGACY = HERE / 'frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架'
 sys.path.insert(0, str(LEGACY))
 from a55_motion import evaluate, REF, FEATHER, JOINTS
 from campaign import digest, filehash, require, read
@@ -23,6 +25,9 @@ from station import Shore
 from measure import close_config
 
 PLAN = HERE / 'plan_four_frequency.json'
+R66_GEOMETRY = HERE / 'r66_geometry.json'
+FIN_IDS = ('A55','R66')
+REHEARSAL_CONDITIONS = ('C002','C001','C003','C004')
 FRAME_COLUMNS = ['frame_index','time_us',*[f's{i}_us' for i in range(5)]]
 POWER_COLUMNS = ['observed_us','adc_sample_ms','pack_v','cell0_v','cell1_v','valid_mask',
                  *[x for i in range(5) for x in (f's{i}_sample_ms',f's{i}_bus_v',f's{i}_current_a')]]
@@ -36,11 +41,11 @@ NOTES = {
  'C053':'顺桨激活1.1576751267605396秒（第2基拍）；有效窗2–5.333333333秒，即第4–8拍。'
 }
 
-def save(path, obj):
+def save(path, obj, indent=2):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('x',encoding='utf-8') as f:
-        json.dump(obj,f,ensure_ascii=False,indent=2,allow_nan=False)
+        json.dump(obj,f,ensure_ascii=False,indent=indent,allow_nan=False)
         f.write('\n')
 
 def csv_write(path, columns, rows):
@@ -49,27 +54,33 @@ def csv_write(path, columns, rows):
 
 def output_dir(path):
     path=Path(path).resolve()
-    require(path.drive.upper()=='H:','工作数据只写H盘')
+    if sys.platform=='win32':
+        require(path.drive.upper()=='H:','工作数据只写H盘')
     path.mkdir(parents=True,exist_ok=False)
     return path
 
 def default_config():
     return {p['key']:p['default'] for p in read(PROJECT/'firmware/controller/config/parameters.json')['parameters']}
 
-def release_template():
+def release_template(fin_id='A55'):
+    evidence=('joint_calibration','full_motion_envelope','supply_and_stop')
+    geometry=read(R66_GEOMETRY) if fin_id=='R66' else {}
+    if geometry:
+        evidence+=('r66_installation',)
     return dict(schema='a55_batch_release_v1',mode='real',device_id=None,board_snapshot=None,
         dt_ms=None,operator=None,hardware_ready=False,
-        setup=dict(fin_id='A55',wrist_state='entire_wrist_removed',support='H6',body='fixed_inverted',
+        setup=dict(fin_id=fin_id,fin_variant='背偏圆耳' if geometry else None,
+                   wrist_state='entire_wrist_removed',support='H6',body='fixed_inverted',
                    external_flow_m_s=0,immersion_mm=None,tank_dimensions_mm=None,water_temperature_C=None,
-                   fixture_reinstall_id=None,geometry_inventory_sha256=None),
+                   fixture_reinstall_id=None,geometry_inventory_sha256=geometry.get('geometry_inventory_sha256')),
         supply=dict(mode='external_regulated',setpoint_v=None,lo_v=None,hi_v=None),
         calibration={j:dict(channel=None,q_geometry_deg=None,pwm_us=None) for j in JOINTS},
         actuator_limits=dict(angle_deg=None,speed_deg_s=None,accel_deg_s2=None,pwm_min_us=None,pwm_max_us=None),
-        evidence={k:dict(path=None,sha256=None) for k in ('joint_calibration','full_motion_envelope','supply_and_stop')},
+        evidence={k:dict(path=None,sha256=None) for k in evidence},
         sensor=dict(model=None,settings_record=None,same_clock_marker_verified=False))
 
-def synthetic_release(dt=20):
-    r=release_template();cfg=default_config()
+def synthetic_release(dt=20,fin_id='A55'):
+    r=release_template(fin_id);cfg=default_config()
     cfg['channel']=[0,1,2,3];cfg['center_us']=[1500]*5;cfg['trim_us']=[0]*5
     cfg['min_us']=[500]*5;cfg['max_us']=[2500]*5;cfg['pwm_half_span_us']=[1000]*4
     cfg.update(stabilize=False,autonomous=False,inertial_assist=False,amplitude_us=0,twist_us=0)
@@ -122,8 +133,34 @@ def compile_condition(cond,r,cfg):
     return rows.astype('<u2'),q,dict(sampled_only=True,wet_qualified=False,dt_s=.0025,
                                    peaks={k:v.tolist() for k,v in zip(('q_deg','v_deg_s','a_deg_s2'),peaks)})
 
-def compile_batch(out,release,plan_path=PLAN,release_base=None):
+def r66_side_tracks(q,geometry,reference):
+    indexes=np.linspace(0,len(q)-1,min(len(q),240),dtype=int)
+    angles=np.deg2rad(q[indexes]+reference['joint_offsets_deg'])
+    tip=np.asarray(geometry['tip_local_mm'])/1000
+
+    def rotate(v,joint,rad):
+        axis=np.asarray(joint['axis']);origin=np.asarray(joint['origin_m'])
+        d=v-origin;cos=np.cos(rad)[:,None];sin=np.sin(rad)[:,None]
+        return origin+d*cos+np.cross(axis,d)*sin+(d@axis)[...,None]*axis*(1-cos)
+
+    tracks=[]
+    for mount in reversed(geometry['mounts']):  # CAD +Y is the robot's left (side 2).
+        side=mount['side'];a=reference['joints_saved'][f'A{side}'];b=reference['joints_saved'][f'B{side}']
+        saved=np.asarray(mount['origin_m'])+np.asarray(mount['rotation'])@tip
+        moved=rotate(rotate(saved,b,angles[:,2*side-1]),a,angles[:,2*side-2])
+        tracks.append(np.round(moved[:,[0,2]]*[1000,-1000],4).tolist())
+    return tracks
+
+def compile_batch(out,release,plan_path=PLAN,release_base=None,rehearsal=False):
     p=read(plan_path);verify_plan(p);r=copy.deepcopy(release);dt=r['dt_ms']
+    setup=r['setup'];fin_id=setup['fin_id']
+    require(fin_id in FIN_IDS,'未识别的鳍型')
+    geometry=read(R66_GEOMETRY) if fin_id=='R66' else None
+    if geometry:
+        require(setup['geometry_inventory_sha256']==geometry['geometry_inventory_sha256'] and
+                setup['body']=='fixed_inverted' and setup['wrist_state']=='entire_wrist_removed' and
+                setup['support']=='H6' and geometry['reference_sha256']==filehash(REF),'R66 几何或装夹身份不符')
+    reference=read(REF) if geometry else None
     require(dt in (5,10,20),'需要板上实际PWM周期5/10/20ms；不自动改载波')
     evidence_files=[];snapshot=None
     if r['mode']=='synthetic':cfg=copy.deepcopy(r['config'])
@@ -138,11 +175,14 @@ def compile_batch(out,release,plan_path=PLAN,release_base=None):
             src=(Path(release_base)/e['path']).resolve();require(src.is_file() and filehash(src)==e['sha256'],'证据缺失或哈希不符: '+key)
             name='evidence/'+key+src.suffix;evidence_files.append((src,name));e['path']=name
     cfg.update(stabilize=False,autonomous=False,inertial_assist=False,amplitude_us=0,twist_us=0)
-    cmap=conditions(p);cache={};compiled=[];wave=[];commands=[];offset=0
-    for seq in p['sequence']:
+    sequence=p['sequence']
+    if rehearsal:
+        sequence=[next(seq for seq in sequence if seq['condition_id']==cid) for cid in REHEARSAL_CONDITIONS]
+    cmap=conditions(p);cache={};compiled=[];wave=[];commands=[];side_cache={};side_groups=[];offset=0
+    for index,seq in enumerate(sequence):
         cid=seq['condition_id'];cond=cmap[cid]
         if cid not in cache:cache[cid]=compile_condition(cond,r,cfg)
-        rows,q,diag=cache[cid];w=cond['timing'];index=seq['run_index']-1
+        rows,q,diag=cache[cid];w=cond['timing']
         activation=1.1576751267605396 if cid in ('C052','C053') else 0.
         group=dict(index=index,condition=int(cid[1:]),offset=offset,count=len(rows),
                    begin_us=round(w['effective_start_s']*1e6),end_us=round(w['effective_end_s']*1e6),
@@ -152,6 +192,10 @@ def compile_batch(out,release,plan_path=PLAN,release_base=None):
                              timing=w,diagnostic=diag,note=NOTES.get(cid,''),frequency_hz=cond['recipe']['law']['frequency_Hz']))
         wave.append(rows)
         commands.extend((offset+i,index+1,i*dt,*q[i]) for i in range(len(rows)))
+        if geometry:
+            if cid not in side_cache:
+                side_cache[cid]=r66_side_tracks(q,geometry,reference)
+            side_groups.append(side_cache[cid])
         offset+=len(rows)
     require(offset<=160000,'超过固件波形容量，不能删帧')
     data=np.concatenate(wave).astype('<u2').tobytes()
@@ -166,12 +210,26 @@ def compile_batch(out,release,plan_path=PLAN,release_base=None):
         command_feedback=False,planned_total_s_10s_prelude=p['planned_total_s'],
         waveform_active_s=sum((g['count']-1)*dt/1000 for g in compiled),power_snapshot_interval_ms=100,
         volatile_logs=True,tail='最后组停PWM后10秒仅测力尾段与同步，不再启动下一组')
-    root=output_dir(out);save(root/'manifest.json',manifest);save(root/'release.json',r)
+    manifest['fin_id']=fin_id
+    manifest['rehearsal']=rehearsal
+    if rehearsal:
+        manifest['planned_total_s']=sum((g['count']-1)*dt/1000+10 for g in compiled)
+    manifest['wrist_state']=setup['wrist_state']
+    root=output_dir(out)
+    if geometry:
+        manifest['geometry_step_sha256']=geometry['step_sha256']
+        side=root/'side_view.json'
+        save(side,dict(schema='fin_side_xz_mm_v1',wave_sha256=manifest['wave_sha256'],fin_id=fin_id,
+                       geometry_step_sha256=geometry['step_sha256'],source='cad_command',
+                       axes=['forward','tank_up'],tracks=['left','right'],groups=side_groups),indent=None)
+        manifest['side_view_sha256']=filehash(side)
+        source_paths.append(R66_GEOMETRY)
+    save(root/'manifest.json',manifest);save(root/'release.json',r)
     if snapshot:save(root/'board_snapshot.json',snapshot)
     for src,name in evidence_files:
         target=root/name;target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(src,target)
     shutil.copy2(plan_path,root/'plan.json');(root/'wave.u16le').write_bytes(data)
-    save(root/'notes.json',dict(claude_corrections=NOTES,reference_at_group=82,
+    save(root/'notes.json',dict(claude_corrections=NOTES,reference_at_group=None if rehearsal else 82,
         five_cycles='同一次运行的连续5周期，不是5次独立重复',phase='指令周期，非实测机械相位',yaw='三轴力不直接给真实yaw力矩'))
     csv_write(root/'command_angles.csv',['frame_index','group','nominal_ms',*JOINTS],commands)
     csv_write(root/'execution.csv',['group','condition','role','label','hz','effective_start_s','effective_end_s','cycles','nominal_stop_s','note'],
@@ -179,12 +237,15 @@ def compile_batch(out,release,plan_path=PLAN,release_base=None):
           g['timing']['effective_end_s'],g['timing']['cycles'],(g['count']-1)*dt/1000,g['note']) for g in compiled))
     for path in source_paths:
         target=root/'sources'/path.relative_to(PROJECT);target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(path,target)
-    return dict(root=str(root),groups=len(compiled),conditions=73,frames=offset,dt_ms=dt,mode=r['mode'],physical_experiment=False)
+    return dict(root=str(root),groups=len(compiled),conditions=len(cache)-(not rehearsal),frames=offset,dt_ms=dt,mode=r['mode'],
+                fin_id=fin_id,physical_experiment=False)
 
 def bundle(root):
     root=Path(root);m=read(root/'manifest.json');r=read(root/'release.json')
     require(m['schema']=='a55_batch_manifest_v1' and digest(r)==m['release_sha256'] and filehash(root/'wave.u16le')==m['wave_sha256'] and
             filehash(root/'plan.json')==m['plan_sha256'],'封存包哈希不符')
+    if m.get('side_view_sha256'):
+        require(filehash(root/'side_view.json')==m['side_view_sha256'],'侧视轨迹哈希不符')
     return m,r
 
 def inspect(url,out):
@@ -192,9 +253,9 @@ def inspect(url,out):
     require(result['batch']['protocol']=='fin_batch_v1','未安装专用测试固件')
     save(out,result);return result['batch']
 
-def api_packet(api,m,action,**kw):
+def api_packet(api,m,action,*,status=None,**kw):
     # No POST retry. A lost ACK is an unknown outcome, not permission to start twice.
-    s=api.request('/api/fin-batch')
+    s=status if status is not None else api.request('/api/fin-batch')
     require(s['device_id']==m['device_id'] and s['protocol']=='fin_batch_v1','设备不符')
     return api.request('/api/fin-batch',dict(device_id=s['device_id'],boot_id=s['boot_id'],
         expected_revision=s['control_revision'],run_id=m['run_id'],action=action,**kw))
@@ -229,22 +290,67 @@ def upload(root,url):
 def hardware_check(root,r,m):
     require(r['mode']=='real' and r['hardware_ready'] is True and r['operator'],'尚未完成实物标定、装夹及供电核对')
     require(r['supply']['mode']=='external_regulated' and 3<=r['supply']['lo_v']<r['supply']['setpoint_v']<r['supply']['hi_v']<=12,'外部供电窗未确定')
-    require(r['setup']['fin_id']=='A55' and r['setup']['wrist_state']=='entire_wrist_removed' and r['setup']['support']=='H6','本批只限A55整腕拆除/H6')
+    setup=r['setup']
+    require(setup['fin_id'] in FIN_IDS and setup['wrist_state']=='entire_wrist_removed' and setup['support']=='H6',
+            '本批只限 A55/R66 整腕拆除、H6 工装')
     require(r['setup']['geometry_inventory_sha256'] and r['setup']['immersion_mm'] and r['setup']['fixture_reinstall_id'],'装夹和几何身份缺失')
+    required=release_template(setup['fin_id'])['evidence']
+    require(required.keys()<=r['evidence'].keys(),'放行记录缺必需实物证据')
     for key,e in r['evidence'].items():
         require(e.get('path') and e.get('sha256'),'缺实物证据 '+key)
         path=(Path(root)/e['path']).resolve()
         require(path.is_file() and filehash(path)==e['sha256'],'实物证据哈希不符 '+key)
+    if setup['fin_id']=='R66':
+        cad=read(R66_GEOMETRY)
+        proof=read(Path(root)/r['evidence']['r66_installation']['path'])
+        expected=dict(fin_id='R66',wrist_state='entire_wrist_removed',support='H6',body='fixed_inverted',
+                      fixture_reinstall_id=setup['fixture_reinstall_id'],geometry_step_sha256=cad['step_sha256'],
+                      wave_sha256=m['wave_sha256'],joint_calibration_sha256=r['evidence']['joint_calibration']['sha256'],
+                      full_motion_envelope_sha256=r['evidence']['full_motion_envelope']['sha256'])
+        require(m.get('fin_id')=='R66' and m.get('geometry_step_sha256')==cad['step_sha256'] and
+                m.get('geometry_inventory_sha256')==cad['geometry_inventory_sha256'] and m.get('side_view_sha256') and
+                all(proof.get(k)==v for k,v in expected.items()) and proof.get('verified') is True,
+                '缺少与 R66 实装、标定和本批波形一致的行程验收')
 
-def arm(root,url,delay):
+def arm(root,url,delay,force_monitor=None,force_session=None):
     root=Path(root);m,r=bundle(root);hardware_check(root,r,m);api=Shore(url)
+    if r['setup']['fin_id']=='R66':
+        require(bool(force_monitor) and force_session==root.resolve().parent.name and root.name=='批次',
+                'R66 批次须绑定同一实验会话的本机 USB 采集')
     s=api.request('/api/fin-batch');verify_ready(s,m,root)
     require(s['state']=='ready' and s['boot_id']==read(root/'uploaded.json')['boot_id'],'板端不在本次上传的ready状态')
+    require(s.get('free_spiram_bytes',0)>=256*1024 and s.get('largest_spiram_block',0)>=128*1024,
+            '批次预留后 PSRAM 余量不足')
+    require(bool(force_monitor)==bool(force_session),'同时指定地面站地址和测力会话')
+    force=None
+    if force_monitor:
+        require(urlsplit(force_monitor).hostname in ('127.0.0.1','localhost'),'测力地面站须在 ARM 同一台电脑')
+        force=Shore(force_monitor).request('/gcs/api/force-monitor/device')
+        require(force.get('active') and force.get('session')==force_session and force.get('fresh'),
+                '指定会话的 USB 力采集未稳定更新')
     save(root/'arm_intent.json',dict(run_id=m['run_id'],boot_id=s['boot_id'],delay_s=delay,
                                    at=datetime.now(timezone.utc).isoformat(),one_attempt_only=True))
-    s=api_packet(api,m,'arm',delay_s=delay,supply_lo_v=r['supply']['lo_v'],supply_hi_v=r['supply']['hi_v'])
-    save(root/'arm_ack.json',s);require(s['state']=='delay' and s['durable'],'没有取得ARM持久回执；禁止重发')
-    return dict(state=s['state'],run_id=m['run_id'],next='水下脱机执行。采集结束后保持供电，出水回收。')
+    before_ns=time.time_ns()
+    before_mono_ns=time.monotonic_ns()
+    s=api_packet(api,m,'arm',status=s,delay_s=delay,supply_lo_v=r['supply']['lo_v'],supply_hi_v=r['supply']['hi_v'])
+    after_mono_ns=time.monotonic_ns()
+    after_ns=time.time_ns()
+    save(root/'arm_ack.json',s)
+    require(s['state']=='delay' and s['durable'],'没有取得ARM持久回执；禁止重发')
+    require(type(s.get('armed_us')) is int and s['armed_us']>0,'ARM 回执缺少板端启动时间')
+    duration_ns=after_mono_ns-before_mono_ns
+    require(abs(after_ns-before_ns-duration_ns)<=20_000_000,'ARM 已发送，检测到电脑时钟跳变；请保留日志')
+    clock=dict(schema='a55_arm_clock_v1',run_id=m['run_id'],boot_id=s['boot_id'],delay_s=s['delay_s'],
+               board_armed_us=s['armed_us'],board_start_us=s['armed_us']+s['delay_s']*1_000_000,
+               host_before_unix_ns=before_ns,host_after_unix_ns=after_ns,
+               host_midpoint_unix_ns=before_ns+duration_ns//2,
+               host_midpoint_monotonic_ns=before_mono_ns+duration_ns//2,round_trip_ms=duration_ns/1e6,
+               uncertainty_s=duration_ns/2e9,phase_metrics_available=False)
+    if force:
+        clock['force']=dict(source=str(Path(force['file'])/'metadata.json'),session=force_session)
+    save(root/'arm_clock.json',clock)
+    return dict(state=s['state'],run_id=m['run_id'],arm_clock_uncertainty_s=clock['uncertainty_s'],
+                next='水下脱机执行。采集结束后保持供电，出水回收。')
 
 def collect(root,url):
     root=Path(root);m,r=bundle(root);require(m['mode']=='real','合成包不能读真实设备')
@@ -296,23 +402,28 @@ def main():
         a=sp.add_parser(name)
         if name in ('template','format-template','compile','demo-compile','inspect'):a.add_argument('--out',type=Path,required=True)
         if name=='compile':a.add_argument('--release',type=Path,required=True)
+        if name in ('compile','demo-compile'):a.add_argument('--rehearsal',action='store_true')
+        if name in ('template','demo-compile'):a.add_argument('--fin',choices=FIN_IDS,default='A55')
         if name=='demo-compile':a.add_argument('--dt-ms',type=int,choices=[5,10,20],default=20)
         if name in ('upload','arm','collect','archive','discard','analyze'):a.add_argument('--root',type=Path,required=True)
         if name in ('inspect','upload','arm','collect','archive','discard'):a.add_argument('--board',required=True)
         if name=='discard':a.add_argument('--reason',required=True)
-        if name=='arm':a.add_argument('--delay',type=int,default=30)
+        if name=='arm':
+            a.add_argument('--delay',type=int,default=60)
+            a.add_argument('--force-monitor')
+            a.add_argument('--force-session')
         if name=='analyze':
             a.add_argument('--force',type=Path,required=True);a.add_argument('--format',type=Path,required=True);a.add_argument('--anchors',type=Path)
     a=ap.parse_args()
-    if a.cmd=='template':save(a.out,release_template());return str(a.out)
+    if a.cmd=='template':save(a.out,release_template(a.fin));return str(a.out)
     if a.cmd=='format-template':
         from analysis import format_template
         save(a.out,format_template());return str(a.out)
-    if a.cmd=='compile':return compile_batch(a.out,read(a.release),release_base=a.release.parent)
-    if a.cmd=='demo-compile':return compile_batch(a.out,synthetic_release(a.dt_ms))
+    if a.cmd=='compile':return compile_batch(a.out,read(a.release),release_base=a.release.parent,rehearsal=a.rehearsal)
+    if a.cmd=='demo-compile':return compile_batch(a.out,synthetic_release(a.dt_ms,a.fin),rehearsal=a.rehearsal)
     if a.cmd=='inspect':return inspect(a.board,a.out)
     if a.cmd=='upload':return upload(a.root,a.board)
-    if a.cmd=='arm':return arm(a.root,a.board,a.delay)
+    if a.cmd=='arm':return arm(a.root,a.board,a.delay,a.force_monitor,a.force_session)
     if a.cmd=='collect':return collect(a.root,a.board)
     if a.cmd=='archive':return archive(a.root,a.board)
     if a.cmd=='discard':return discard(a.root,a.board,a.reason)

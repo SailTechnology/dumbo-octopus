@@ -3,7 +3,8 @@ import { store, subscribe, fresh } from '../store.js';
 
 const pages = [
   ['motion', '运动与步态'], ['servos', '舵机与保护'],
-  ['optical', '水池光学采样'], ['navigation', '实时定位'], ['installation', '永久安装参数'], ['logs', '日志与维护']
+  ['optical', '水池光学采样'], ['navigation', '实时定位'], ['force', '三维力监控'],
+  ['installation', '永久安装参数'], ['logs', '日志与维护']
 ];
 
 export function modeLabel(s) {

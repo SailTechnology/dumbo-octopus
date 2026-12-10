@@ -6,6 +6,7 @@ import copy
 import http.client
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 import threading
@@ -49,6 +50,7 @@ from device_transport import DeviceTransport, BoardHTTPError
 from board_session import BoardSession
 from control_catalog import catalog as control_catalog
 from realtime_nav.service import NavigationService
+from force_monitor import ForceMonitor
 
 
 class GroundStation(OpticalGroundStation):
@@ -130,6 +132,12 @@ class Application:
         self.engineering = EngineeringLibrary(PROJECT, self.workspace.store.root)
         self.discovery = DeviceDiscovery(self)
         self.realtime_navigation = NavigationService(self)
+        force_kit = os.environ.get('DUMBO_FORCE_KIT')
+        if not force_kit:
+            candidates = (PROJECT.parent, PROJECT.parent.parent)
+            force_kit = next((str(path) for path in candidates if
+                (path/'Windows原版'/'tools'/'a55_batch'/'plan_four_frequency.json').is_file()), None)
+        self.force_monitor = ForceMonitor(kit=force_kit)
 
     def experiment_context(self):
         """Capture configuration beside telemetry without touching a device."""
@@ -727,6 +735,39 @@ class Handler(OpticalHandler):
         app = self.server.app
         query = parse_qs(parsed.query)
         try:
+            if parsed.path.startswith('/gcs/api/force-monitor/'):
+                host = self.headers.get('Host')
+                if host not in (f'127.0.0.1:{self.server.server_port}',f'localhost:{self.server.server_port}') or self.headers.get('Origin', f'http://{host}') != f'http://{host}':
+                    return self.respond({'error':'只允许本机同源监视'},status=403)
+                monitor = app.force_monitor
+                if parsed.path.endswith('/sessions'):
+                    return self.respond({'sessions':monitor.sessions()})
+                if parsed.path.endswith('/device'):
+                    return self.respond(monitor.device())
+                watch = monitor.get(query.get('watch',[''])[0])
+                if parsed.path.endswith('/board'):
+                    with watch.lock:
+                        wanted = (watch.man or {}).get('device_id')
+                    if not wanted:
+                        return self.respond({'available':False})
+                    try:
+                        url = app.require_live()
+                        if app.device_id != wanted:
+                            return self.respond({'available':False})
+                        data = app.transport(url,'/api/fin-batch',timeout=.8,priority=False)
+                        with watch.lock:
+                            watch.board_update(data)
+                        return self.respond({'available':True})
+                    except (OSError,RuntimeError,ValueError):
+                        return self.respond({'available':False})
+                if parsed.path.endswith('/samples'):
+                    span = int(query.get('seconds',['30'])[0])
+                    if span not in (10,30,60):
+                        raise ValueError('时间窗无效')
+                    with watch.lock:
+                        result = watch.snapshot(span)
+                    return self.respond(result)
+                raise ValueError('未知测力监控请求')
             if parsed.path == '/gcs/api/stream':
                 return self.stream_state()
             if parsed.path == '/':
@@ -933,7 +974,7 @@ class Handler(OpticalHandler):
                 raise ValueError('请求必须为 JSON 对象')
             if self.path == '/gcs/api/view':
                 page = body.get('page')
-                if page not in ('optical', 'navigation', 'motion', 'servos', 'installation', 'logs'):
+                if page not in ('optical', 'navigation', 'motion', 'servos', 'installation', 'logs', 'force'):
                     raise ValueError('未知页面')
                 with app.lock:
                     app.view_page = page
@@ -949,14 +990,31 @@ class Handler(OpticalHandler):
             # Serialize source transitions, PTK I/O, and settings mutations.
             urgent_stop=self.path=='/gcs/api/stop' or (self.path in ('/gcs/api/servos/live','/gcs/api/servos/group','/gcs/api/motion') and body.get('action')=='stop')
             with nullcontext():
-                if (app.flap_center.snapshot().get('active') and
+                if self.path == '/gcs/api/force-monitor/open':
+                    result = app.force_monitor.open(body)
+                elif self.path == '/gcs/api/force-monitor/stop-usb':
+                    result = app.force_monitor.stop_usb(body.get('watch',''))
+                elif self.path == '/gcs/api/force-monitor/close':
+                    result = app.force_monitor.close(body.get('watch',''))
+                elif self.path == '/gcs/api/force-monitor/collect':
+                    token = body.get('watch','')
+                    watch = app.force_monitor.get(token)
+                    with watch.lock:
+                        wanted = (watch.man or {}).get('device_id')
+                    request = None
+                    if wanted and app.source == 'live' and app.device_id == wanted:
+                        url = app.require_live()
+                        def request(endpoint):
+                            return app.transport(url, endpoint, timeout=3, priority=False)
+                    result = app.force_monitor.collect(token, request)
+                elif (app.flap_center.snapshot().get('active') and
                     self.path.startswith('/gcs/api/servos/') and
                     self.path != '/gcs/api/servos/auto-center' and body.get('action') != 'stop'):
                     raise RuntimeError('请先停止 flap 自动找中，再修改或读取舵机参数')
-                if request_epoch != self.server.stop_epoch and self.path in (
+                elif request_epoch != self.server.stop_epoch and self.path in (
                     '/gcs/api/servos/read', '/gcs/api/servos/write', '/gcs/api/servos/restore', '/gcs/api/servos/live', '/gcs/api/servos/group', '/gcs/api/servos/auto-center', '/gcs/api/motion', '/gcs/api/parameters', '/gcs/api/installation', '/gcs/api/calibration/capture', '/gcs/api/beacon/command', '/gcs/api/pool-hold','/gcs/api/pool-sample') and body.get('action') not in ('off','stop','cancel'):
                     raise RuntimeError('操作已被较新的停止请求取消')
-                if self.path == '/gcs/api/connect':
+                elif self.path == '/gcs/api/connect':
                     result = app.connect_devices(body)
                 elif self.path == '/gcs/api/navigation':
                     if body.get('action') == 'start':
@@ -1104,7 +1162,7 @@ def main():
     parser.add_argument('--data', type=Path)
     parser.add_argument('--no-browser', action='store_true')
     parser.add_argument('--restart', action='store_true')
-    parser.add_argument('--page', choices=('installation','parameters','overview','motion','servos','optical','navigation','logs','monitor','diagnostics','calibrate','beacons','fusion','layout','sensors','mission','simulation','records','settings','engineering'), default='overview')
+    parser.add_argument('--page', choices=('installation','parameters','overview','motion','servos','optical','navigation','force','logs','monitor','diagnostics','calibrate','beacons','fusion','layout','sensors','mission','simulation','records','settings','engineering'), default='overview')
     parser.add_argument('--fusion-config', type=Path)
     parser.add_argument('--no-discovery', action='store_true',help='本地预览不自动搜索或连接硬件')
     args = parser.parse_args()
@@ -1155,6 +1213,10 @@ def main():
         pass
     finally:
         server.app.stop.set()
+        try:
+            server.app.force_monitor.shutdown()
+        except (OSError, ValueError) as error:
+            print(f'测力 USB 停止/落盘异常: {error}', file=sys.stderr, flush=True)
         server.app.pool_hold.finish('地面站关闭')
         server.app.retire_monitor()
         server.app.workspace.record_stop()

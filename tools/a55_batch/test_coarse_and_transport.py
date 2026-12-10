@@ -7,6 +7,7 @@ from analysis import analyze_batch
 def test(source,out):
     out.mkdir(parents=True,exist_ok=False)
     for name in ('manifest.json','release.json','plan.json','wave.u16le'):shutil.copy2(source/name,out/name)
+    if (source/'side_view.json').is_file():shutil.copy2(source/'side_view.json',out/'side_view.json')
     shutil.copytree(source/'collected',out/'collected')
     board=read(out/'collected/board.json');fmt=read(source/'synthetic_format.json')
     fmt['sync']=dict(mode='coarse',anchor_group=2,anchor_start_force_s=(board['group_records'][1][4]/1e6-103.4567)/1.00012,uncertainty_s=.5)

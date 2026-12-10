@@ -72,7 +72,7 @@ def validate_board(root,m):
         require(row[:4]==[i+1,g['condition'],g['offset'],g['count']] and row[6]==g['count'] and row[7:]==[g[k] for k in ('begin_us','end_us','period_us','activation_us')],'组描述/帧数失配')
         f=frames[g['offset']:g['offset']+g['count']];relative=f[:,1]-f[0,1];expected=np.arange(len(f))*m['dt_ms']*1000
         require(row[4]==f[0,1] and row[5]>=f[-1,1] and row[5]-f[-1,1]<=200000 and
-                np.all(relative>=expected) and np.all(relative<expected+m['dt_ms']*1000),'PWM写入迟到/停止确认不符')
+                np.all(relative>=expected) and np.all(relative<expected+2*m['dt_ms']*1000),'PWM写入时间/停止确认不符')
         if i:require(row[4]-records[i-1][5]>=10000000,'组间未确认停PWM满10秒')
         ge=events[events[:,2]==i+1]
         require(sum(ge[:,1]==2)==1 and sum(ge[:,1]==7)==1 and sum(ge[:,1]==3)==1 and sum(ge[:,1]==5)==1,'启动/停止/有效窗口事件缺失')
@@ -111,6 +111,9 @@ def analyze_batch(root,force,fmt_path,anchors=None):
         # Sub-frame boundaries are interpolated command times, never measured mechanical phase.
         a,z=np.interp([g['timing']['effective_start_s'],g['timing']['effective_end_s']],nom,actual)
         pre=(start-3,start-1);post=(stop+3,stop+5);issues=[]
+        lag_ms=(f[:,1]-f[0,1])/1000-np.arange(len(f))*m['dt_ms']
+        overdue=int(np.count_nonzero(lag_ms>=m['dt_ms']))
+        if overdue:issues.append('pwm_frame_interval_overrun')
         if matched:require(clock['anchor_range'][0]<=pre[0] and post[1]<=clock['anchor_range'][1],'有效/零点窗口落在同步范围外')
         lo=max(0,np.searchsorted(t,pre[0])-1);hi=min(len(t),np.searchsorted(t,post[1])+1)
         local_t=t[lo:hi];local=body[:,lo:hi]
@@ -120,7 +123,8 @@ def analyze_batch(root,force,fmt_path,anchors=None):
         if not matched:issues.append('coarse_time_alignment')
         result=dict(group=idx+1,condition=g['condition_id'],category=g['category'],label=g['label'],role=g['role'],frequency_hz=g['frequency_hz'],
                     start_s=start,window_start_s=float(a),window_end_s=float(z),stop_s=stop,command_phase_only=True,
-                    Jpos_mNs=None,Jneg_mNs=None,recoil_pct=None,max_gap_s=gap,note=g['note'])
+                    Jpos_mNs=None,Jneg_mNs=None,recoil_pct=None,max_gap_s=gap,note=g['note'],
+                    pwm_max_lag_ms=float(lag_ms.max()),pwm_overdue_frames=overdue)
         corrected=[]
         for j,key in enumerate(('Fx','Fy','Fz')):
             y=local[j];zero0=mean(local_t,y,*pre);zero1=mean(local_t,y,*post);drift=zero1-zero0
@@ -138,7 +142,7 @@ def analyze_batch(root,force,fmt_path,anchors=None):
                 cycles.append([idx+1,g['condition_id'],i+1,aa,zz,*means,'command_period' if matched else 'provisional_time'])
             delta=float(np.mean(vals[-2:])-np.mean(vals[:2]));result['late_minus_early_mN']=delta
             if abs(delta)>max(quality['stationarity_absolute_mN'],quality['stationarity_relative']*abs(result['Fx_mN'])):issues.append('five_cycle_drift')
-            if matched and 'force_sampling_insufficient' not in issues:
+            if matched and not overdue and 'force_sampling_insufficient' not in issues:
                 pos,neg=integrate(*cut(local_t,corrected[0],a,z));result.update(Jpos_mNs=pos/count,Jneg_mNs=neg/count,recoil_pct=(-100*neg/pos if pos>1e-9 else None))
                 grid=np.linspace(0,1,101);waves=np.array([np.interp(aa+grid*(zz-aa),local_t,corrected[0]) for aa,zz in zip(boundaries,boundaries[1:])])
                 phase.extend([idx+1,g['condition_id'],float(x),float(y),float(sd)] for x,y,sd in zip(grid,waves.mean(0),waves.std(0)))
@@ -155,18 +159,19 @@ def analyze_batch(root,force,fmt_path,anchors=None):
     folder=output_dir(root/'analysis')
     raw=folder/'source';raw.mkdir();shutil.copy2(force,raw/'manufacturer.csv');shutil.copy2(fmt_path,raw/'format.json')
     if anchors:shutil.copy2(anchors,raw/'anchors.csv')
-    receipt=dict(mode=m['mode'],run_id=m['run_id'],force_sha256=filehash(force),format_sha256=filehash(fmt_path),
+    receipt=dict(mode=m['mode'],run_id=m['run_id'],fin_id=r['setup']['fin_id'],
+                 wrist_state=r['setup']['wrist_state'],force_sha256=filehash(force),format_sha256=filehash(fmt_path),
                  anchors_sha256=filehash(anchors) if anchors else None,clock=clock,rows=out,
                  interpretation='静水固定体的支座反力；5周期快筛；未测机械相位；三轴力不能直接提供真实yaw力矩。',
                  firmware_manifest_sha256=filehash(root/'manifest.json'),analysis_source_sha256=filehash(Path(__file__)))
     save(folder/'results.json',receipt)
     columns=['group','condition','role','category','label','frequency_hz','Fx_mN','Fy_mN','Fz_mN','Jpos_mNs','Jneg_mNs','recoil_pct',
-             'pack_mean_v','pack_min_v','bus_min_v','bus_max_v','qualified','issues']
+             'pack_mean_v','pack_min_v','bus_min_v','bus_max_v','pwm_max_lag_ms','pwm_overdue_frames','qualified','issues']
     csv_write(folder/'results.csv',columns,([json.dumps(x[k],ensure_ascii=False) if k=='issues' else x[k] for k in columns] for x in out))
     csv_write(folder/'cycles.csv',['group','condition','cycle','start_s','end_s','Fx_mN','Fy_mN','Fz_mN','phase_source'],cycles)
     csv_write(folder/'phase_average.csv',['group','condition','command_phase','Fx_mean_mN','Fx_sd_mN'],phase)
     ordered=sorted([x for x in out if x['qualified'] and x['condition']!='Z000' and x['role']!='参考复测'],key=lambda x:x['Fx_mN'],reverse=True)
-    save(folder/'ranking.json',dict(scope='同一A55静水/电压窗，只有质量检查合格组',ranking=ordered,
+    save(folder/'ranking.json',dict(scope=f"同一{receipt['fin_id']}静水/电压窗，只有质量检查合格组",ranking=ordered,
                                    provisional=sorted([x for x in out if not x['qualified']],key=lambda x:x['Fx_mN'],reverse=True)))
     # A command/force training table retains the original force clock and raw channels.
     training=[]
@@ -184,12 +189,13 @@ def analyze_batch(root,force,fmt_path,anchors=None):
 def report(path,result,phase):
     # Inline SVGs and self-contained selectors; no CDN, no network, no plotting dependencies.
     payload=json.dumps(dict(result=result,phase=phase),ensure_ascii=False,allow_nan=False).replace('<','\\u003c')
-    page='''<!doctype html><html lang="zh"><meta charset="utf-8"><title>A55 步态快筛</title>
+    page='''<!doctype html><html lang="zh"><meta charset="utf-8"><title>步态快筛</title>
 <style>body{font:15px system-ui,"Microsoft YaHei";margin:32px;background:#f5f7fa;color:#1c2936}section{background:white;padding:20px;margin:18px 0;border-radius:10px}svg{width:100%;height:290px}table{border-collapse:collapse;width:100%;font-size:13px}td,th{border-bottom:1px solid #ddd;padding:7px;text-align:left}select{font:inherit;padding:6px}.bad{color:#a24722}h1{font-size:25px}p{max-width:1100px;line-height:1.6}</style>
-<h1>A55 · 四档73条件 / 83组</h1><p id="scope"></p><section><h2>各组平均前向力</h2><p>横轴为实际执行组号；蓝点通过质量检查，橙点需复核。参考复测仍保留在时间轴上。</p><svg id="all" viewBox="0 0 1000 290"></svg></section>
+<h1 id="heading"></h1><p id="scope"></p><section><h2>各组平均前向力</h2><p>横轴为实际执行组号；蓝点通过质量检查，橙点需复核。参考复测仍保留在时间轴上。</p><svg id="all" viewBox="0 0 1000 290"></svg></section>
 <section><h2>指令周期平均力</h2><select id="choose"></select><p id="note"></p><svg id="wave" viewBox="0 0 1000 290"></svg></section>
 <section><h2>全部结果</h2><p>Fx单位mN；按平均Fx降序显示。五拍为连续技术重复，不能作为五次独立试验。</p><table><thead><tr><th>组/条件</th><th>动作</th><th>Hz</th><th>Fx</th><th>Fy</th><th>Fz</th><th>电压</th><th>质量</th></tr></thead><tbody id="rows"></tbody></table></section>
 <script>const D=PAYLOAD, rows=D.result.rows; const E=s=>document.getElementById(s), esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+E('heading').textContent=D.result.fin_id+' · 四档73条件 / '+rows.length+'组';
 E('scope').textContent=(D.result.mode==='synthetic'?'【合成联调数据，不是实测】 ':'')+D.result.interpretation+(D.result.clock.verified?' 已用全程同步沿校正时差和漂移。':' 粗对齐：均值和条件标签仅为暂定；没有拍内冲量结果。');
 function plot(id,pts,line){if(!pts.length){E(id).innerHTML='<text x="60" y="120">未具备精确同步，不生成拍内相位曲线</text>';return}let xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]),xl=Math.min(...xs),xh=Math.max(...xs),yl=Math.min(0,...ys),yh=Math.max(0,...ys);if(yh===yl)yh=yl+1;let X=x=>65+(x-xl)/(xh-xl||1)*900,Y=y=>245-(y-yl)/(yh-yl)*215;let str=`<path d="M65 25V245H965" fill="none" stroke="#82919f"/><path d="M65 ${Y(0)}H965" stroke="#ccd4df"/><text x="5" y="28">${yh.toFixed(2)}</text><text x="5" y="245">${yl.toFixed(2)}</text><text x="65" y="275">${xl}</text><text x="925" y="275">${xh}</text>`;if(line)str+=`<polyline fill="none" stroke="#2179a6" stroke-width="2" points="${pts.map(p=>`${X(p[0])},${Y(p[1])}`).join(' ')}"/>`;else str+=pts.map(p=>`<circle cx="${X(p[0])}" cy="${Y(p[1])}" r="4" fill="${p[2]?'#2179a6':'#c77b44'}"><title>${esc(p[3])}</title></circle>`).join('');E(id).innerHTML=str;}
 plot('all',rows.map(r=>[r.group,r.Fx_mN,r.qualified,r.condition+' '+r.label]),false);

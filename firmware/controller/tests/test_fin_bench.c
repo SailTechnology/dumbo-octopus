@@ -1,5 +1,13 @@
 /* Same servo scheduler, current/voltage guards and offline ticket code as the target. */
 #include <stdlib.h>
+#if defined(__APPLE__)
+#define COMMON_DIGEST_FOR_OPENSSL
+#include <CommonCrypto/CommonDigest.h>
+static int mbedtls_sha256(const unsigned char *input,size_t len,unsigned char out[32],int sha224){
+    if(sha224||len>UINT32_MAX)return -1;
+    return CC_SHA256(input,(CC_LONG)len,out)?0:-1;
+}
+#else
 #include <windows.h>
 #include <bcrypt.h>
 static int mbedtls_sha256(const unsigned char *input,size_t len,unsigned char out[32],int sha224){
@@ -8,6 +16,7 @@ static int mbedtls_sha256(const unsigned char *input,size_t len,unsigned char ou
     int error=BCryptCreateHash(alg,&hash,NULL,0,NULL,0,0)||BCryptHashData(hash,(PUCHAR)input,(ULONG)len,0)||BCryptFinishHash(hash,out,32,0);
     if(hash)BCryptDestroyHash(hash);BCryptCloseAlgorithmProvider(alg,0);return error;
 }
+#endif
 #define FIN_BENCH_HOST_TEST 1
 #define main original_servo_tests
 #include "test_servo_group_runtime.c"
@@ -29,6 +38,7 @@ static int nvs_commit(int h){(void)h;return ESP_OK;}
 static int xTaskCreate(void (*fn)(void*),const char *s,int n,void *a,int p,void *h){
     return xTaskCreatePinnedToCore(fn,s,n,a,p,h,0);}
 static size_t hcopy(char *d,const char *s,size_t n){snprintf(d,n,"%s",s);return strlen(s);}
+#undef strlcpy
 #define strlcpy hcopy
 static int httpd_req_recv(httpd_req_t *r,char *p,size_t n){(void)r;(void)p;(void)n;return -1;}
 static int httpd_req_get_hdr_value_str(httpd_req_t *r,const char *k,char *out,size_t n){
@@ -151,8 +161,12 @@ int fin_bench_test_main(void){
     assert(fin_bench_replay_index(1000000,1000000,5,4,UINT32_MAX,&frame)==1 && frame==0);
     assert(fin_bench_replay_index(1000000,1004999,5,4,0,&frame)==0);
     assert(fin_bench_replay_index(1000000,1005000,5,4,0,&frame)==1 && frame==1);
-    assert(fin_bench_replay_index(1000000,1015000,5,4,1,&frame)==-1);
+    assert(fin_bench_replay_index(1000000,1015000,5,8,1,&frame)==1 && frame==2);
+    assert(fin_bench_replay_index(1000000,1020000,5,8,2,&frame)==1 && frame==3);
+    assert(fin_bench_replay_index(1000000,1030000,5,8,3,&frame)==-1);
     assert(fin_bench_replay_index(1000000,999999,5,4,0,&frame)==-1);
+    assert(fin_bench_replay_index(1000000,1024999,5,4,2,&frame)==1 && frame==3);
+    assert(fin_bench_replay_index(1000000,1025000,5,4,2,&frame)==-1);
     assert(fin_bench_replay_index(1000000,1020000,5,4,3,&frame)==-1);
     assert(fin_bench_replay_index(1000000,1000000,7,4,UINT32_MAX,&frame)==-1);
     fresh(0);assert(servo_test_start()==ESP_OK);tick();assert(fin_bench_register(NULL)==ESP_OK);

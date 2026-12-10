@@ -1,0 +1,230 @@
+{
+  "schema_version": 1,
+  "reference_id": "geometric_center_v1",
+  "legacy_reference_id": "cad_saved_legacy_v1",
+  "definition": "B axis +Z; area-weighted fin midplane normal transverse component +X; frozen saved meshes unchanged.",
+  "joint_order": [
+    "A1",
+    "B1",
+    "A2",
+    "B2"
+  ],
+  "joint_offsets_deg": [
+    -18.90047018841337,
+    5.149331712534284,
+    9.092110077681777,
+    4.287274982021147
+  ],
+  "joint_offsets_rad": [
+    -0.3298754349628463,
+    0.08987279266108142,
+    0.15868725680930443,
+    0.07482706437464971
+  ],
+  "mapping": "q_saved = reference_offset + q_geometry; offset applied once after startup ramp",
+  "startup": "q_saved = reference_offset + r*q_geometry_raw; dq_saved = r*dq_geometry_raw + dr*q_geometry_raw",
+  "world_axes": {
+    "X": "forward",
+    "Y": "left",
+    "Z": "up"
+  },
+  "length_unit": "m",
+  "public_angle_unit": "deg",
+  "physical_PWM_mapping": "unmeasured; these offsets are not servo trim",
+  "default_gait": {
+    "frequency_Hz": 0.75,
+    "A_deg": [
+      45,
+      45
+    ],
+    "B_deg": [
+      40,
+      40
+    ],
+    "A_bias_deg": [
+      0,
+      0
+    ],
+    "B_bias_deg": [
+      0,
+      0
+    ],
+    "A_phase_deg": [
+      0,
+      0
+    ],
+    "side_phase_deg": [
+      0,
+      0
+    ],
+    "phase_warp": 0,
+    "side_phase_warp": [
+      0,
+      0
+    ],
+    "A_retime": 0,
+    "B_retime": 0,
+    "kappa": 0,
+    "startup_ramp_s": 1
+  },
+  "joints_saved": {
+    "A1": {
+      "origin_m": [
+        0.0,
+        -0.0338,
+        0.0017799983173608785
+      ],
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "parent": "base"
+    },
+    "B1": {
+      "origin_m": [
+        -0.005636298168218213,
+        -0.04290000000000007,
+        -0.014681840673436544
+      ],
+      "axis": [
+        0.323925182081504,
+        -2.4389191243668736e-16,
+        0.9460827006205453
+      ],
+      "parent": "A1"
+    },
+    "A2": {
+      "origin_m": [
+        0.0,
+        0.0338,
+        0.0017799983173608785
+      ],
+      "axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "parent": "base"
+    },
+    "B2": {
+      "origin_m": [
+        -0.0027495844324064247,
+        0.04290000000000005,
+        -0.015401380714866617
+      ],
+      "axis": [
+        0.15802209381646082,
+        -8.867293239652967e-17,
+        0.9874355765648014
+      ],
+      "parent": "A2"
+    }
+  },
+  "sides": [
+    {
+      "side": 1,
+      "world_side": "negative_Y",
+      "A_reference_deg": -18.90047018841337,
+      "B_reference_deg": 5.149331712534284,
+      "tip_midplane_saved_m": [
+        -0.004513659980148077,
+        -0.11284758895635605,
+        0.008056434569880366
+      ],
+      "tip_surface_vertex_indices": [
+        333,
+        369
+      ],
+      "tip_midplane_geometry_zero_m": [
+        -2.595922833398441e-08,
+        -0.11313103262583682,
+        0.006255937946493746
+      ],
+      "fin_midplane_normal_saved": [
+        0.9422700394071449,
+        -0.08975185596099128,
+        -0.32260157654173793
+      ],
+      "B_axis_geometry_zero": [
+        -5.551115123125783e-17,
+        -2.4389191243668736e-16,
+        1.0
+      ],
+      "fin_midplane_normal_geometry_zero": [
+        0.9999999998516784,
+        -1.3877804760892264e-17,
+        1.7223325852411264e-05
+      ]
+    },
+    {
+      "side": 2,
+      "world_side": "positive_Y",
+      "A_reference_deg": 9.092110077681777,
+      "B_reference_deg": 4.287274982021147,
+      "tip_midplane_saved_m": [
+        0.005891634849831462,
+        0.11293450742959976,
+        0.005370036233216524
+      ],
+      "tip_surface_vertex_indices": [
+        333,
+        369
+      ],
+      "tip_midplane_geometry_zero_m": [
+        2.52922390417366e-08,
+        0.11313103251937219,
+        0.006255937951665693
+      ],
+      "fin_midplane_normal_saved": [
+        0.9846697728156192,
+        -0.07475725667019847,
+        -0.15759692598011837
+      ],
+      "B_axis_geometry_zero": [
+        0.0,
+        -8.867293239652967e-17,
+        1.0
+      ],
+      "fin_midplane_normal_geometry_zero": [
+        0.9999999998515247,
+        1.3877792083619323e-17,
+        -1.7232251915577645e-05
+      ]
+    }
+  ],
+  "compatible_geometries": [
+    {
+      "id": "bell_D120_H080_gap5",
+      "geometry_inventory_sha256": "d2d8f100b31bc9a9defaffcaff4fd83fd51affb8120003a59a506c7238119117",
+      "path": "H:/Projects/小飞象章鱼仿生/步态控制总控_20261115/WP2_最小CFD/work/geometries/bell_D120_H080_gap5/mesh_inventory.json"
+    },
+    {
+      "id": "expanded_gap5",
+      "geometry_inventory_sha256": "ea909b9001499e273ea00146ab5a3f59112518c8da2a1f8d012ffba6981a28ef",
+      "path": "H:/Projects/小飞象章鱼仿生/步态控制总控_20261115/WP2_最小CFD/work/geometries/expanded_gap5/mesh_inventory.json"
+    }
+  ],
+  "sources": [
+    {
+      "role": "fin_mesh_1",
+      "path": "H:/Projects/小飞象章鱼仿生/步态控制总控_20261115/WP4_运动字典/inputs/part_105.npz",
+      "sha256": "76a8b03a36f6b72d7724802f9366ad7317be63c98d730a66bd2b600c1ef96b77"
+    },
+    {
+      "role": "fin_mesh_2",
+      "path": "H:/Projects/小飞象章鱼仿生/步态控制总控_20261115/WP4_运动字典/inputs/part_106.npz",
+      "sha256": "4c52ec933feeb983fed9461cbb576a510c793828ece0ed934992b2b851160fc6"
+    },
+    {
+      "role": "frozen_D120_inventory",
+      "path": "H:/Projects/小飞象章鱼仿生/步态控制总控_20261115/WP4_运动字典/inputs/mesh_inventory.json",
+      "sha256": "d2d8f100b31bc9a9defaffcaff4fd83fd51affb8120003a59a506c7238119117"
+    },
+    {
+      "role": "area_weighted_fin_reference",
+      "path": "H:/Projects/小飞象章鱼仿生/步态控制总控_20261115/WP4_运动字典/data/fin_reference.json",
+      "sha256": "b4dae7b93ee5e6a100a674468ec4b231b1088a01e56bd19d20109a04e4638531"
+    }
+  ]
+}

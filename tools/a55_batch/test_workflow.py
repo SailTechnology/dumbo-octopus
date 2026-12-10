@@ -34,8 +34,12 @@ def test(root):
     assert len(result['rows'])==83
     assert abs(result['clock']['ppm']-120)<.0001
     assert max(abs(row['Fx_mN']-expected[row['group']]) for row in result['rows'])<.04
-    assert all(row['qualified'] for row in result['rows']),[(x['condition'],x['issues']) for x in result['rows'] if not x['qualified']]
-    assert result['rows'][1]['Jpos_mNs']>0 and result['rows'][1]['Jneg_mNs']<0
+    if m['dt_ms']==5:  # Host harness injects one interval overrun into group 2.
+        late=result['rows'][1];assert late['pwm_overdue_frames']>0
+        assert late['issues']==['pwm_frame_interval_overrun'] and late['Jpos_mNs'] is None
+    assert all(row['qualified'] for i,row in enumerate(result['rows']) if m['dt_ms']!=5 or i!=1)
+    unaffected=next(row for row in result['rows'][1:] if row['qualified'])
+    assert unaffected['Jpos_mNs']>0 and unaffected['Jneg_mNs']<0
     assert result['rows'][81]['condition']=='C001'
     # Parse sampled marker edges as used when a manufacturer file includes a marker channel.
     from measure import parse_force

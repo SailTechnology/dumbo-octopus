@@ -28,6 +28,7 @@
 #define B_EVENTS 2048U
 #define B_IMU 90000U
 #define B_IMU_INTERVAL_US 20000ULL
+#define B_IMU_LONG_INTERVAL_US 30000ULL
 #define B_MAX_US 2400000000ULL
 #define B_GAP_US 10000000ULL
 enum {B_EMPTY,B_LOADING,B_READY,B_DELAY,B_STARTING,B_RUN,B_GAP,B_DONE,B_FAILED,B_ARCHIVED};
@@ -63,7 +64,7 @@ static struct {
     b_group_t groups[B_GROUPS];
     uint64_t marks[B_GROUPS+2],armed_us,stop_us,last_guard,last_power;
     uint32_t dt,count,received,ngroups,loaded,current,frames,npower,nevents,delay_s,nimu,imu_dropped;
-    uint32_t revision,session,drops;
+    uint32_t revision,session,drops,imu_interval_us;
     uint64_t last_imu;
     float lo,hi;
     motion_config_t cfg;
@@ -97,7 +98,7 @@ void fin_batch_imu(uint64_t us,const navigation_snapshot_t *nav){
     if(!fin_batch_live()||!b.imu||!nav||!nav->sensor_ready)return;
     uint64_t now_ms=us/1000;
     if(!nav->updated_ms||now_ms<nav->updated_ms||now_ms-nav->updated_ms>100)return;
-    if(b.last_imu&&us-b.last_imu<B_IMU_INTERVAL_US)return;
+    if(b.last_imu&&us-b.last_imu<b.imu_interval_us)return;
     b.last_imu=us;
     if(b.nimu>=B_IMU){++b.imu_dropped;return;}
     b_imu_t *row=&b.imu[b.nimu++];row->us=us>=b.armed_us?(uint32_t)(us-b.armed_us):0;
@@ -200,7 +201,7 @@ const char *fin_batch_guard(uint64_t now,const power_snapshot_t *p,
     if(!g->enabled||!m->active||m->session_id!=b.session||m->saturated||m->pool_sample_ms)return "batch_motion_changed";
     b_group_t *slot=&b.groups[b.current];
     if(slot->written==slot->count)return "batch_group_complete";
-    if(us>slot->start_us+(uint64_t)slot->count*b.dt*1000)return "batch_wave_incomplete";
+    if(us>=slot->start_us+((uint64_t)slot->count+1)*b.dt*1000)return "batch_wave_incomplete";
     return NULL;
 }
 static void b_start_group(void){
@@ -348,11 +349,15 @@ static bool b_handle(cJSON *o){
     }
     if(!strcmp(op,"arm")){
         double delay=b_num(o,"delay_s"),lo=b_num(o,"supply_lo_v"),hi=b_num(o,"supply_hi_v");
-        if(bj.state!=B_READY||!b.sealed||!b_uint(delay,10,300)||!isfinite(lo)||!isfinite(hi)||lo<3||hi>12||lo>=hi||
-           (uint64_t)(b.count-b.ngroups)*b.dt*1000+b.ngroups*B_GAP_US+(uint64_t)delay*1000000>B_MAX_US-1000000)return false;
+        if(bj.state!=B_READY||!b.sealed||!b_uint(delay,10,300)||!isfinite(lo)||!isfinite(hi)||lo<3||hi>12||lo>=hi)return false;
+        uint64_t planned_us=(uint64_t)(b.count-b.ngroups)*b.dt*1000+b.ngroups*B_GAP_US+(uint64_t)delay*1000000;
+        if(planned_us>B_MAX_US-1000000)return false;
         b.lo=lo;b.hi=hi;power_snapshot_t p;power_monitor_get(&p);
         status_led_test_snapshot_t led;status_led_test_get(&led);
         if(!b_power_ok(&p,esp_timer_get_time()/1000,&g)||led.active)return false;
+        /* Reserve timing margin before using 50 Hz; 30 ms also covers the hard deadline. */
+        b.imu_interval_us=planned_us+30000000ULL<B_IMU*B_IMU_INTERVAL_US?
+            B_IMU_INTERVAL_US:B_IMU_LONG_INTERVAL_US;
         b.delay_s=(unsigned)delay;b.armed_us=esp_timer_get_time();b.last_guard=b.armed_us/1000;
         b_state(B_DELAY);
         if(b_save()!=ESP_OK){b_fail("batch_arm_journal");b.available=false;b.dirty=false;return false;}
@@ -373,7 +378,8 @@ static cJSON *b_status(void){
     BN("dt_ms",s.pwm_frequency_hz?1000U/s.pwm_frequency_hz:0);BN("count",b.count);BN("received",b.received);BN("groups",b.ngroups);
     BN("loaded_groups",b.loaded);BN("completed_groups",bj.completed);BN("frames",b.frames);BN("power_rows",b.npower);BN("event_rows",b.nevents);
     BN("drop_count",b.drops);BN("armed_us",b.armed_us);BN("delay_s",b.delay_s);BN("max_frames",B_FRAMES);BN("max_groups",B_GROUPS);
-    BN("imu_rows",b.nimu);BN("imu_dropped",b.imu_dropped);BN("imu_rate_hz",1000000./B_IMU_INTERVAL_US);
+    BN("imu_rows",b.nimu);BN("imu_dropped",b.imu_dropped);
+    BN("imu_rate_hz",1000000./(b.imu_interval_us?b.imu_interval_us:B_IMU_INTERVAL_US));
     BN("allocated_bytes",b.wave?b.count*14+B_POWER*sizeof(b_power_t)+B_EVENTS*sizeof(b_event_t)+B_IMU*sizeof(b_imu_t):0);
 #ifdef ESP_PLATFORM
     BN("free_spiram_bytes",heap_caps_get_free_size(MALLOC_CAP_SPIRAM));

@@ -1,0 +1,25 @@
+.force-page{max-width:1250px;margin:0 auto;color:#20363a}
+.fm-head,.fm-title,.fm-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.fm-head{margin:4px 0 16px}.fm-head h1{margin:0}.fm-sub,.fm-foot,.fm-step dt{font-size:13px;color:#51646b}
+.fm-tag{font-size:13px;font-weight:600;border-left:3px solid #8b9599;padding:3px 8px;background:#e9edef}
+.fm-tag[data-state=live],.fm-tag[data-state=board],.fm-tag[data-state=collected]{border-color:#127c69;background:#e2f3ec}
+.fm-tag[data-state=error],.fm-tag[data-state=stale],.fm-tag[data-state=estimated],.fm-tag[data-state=demo]{border-color:#ae692b;background:#fff0dc}
+.fm-setup{display:flex;align-items:end;gap:10px;flex-wrap:wrap;padding:12px 0 16px;border-block:1px solid #c6d5d7}
+.fm-setup label{min-width:95px}.fm-file{flex:1;min-width:min(250px,100%)!important}.fm-setup input,.fm-setup select{height:37px}
+.fm-setup button.primary{background:#087c85;color:white;border-color:#087c85}
+#fm-error{color:#983c32;overflow-wrap:anywhere}#fm-error:not(:empty){padding:8px 0}
+#fm-export{font-size:13px;color:#36565c;overflow-wrap:anywhere}#fm-export:not(:empty){padding:8px 0}
+.fm-body{display:grid;grid-template-columns:minmax(0,3fr) minmax(215px,1fr);grid-template-areas:"chart step" "trajectory step";background:white;margin-top:16px;border-block:1px solid #c6d5d7}
+.fm-chart,.fm-step,.fm-trajectory{padding:18px;min-width:0}.fm-chart{grid-area:chart}.fm-step{grid-area:step;border-left:1px solid #d2ddde}.fm-trajectory{grid-area:trajectory;border-top:1px solid #d2ddde}.fm-title h2,.fm-step h2{font-size:17px}
+.fm-title label{display:flex;flex-direction:row;align-items:center}.fm-values{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:14px 0}
+.fm-values>div{border-left:3px solid var(--axis);padding-left:8px;color:var(--axis);font-variant-numeric:tabular-nums}
+.fm-values strong{font-size:20px;overflow-wrap:anywhere}.fm-values small{color:#52656b}
+.fm-plot{position:relative}.fm-plot canvas{display:block;width:100%;height:292px;border-radius:0;background:#fff}
+.fm-trajectory canvas{display:block;width:100%;height:190px;background:#fff}.fm-trajectory-legend{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:12px}.fm-trajectory-legend span{border-left:3px solid var(--axis);padding-left:6px}.fm-trajectory-legend small{color:#52656b}
+#fm-overlay{position:absolute;top:8px;right:8px;background:#fff2df;color:#824820;padding:2px 7px;font-size:12px;max-width:80%;overflow-wrap:anywhere}
+.fm-foot{font-size:12px;border-top:1px solid #dce4e4;padding-top:6px;overflow-wrap:anywhere}
+#fm-group{margin-top:18px;font:600 31px system-ui}#fm-group small{font-size:14px;color:#617278}
+#fm-phase{display:block;margin:8px 0}#fm-label,.fm-step dd{overflow-wrap:anywhere}
+#fm-meter{width:100%;margin:10px 0;accent-color:#18776d}
+.fm-step dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px;font-size:13px}.fm-step dd{margin:0;text-align:right}
+@media(max-width:760px){.fm-body{grid-template-columns:1fr;grid-template-areas:"chart" "trajectory" "step"}.fm-step{border-left:0;border-top:1px solid #d2ddde}.fm-chart,.fm-step,.fm-trajectory{padding:12px}.fm-plot canvas{height:235px}.fm-values strong{font-size:16px}}
