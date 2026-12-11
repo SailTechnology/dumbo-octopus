@@ -1,0 +1,2269 @@
+{
+  "schema": "three_axis_force_archive_manifest_v1",
+  "date": "2026-12-11",
+  "generated_at": "2026-12-11T16:36:00+08:00",
+  "file_count": 452,
+  "total_bytes": 3498240816,
+  "files": [
+    {
+      "path": "runs/A55_87_垂向辅助_离线编译_20261211/批次/board_snapshot.json",
+      "bytes": 8656,
+      "sha256": "27ad3a72e5ce66a28b1da51128e8867bc7b61d69acd8029bb706447b9bd9c2e2"
+    },
+    {
+      "path": "runs/A55_87_垂向辅助_离线编译_20261211/批次/command_angles.csv",
+      "bytes": 12515993,
+      "sha256": "d5aa27afa56991ca4c028d77b6151a9590d41287e983feb6fba50408f5087890"
+    },
+    {
+      "path": "runs/A55_87_垂向辅助_离线编译_20261211/批次/evidence/full_motion_envelope.json",
+      "bytes": 10009,
+      "sha256": "bb874d4bfebe43e7f8ee56a22a9cba398d9b8b091a1b5d9425e45037f035062a"
+    },
+    {
+      "path": "runs/A55_87_垂向辅助_离线编译_20261211/批次/evidence/joint_calibration.json",
+      "bytes": 1163,
+      "sha256": "ac93744fb50b7414eb33b3c7609d18bd7422abd95bcdf6d016eaa854b1d0b85b"
+    },
+    {
+      "path": "runs/A55_87_垂向辅助_离线编译_20261211/批次/evidence/supply_and_stop.json",
+      "bytes": 3494,
+      "sha256": "1166dd83f298f00c7c6fbbb9d533c6ee0e4b3cb5f6f2c8513c5c87d1920dbbb0"
+    },
+    {
+      "path": "runs/A55_87_垂向辅助_离线编译_20261211/批次/execution.csv",
+      "bytes": 6046,
+      "sha256": "5a9aedb1348be8cad7159e3995d3add642d8609595826c103ace0bf2edcd025b"
+    },
+    {
+      "path": "runs/A55_87_垂向辅助_离线编译_20261211/批次/manifest.json",
+      "bytes": 130856,
+      "sha256": "e2cf0ec7043f3db7733b3cc33b8616f68044066dc0c4acee9fdab30a8e3c2f1a"
+    },
+    {
+      "path": "runs/A55_87_垂向辅助_离线编译_20261211/批次/notes.json",
+      "bytes": 741,
+      "sha256": "03607744f75aa2b12a7330c5e5d01541913fbc0f6840c2ffd748b42358f58101"
+    },
+    {
+      "path": "runs/A55_87_垂向辅助_离线编译_20261211/批次/plan.json",
+      "bytes": 2697125,
+      "sha256": "88bcc1c7d49cf0be370c2dcfeda6e33d84d37a4a81dbf852bb1347767aef1cee"
+    },
+    {
+      "path": "runs/A55_87_垂向辅助_离线编译_20261211/批次/release.json",
+      "bytes": 2883,
+      "sha256": "2a0067326fdd9300e19c2dc7cbeb1d99732d02a1f3a674f283600af77bfef29a"
+    },
+    {
+      "path": "runs/A55_87_垂向辅助_离线编译_20261211/批次/sources/tools/a55_batch/analysis.py",
+      "bytes": 20140,
+      "sha256": "a0e8b37edb81a574fed07dca4c65c79781b855ab7e8377f599c6354378ac7a09"
+    },
+    {
+      "path": "runs/A55_87_垂向辅助_离线编译_20261211/批次/sources/tools/a55_batch/batch.py",
+      "bytes": 38735,
+      "sha256": "4ad1a61e76963885efc7dec17f2610d0fe94e196b93373856499e0bcd88011f1"
+    },
+    {
+      "path": "runs/A55_87_垂向辅助_离线编译_20261211/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/a55_motion.py",
+      "bytes": 10394,
+      "sha256": "8d1ca8bc4c0b8886d01cc0d9880ea1bc9137d085fa02e42b7e276484642f0443"
+    },
+    {
+      "path": "runs/A55_87_垂向辅助_离线编译_20261211/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/campaign.py",
+      "bytes": 10246,
+      "sha256": "329351841cadf37acfc1cf283a29a830d606505db6d471bacf97dddfb5ab06db"
+    },
+    {
+      "path": "runs/A55_87_垂向辅助_离线编译_20261211/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/measure.py",
+      "bytes": 12369,
+      "sha256": "3ff1772a5b408c741066286885ce4fa0adfafaf5563bf4d3bb4fc40cefa77390"
+    },
+    {
+      "path": "runs/A55_87_垂向辅助_离线编译_20261211/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/station.py",
+      "bytes": 12688,
+      "sha256": "7075374d54fa7d86464dfb14177f1c740f30c74350183d4a21eaac26f29245e3"
+    },
+    {
+      "path": "runs/A55_87_垂向辅助_离线编译_20261211/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/回冲续研_20261203/feather_spline_motion.py",
+      "bytes": 4361,
+      "sha256": "0f81ce6abef6c776bcf1a1c0a1a63f62303aff660279528c132ba6b6aaaf592e"
+    },
+    {
+      "path": "runs/A55_87_垂向辅助_离线编译_20261211/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/重构_几何中位_20261115/reference/kinematic_reference.json",
+      "bytes": 6018,
+      "sha256": "bc0776bfa7cc9f8187e1ddb3b5a8b1ba69b5c9920017d4b7ff29164b02f87797"
+    },
+    {
+      "path": "runs/A55_87_垂向辅助_离线编译_20261211/批次/sources/tools/a55_batch/plan_four_frequency_vertical_auxiliary.json",
+      "bytes": 2697125,
+      "sha256": "88bcc1c7d49cf0be370c2dcfeda6e33d84d37a4a81dbf852bb1347767aef1cee"
+    },
+    {
+      "path": "runs/A55_87_垂向辅助_离线编译_20261211/批次/wave.u16le",
+      "bytes": 1408100,
+      "sha256": "793b76889823e4dd6d03d1bbeef44d0556f6c632d30acfef2bb546bcaf60afb4"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/USB测力标定.json",
+      "bytes": 1672,
+      "sha256": "b08978f32fb84e82da51a196820973d3924113eea861944d4e015e66afbf6219"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/USB采集/20261211_123016_0f56638b/adc_payload.bin",
+      "bytes": 1657088,
+      "sha256": "844f8c5537155bcf8d7781f5e24f55ed906c52f072331eb952fbe4e0127fa7a4"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/USB采集/20261211_123016_0f56638b/metadata.json",
+      "bytes": 3051,
+      "sha256": "a2c039cdc32ee2adb627a18377d24242e307383b316e0a14a866216a161ab35d"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/USB采集/20261211_123016_0f56638b/samples.csv",
+      "bytes": 23386239,
+      "sha256": "31eac79b19951710b83c8500cdcad392d72ad175e6be558669ac2a26ea5ce7d1"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/USB采集/20261211_123016_0f56638b/transfers.jsonl",
+      "bytes": 14890256,
+      "sha256": "ab6da3f196d1e7792327196ccca97e121f8b7cca4654653a504ff777e13f5cbc"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/USB采集/20261211_123016_0f56638b/usb_transfers.bin",
+      "bytes": 1862598,
+      "sha256": "1d2318d40db5c264cf60f250dc58a9f92090ceaf723b60f43a8d8e21ac05f34d"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/USB采集/20261211_123804_d09d926b/adc_payload.bin",
+      "bytes": 21648128,
+      "sha256": "9a166fc6e151e1e6458b542c8ab9f03f0dbfbfb0907d232227f756b36e7e2d89"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/USB采集/20261211_123804_d09d926b/metadata.json",
+      "bytes": 3061,
+      "sha256": "d981fcb4c03e58ba4d18e8e2c0ddb87b31583cf9fbdc8c2cd31d1ecce7a65668"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/USB采集/20261211_123804_d09d926b/samples.csv",
+      "bytes": 310377579,
+      "sha256": "ce067d47f54c8031ba51791951ed35da8b81c1570fc858b8b3cfd74a7d73c548"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/USB采集/20261211_123804_d09d926b/transfers.jsonl",
+      "bytes": 169678717,
+      "sha256": "0191848e822fb7c62de6efbae8531001d44e9204e6dcce47498c93072516286b"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/USB采集/20261211_123804_d09d926b/usb_transfers.bin",
+      "bytes": 23952176,
+      "sha256": "2a0e32be0365634d2bbf710fdea65f866513570a777344e6cba3e01e8357e080"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/fault_batch.json",
+      "bytes": 16072,
+      "sha256": "8048485c95cbf3e0d8f42a44b3a31a45a4afe50eb9ec26478cfa480aa67bc608"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/fault_status.json",
+      "bytes": 14888,
+      "sha256": "95e6381da53de27a6a943f5d3ff65b5fec17934caef99ee1e4527672bfd7e75a"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/fault_tail_events.json",
+      "bytes": 4819,
+      "sha256": "ade0582e404375584530988f630991a6cceb6d48b0dbd89f501b337186c25c52"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/fault_tail_power.json",
+      "bytes": 29846,
+      "sha256": "ca2e476c65d5f5252a04516c26154215c73d32122e9b1131d67b4619e00e0abe"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/force_before_arm.json",
+      "bytes": 247,
+      "sha256": "5c57802ad7a4900cf1ac07c444e0a6e1eeaca45a9c0fef28f48362e9e93c1ad3"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/force_stop_ack.json",
+      "bytes": 193,
+      "sha256": "dba5d96ba3e56ebac2466c276d34b0c1f48a768b2024752d5151092c3a54c360"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/force_watch.json",
+      "bytes": 50,
+      "sha256": "ca1a16493537475a631d62f6b6279f711997401f4a4a45d8bf5b88eca95829ec"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/force_watch_4430ec71569b4545a651505bcd7338ec.json",
+      "bytes": 50,
+      "sha256": "ba7132ac14831e66c99181d94c3d83a8808403d6189bcc4b9cd1f0d56fd5d703"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/force_watch_ready.json",
+      "bytes": 50,
+      "sha256": "31807cbf588e3efc644441aff67debb9cbf820b5c77f7b55d61f8c4fa0b1b8ed"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/force_watch_running.json",
+      "bytes": 50,
+      "sha256": "0a9dca5fdb71be6fda23efc4809edebddb31122585bc6dca534074e913904ada"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/live_monitor.jsonl",
+      "bytes": 32855,
+      "sha256": "8ca2fdbcb3691b4b7a8618d3db934a4a3400eb1ce1cbe4760b67db3a2c4fb1c8"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/status_before_arm.json",
+      "bytes": 14853,
+      "sha256": "4120f3fca8e001fef322c917cd04acae86005e9ad9dad8ca6b080b8f17e151b9"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/terminal_batch.json",
+      "bytes": 16072,
+      "sha256": "8048485c95cbf3e0d8f42a44b3a31a45a4afe50eb9ec26478cfa480aa67bc608"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/archive_ack.json",
+      "bytes": 1025,
+      "sha256": "b8a6fd6941a44c2236f50be097635686f9c5e5e670b364682bd1bb98dd380ca9"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/arm_ack.json",
+      "bytes": 961,
+      "sha256": "dcedeb6741b5df522c4f6ba6d201d58d54685540967a794b8113da3b6afa82a1"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/arm_clock.json",
+      "bytes": 704,
+      "sha256": "92ecafd3bc6b4334f01d18e00c957c8372e450d1c80d4ed640ca58c85a2d36d2"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/arm_intent.json",
+      "bytes": 336,
+      "sha256": "621bb07db6f1669692662987fc724613db521e23cd498ea19fa5460fd24a5a19"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/board_snapshot.json",
+      "bytes": 8656,
+      "sha256": "27ad3a72e5ce66a28b1da51128e8867bc7b61d69acd8029bb706447b9bd9c2e2"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/collected/board.json",
+      "bytes": 16072,
+      "sha256": "8048485c95cbf3e0d8f42a44b3a31a45a4afe50eb9ec26478cfa480aa67bc608"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/collected/events.csv",
+      "bytes": 6081,
+      "sha256": "d75190f0095896c30ff17f641e4be39967a041b4bbf062f3238607a2c96af959"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/collected/frames.csv",
+      "bytes": 1356986,
+      "sha256": "5370cbd152195f05d2169e179365c018d9d864b542d9209935986dbb4864d03b"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/collected/imu.csv",
+      "bytes": 940962,
+      "sha256": "9864eb6f5ce06113ec7a80daffb4ed86daf9e3a4022e579a3cfbc6a06041c8d0"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/collected/manifest.json",
+      "bytes": 494,
+      "sha256": "0f2d3c69a4caae435cb3db8fb6868a6d7cbc66ffd477ddd477736e303ea6e8cc"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/collected/power.csv",
+      "bytes": 1315944,
+      "sha256": "94325771c53b2f1e74c4e066e42391bd28bb654e5748b308aa92cad502635420"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/command_angles.csv",
+      "bytes": 12515993,
+      "sha256": "d5aa27afa56991ca4c028d77b6151a9590d41287e983feb6fba50408f5087890"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/evidence/full_motion_envelope.json",
+      "bytes": 10009,
+      "sha256": "bb874d4bfebe43e7f8ee56a22a9cba398d9b8b091a1b5d9425e45037f035062a"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/evidence/joint_calibration.json",
+      "bytes": 1163,
+      "sha256": "ac93744fb50b7414eb33b3c7609d18bd7422abd95bcdf6d016eaa854b1d0b85b"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/evidence/supply_and_stop.json",
+      "bytes": 3494,
+      "sha256": "1166dd83f298f00c7c6fbbb9d533c6ee0e4b3cb5f6f2c8513c5c87d1920dbbb0"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/execution.csv",
+      "bytes": 6046,
+      "sha256": "5a9aedb1348be8cad7159e3995d3add642d8609595826c103ace0bf2edcd025b"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/manifest.json",
+      "bytes": 130856,
+      "sha256": "c446f756230f0653d4d5f0571aac65302c0a86a20eb46114d6d5c98c1c5b2fda"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/notes.json",
+      "bytes": 741,
+      "sha256": "03607744f75aa2b12a7330c5e5d01541913fbc0f6840c2ffd748b42358f58101"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/plan.json",
+      "bytes": 2697125,
+      "sha256": "88bcc1c7d49cf0be370c2dcfeda6e33d84d37a4a81dbf852bb1347767aef1cee"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/release.json",
+      "bytes": 2694,
+      "sha256": "af1d7991738bdb2a1a05a6f3ed8e8aebaff75ada6764c1e3168bbeb91d2fb932"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/sources/tools/a55_batch/analysis.py",
+      "bytes": 20140,
+      "sha256": "a0e8b37edb81a574fed07dca4c65c79781b855ab7e8377f599c6354378ac7a09"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/sources/tools/a55_batch/batch.py",
+      "bytes": 38735,
+      "sha256": "4ad1a61e76963885efc7dec17f2610d0fe94e196b93373856499e0bcd88011f1"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/a55_motion.py",
+      "bytes": 10394,
+      "sha256": "8d1ca8bc4c0b8886d01cc0d9880ea1bc9137d085fa02e42b7e276484642f0443"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/campaign.py",
+      "bytes": 10246,
+      "sha256": "329351841cadf37acfc1cf283a29a830d606505db6d471bacf97dddfb5ab06db"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/measure.py",
+      "bytes": 12369,
+      "sha256": "3ff1772a5b408c741066286885ce4fa0adfafaf5563bf4d3bb4fc40cefa77390"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/station.py",
+      "bytes": 12688,
+      "sha256": "7075374d54fa7d86464dfb14177f1c740f30c74350183d4a21eaac26f29245e3"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/回冲续研_20261203/feather_spline_motion.py",
+      "bytes": 4361,
+      "sha256": "0f81ce6abef6c776bcf1a1c0a1a63f62303aff660279528c132ba6b6aaaf592e"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/重构_几何中位_20261115/reference/kinematic_reference.json",
+      "bytes": 6018,
+      "sha256": "bc0776bfa7cc9f8187e1ddb3b5a8b1ba69b5c9920017d4b7ff29164b02f87797"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/sources/tools/a55_batch/plan_four_frequency_vertical_auxiliary.json",
+      "bytes": 2697125,
+      "sha256": "88bcc1c7d49cf0be370c2dcfeda6e33d84d37a4a81dbf852bb1347767aef1cee"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/upload_intent.json",
+      "bytes": 147,
+      "sha256": "3a2381cc851dc35e809b6cde05f11101a55f76667523182f8e5fb2dcfea5d85c"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/uploaded.json",
+      "bytes": 15361,
+      "sha256": "21429ee397724b7e1490bde818f33e9c0a3a06f39e773d693fc16acbed7f81d4"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/wave.u16le",
+      "bytes": 1408100,
+      "sha256": "793b76889823e4dd6d03d1bbeef44d0556f6c632d30acfef2bb546bcaf60afb4"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/整理/批次索引.csv",
+      "bytes": 7256,
+      "sha256": "b799ea282f2aa1cfb54c7f3e779432330b13f7ec79057d21a6c395f68e147435"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/批次/整理/汇总.json",
+      "bytes": 5691,
+      "sha256": "54cb441e3bd7e923a834f02a9d9abfbc1ea1c1df7f7a827bb79f70852daa5889"
+    },
+    {
+      "path": "runs/A55_VERTICAL_20261211/测力配置.json",
+      "bytes": 987,
+      "sha256": "0bb04444701596f1b0d58e08e9a036e8134eb3f4828bf6403ee6f8b2012e7127"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/S1_range_20261211_133524.json",
+      "bytes": 27365,
+      "sha256": "926d0a75fd7cf5f28928825de6948fde2a63a306f1586356427c1a1f02bf990d"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/USB测力标定.json",
+      "bytes": 1672,
+      "sha256": "b08978f32fb84e82da51a196820973d3924113eea861944d4e015e66afbf6219"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/USB采集/20261211_132114_33d7364b/adc_payload.bin",
+      "bytes": 59320416,
+      "sha256": "e5aea36d90edefd8377bb5a49d31c94e79eca1584d04fd6c45a39ad771d41a55"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/USB采集/20261211_132114_33d7364b/metadata.json",
+      "bytes": 3060,
+      "sha256": "3174a0e1a90a35bfd7f208d597b801f20e82ab6a2550d0a89c252d148ba81f0a"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/USB采集/20261211_132114_33d7364b/samples.csv",
+      "bytes": 856469807,
+      "sha256": "8df1ad3d6c0305236d667daab2d5dc5a1e94b19629d82adbe4fc889a3053ad84"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/USB采集/20261211_132114_33d7364b/transfers.jsonl",
+      "bytes": 501320445,
+      "sha256": "c3b4c3c47ce8406a46839090ee4abbf8a14459a146c120a48bdd0604feb39ae3"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/USB采集/20261211_132114_33d7364b/usb_transfers.bin",
+      "bytes": 66091840,
+      "sha256": "834cfd04df8a2d2d7cd7265729e8eb809c127018ae683fb59ec42037b7bdaea3"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/board_snapshot.json",
+      "bytes": 8668,
+      "sha256": "65abec183153e84aab1311718bd12ad89e8ee373a0d7a62d1c3a53f2a9b32d3c"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/calibration_before_arm.json",
+      "bytes": 5433,
+      "sha256": "4721beaf777ae95a889654c7056f1b4cbac5dc6930f22b98c690078fdd38f06b"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/firmware_build.json",
+      "bytes": 514,
+      "sha256": "bb6bf43f00d35d2c0db59164e4ece42c275c8e186a0ab69963011c40d2f52e8a"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/force_before_arm.json",
+      "bytes": 263,
+      "sha256": "943017bb9235a52ebb07739d8a9aca723e7d25b8de640ca27b981b78d6fd4519"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/force_watch_56dcfacd647e41d7bdd5521f69d4ecba.json",
+      "bytes": 50,
+      "sha256": "1668258613d2b1f00318c2babc9a8391133e798891937c7f3fde0dd1aced48d0"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/live_monitor.jsonl",
+      "bytes": 112060,
+      "sha256": "a5540d7c3347a679a9f91b50d37981cfd0ff19bf3696f3bf5fc7ed3961461dab"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/neutral_check_ack.json",
+      "bytes": 887,
+      "sha256": "e918cb4e3d03f4ad8ec9a4c182fa7d8875dded95eaa29e5b31975e54f1edf685"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/neutral_check_intent.json",
+      "bytes": 255,
+      "sha256": "4c5bb4ed574b6956099dca1c85703a024b648df8acd22beae0264f542d2a830f"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/neutral_check_status.json",
+      "bytes": 14791,
+      "sha256": "5f789d66cba6f8c877064d202c5f31095c9aea3467915909ff3635b788c145ef"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/neutral_check_stop_ack.json",
+      "bytes": 871,
+      "sha256": "8bda38f05b6ce823798e9cea860ddf2a53a37e77839cec3b7e957f455fe5f68f"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/neutral_check_stopped.json",
+      "bytes": 14845,
+      "sha256": "3b02110655289890402bc9fcfaef6ad2ca6eb7f41d924411ac34f242ba55c370"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/preparation_release.json",
+      "bytes": 2808,
+      "sha256": "e73d825697527978b3a6029601ac1ffbb4ab114114961fdcb8460a8fa748323b"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/ready_status.json",
+      "bytes": 14851,
+      "sha256": "e16e12dfd0c6c4ec24e19c7cc4028fb090d73a0271d0024f6da224cb6f66113e"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/reload_before.json",
+      "bytes": 1018,
+      "sha256": "94142a73ec8267594623f70ab55d45294239cb8362edb92639ee85c340735fee"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/status_before_arm.json",
+      "bytes": 14795,
+      "sha256": "d520c33044b469824cc5e6c732f547201c57497ba6acd650ea0b7b7b6c1c4765"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/stop_manual_before_reload.json",
+      "bytes": 104,
+      "sha256": "c969e87e90854087abc127292dbd1a9b6edf91187f9db2f4e5792902d879bf46"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/terminal_batch.json",
+      "bytes": 18039,
+      "sha256": "6e1111e4600bd643c72287a364d622f3937f20ef8fff4d8c9463dd3abea7ef41"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/archive_ack.json",
+      "bytes": 1019,
+      "sha256": "fb69e455894405d64c2723d8c02af98c5c1c3dcb00b47a28174f8d49396a665d"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/arm_ack.json",
+      "bytes": 963,
+      "sha256": "2cc99a070dd93ef9e648fa8da6ee76fef3615bcf81fa0a721e5dd88a27dcb535"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/arm_clock.json",
+      "bytes": 718,
+      "sha256": "91cc2afa6dd25be07c8d795e2dbbb3d9741e8917dcdc87238ce428a0cfce4bd0"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/arm_intent.json",
+      "bytes": 533,
+      "sha256": "80787c683889433f28c8720d429d4b736cc37eda757896646d336d080e290a7b"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/board_snapshot.json",
+      "bytes": 8668,
+      "sha256": "65abec183153e84aab1311718bd12ad89e8ee373a0d7a62d1c3a53f2a9b32d3c"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/collected/board.json",
+      "bytes": 18039,
+      "sha256": "6e1111e4600bd643c72287a364d622f3937f20ef8fff4d8c9463dd3abea7ef41"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/collected/events.csv",
+      "bytes": 24837,
+      "sha256": "ae0d99c7e1fb4b1c0ed587e66638a46812de8f26ce70d728934a4d9c3f3b2e89"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/collected/frames.csv",
+      "bytes": 5614084,
+      "sha256": "663faf9803bda4c9b04d4da40bf4ee1e2b404df77f9debf4dc8994eaeba55024"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/collected/imu.csv",
+      "bytes": 3572744,
+      "sha256": "acb4b9e5f9c6b969f8a1714d9bde7440a8098ab1535c3d00bf632b92fb2f721e"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/collected/manifest.json",
+      "bytes": 494,
+      "sha256": "97a11b22cf17981babeb0586af9d2c3e34196f5498f268e8de041d31f9361323"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/collected/power.csv",
+      "bytes": 4902200,
+      "sha256": "31e411ce6ec98bcf3a78890a82a6c400684e7f45ef73586770ea9f8e1e53bb32"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/command_angles.csv",
+      "bytes": 12515993,
+      "sha256": "d5aa27afa56991ca4c028d77b6151a9590d41287e983feb6fba50408f5087890"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/evidence/full_motion_envelope.json",
+      "bytes": 10009,
+      "sha256": "bb874d4bfebe43e7f8ee56a22a9cba398d9b8b091a1b5d9425e45037f035062a"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/evidence/joint_calibration.json",
+      "bytes": 1163,
+      "sha256": "ac93744fb50b7414eb33b3c7609d18bd7422abd95bcdf6d016eaa854b1d0b85b"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/evidence/supply_and_stop.json",
+      "bytes": 3494,
+      "sha256": "1166dd83f298f00c7c6fbbb9d533c6ee0e4b3cb5f6f2c8513c5c87d1920dbbb0"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/execution.csv",
+      "bytes": 6046,
+      "sha256": "5a9aedb1348be8cad7159e3995d3add642d8609595826c103ace0bf2edcd025b"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/manifest.json",
+      "bytes": 130856,
+      "sha256": "0a305ab23274054eca1db6bee9ceff3af02c161252e4ca939d4272d1c7c9bc70"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/notes.json",
+      "bytes": 741,
+      "sha256": "03607744f75aa2b12a7330c5e5d01541913fbc0f6840c2ffd748b42358f58101"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/plan.json",
+      "bytes": 2697125,
+      "sha256": "88bcc1c7d49cf0be370c2dcfeda6e33d84d37a4a81dbf852bb1347767aef1cee"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/release.json",
+      "bytes": 2694,
+      "sha256": "af1d7991738bdb2a1a05a6f3ed8e8aebaff75ada6764c1e3168bbeb91d2fb932"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/reload_intent.json",
+      "bytes": 1237,
+      "sha256": "75246a972ebb7c07addebd890258d570acb0761d3078fc816701f649e3b6c7a6"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/sources/tools/a55_batch/analysis.py",
+      "bytes": 20140,
+      "sha256": "a0e8b37edb81a574fed07dca4c65c79781b855ab7e8377f599c6354378ac7a09"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/sources/tools/a55_batch/batch.py",
+      "bytes": 38735,
+      "sha256": "4ad1a61e76963885efc7dec17f2610d0fe94e196b93373856499e0bcd88011f1"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/a55_motion.py",
+      "bytes": 10394,
+      "sha256": "8d1ca8bc4c0b8886d01cc0d9880ea1bc9137d085fa02e42b7e276484642f0443"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/campaign.py",
+      "bytes": 10246,
+      "sha256": "329351841cadf37acfc1cf283a29a830d606505db6d471bacf97dddfb5ab06db"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/measure.py",
+      "bytes": 12369,
+      "sha256": "3ff1772a5b408c741066286885ce4fa0adfafaf5563bf4d3bb4fc40cefa77390"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/station.py",
+      "bytes": 12688,
+      "sha256": "7075374d54fa7d86464dfb14177f1c740f30c74350183d4a21eaac26f29245e3"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/回冲续研_20261203/feather_spline_motion.py",
+      "bytes": 4361,
+      "sha256": "0f81ce6abef6c776bcf1a1c0a1a63f62303aff660279528c132ba6b6aaaf592e"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/重构_几何中位_20261115/reference/kinematic_reference.json",
+      "bytes": 6018,
+      "sha256": "bc0776bfa7cc9f8187e1ddb3b5a8b1ba69b5c9920017d4b7ff29164b02f87797"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/sources/tools/a55_batch/plan_four_frequency_vertical_auxiliary.json",
+      "bytes": 2697125,
+      "sha256": "88bcc1c7d49cf0be370c2dcfeda6e33d84d37a4a81dbf852bb1347767aef1cee"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/uploaded.json",
+      "bytes": 15363,
+      "sha256": "c1353dd5dfead0929577659fb6d635e2b2197d5daede0c23581f1b09fc30b6e8"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/uploaded_before_reload_20261211.json",
+      "bytes": 15363,
+      "sha256": "afd66c9d943768b12eb48b6d926eb48a241ff499ff84c6dcee349f19752b2f13"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/wave.u16le",
+      "bytes": 1408100,
+      "sha256": "793b76889823e4dd6d03d1bbeef44d0556f6c632d30acfef2bb546bcaf60afb4"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/整理/批次索引.csv",
+      "bytes": 11582,
+      "sha256": "ae42d100cba40acb3e0e3716e219908f972026b907f26eaec56b2e55e370d623"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/批次/整理/汇总.json",
+      "bytes": 5683,
+      "sha256": "a813c7461fd106c937101486d0c093a4311f7b86ebe83513643a0271e3e2baaa"
+    },
+    {
+      "path": "runs/A55_VERTICAL_RESTART_20261211/测力配置.json",
+      "bytes": 987,
+      "sha256": "0bb04444701596f1b0d58e08e9a036e8134eb3f4828bf6403ee6f8b2012e7127"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/USB测力标定.json",
+      "bytes": 1672,
+      "sha256": "b08978f32fb84e82da51a196820973d3924113eea861944d4e015e66afbf6219"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/USB采集/20261211_153903_c177e0be/adc_payload.bin",
+      "bytes": 35413120,
+      "sha256": "3605a1d6b5ea00678223168f9200eb7bb74163f3e6c42b3afcfcf35e8ba18110"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/USB采集/20261211_153903_c177e0be/metadata.json",
+      "bytes": 3060,
+      "sha256": "6ae9ce09336e368f380d239b2dc7c4fce8b43dbe853c866a616dc1fec76d285c"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/USB采集/20261211_153903_c177e0be/samples.csv",
+      "bytes": 509876421,
+      "sha256": "abb0e4ac9142c6baa930fe43df894fb33d76168087705aca26ac0426b37dd665"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/USB采集/20261211_153903_c177e0be/transfers.jsonl",
+      "bytes": 273106061,
+      "sha256": "b3efa0eeaa101c792b65be6ae869f9fa04689a1fc9829fd32223ee7445748f31"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/USB采集/20261211_153903_c177e0be/usb_transfers.bin",
+      "bytes": 39109682,
+      "sha256": "6f7a2df394f8e3a55dbd9224fa8147dace34f86bc6a061fcab5eee2a31a9fdff"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/USB采集/20261211_162224_2f90d41d/adc_payload.bin",
+      "bytes": 13370128,
+      "sha256": "0b125f1ccf311d5c04f1d252527475f07056122de3a689c5254f726eb2aa18e4"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/USB采集/20261211_162224_2f90d41d/metadata.json",
+      "bytes": 3055,
+      "sha256": "99a64d1d0e0fb205120997520b15440ea605cae40a02e7bc6eb1dda6dc17c68c"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/USB采集/20261211_162224_2f90d41d/samples.csv",
+      "bytes": 190823475,
+      "sha256": "1650cfa232e77aa3a4a8018aa269d6dc3fedb1625305e09f7f7af1d39b0bbd95"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/USB采集/20261211_162224_2f90d41d/transfers.jsonl",
+      "bytes": 102610783,
+      "sha256": "8fd5823b6533fa3a42d8e23804f3eb236826e0ef867f364a2456208664825991"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/USB采集/20261211_162224_2f90d41d/usb_transfers.bin",
+      "bytes": 14769834,
+      "sha256": "837b2846b4877338528fcb4983c02fe6b3cfc2ed7ddec97223864aa610f79892"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/board_snapshot.json",
+      "bytes": 28423,
+      "sha256": "936672f209161b80d400db462f59441d9d32cd579a31ba67ef8fca060bc21e8e"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/firmware_build.json",
+      "bytes": 564,
+      "sha256": "9911c1fbf01afe49e4cb87fe37c579999c011d0d6b7ede14f53e1e91ebee8d36"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/force_before_arm.json",
+      "bytes": 249,
+      "sha256": "f48d9b5b4136e6e9e69bbf01bf21a9901030b796a25fa21cf13a9b46f6d1ee06"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/live_monitor.jsonl",
+      "bytes": 81738,
+      "sha256": "401f53a79173ea83108e58e62443040224c73d635eeac54e724b6f6a681f5ce5"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/preparation_release.json",
+      "bytes": 3386,
+      "sha256": "58c562497111d32e07a29bd270f1a2c40c1f2afbf2d1a19d86f938f7bec83f3d"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/status_before_arm.json",
+      "bytes": 14868,
+      "sha256": "f435c731d5839cfd2a31910515db485dbda37af294874f73cf7da4127db93579"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/status_before_prepare.json",
+      "bytes": 14856,
+      "sha256": "5218a510dcd5fcdccc1606c5e707da9a6c94b990ff5522a9e10120d35aab5265"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/status_terminal_now.json",
+      "bytes": 271,
+      "sha256": "e3a89b7c44864b2f5f57466a6b40e9196116e24a0e09c86d91d44d7fcbb48da4"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/terminal_batch.json",
+      "bytes": 17864,
+      "sha256": "3295e80ad9deea497ad8deb0d3dbb5a0de0406692efda7949bfd6da585d63143"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/terminal_batch_now.json",
+      "bytes": 409,
+      "sha256": "7253e19398527fe3da5f36cedfe59edb3a2975a0a5718e5a60a68b52ab3a5694"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/watch.json",
+      "bytes": 50,
+      "sha256": "069a79962a1c9cff1e2545eeb856f05b67a4f382b26637d72c71e71b6f2828f9"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/会话标注.json",
+      "bytes": 780,
+      "sha256": "6f1daf4f0c47b87428044e3b106460a5a8f01c353efacfa24ba2552d42c9fca9"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/arm_ack.json",
+      "bytes": 964,
+      "sha256": "6cb7169895a9045e5506682d8c0e126db9c58414e263b9026c79d9a128c28278"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/arm_clock.json",
+      "bytes": 700,
+      "sha256": "53b49cc25490668d4f7e24aea6c9461c69fb203443394a85b7fd2913d2927f09"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/arm_intent.json",
+      "bytes": 347,
+      "sha256": "ce3b90aa3ed29d3692526447771d4d0cf13ddc6617579d2d1448393beb8d43c1"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/board_snapshot.json",
+      "bytes": 28423,
+      "sha256": "936672f209161b80d400db462f59441d9d32cd579a31ba67ef8fca060bc21e8e"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/collected/board.json",
+      "bytes": 17864,
+      "sha256": "4198cc3cb5ca40ddca2fb0ff844eeb0085ecc457f833d36d5121eab23ba81891"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/collected/events.csv",
+      "bytes": 24549,
+      "sha256": "f47039979b502fc620191fe9196268f9c253a87716129bf37f07dc23f61a9189"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/collected/frames.csv",
+      "bytes": 5549906,
+      "sha256": "ab340eda973d50ced44d761e57033b4596607dd257d3fa8e93014fe38f4fa4d2"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/collected/imu.csv",
+      "bytes": 3533800,
+      "sha256": "2714d6fe7062da551662eb6ad84d932996a20229aeda9cc9c1e021a487b2bfab"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/collected/manifest.json",
+      "bytes": 494,
+      "sha256": "9936a7396c45badbbc7d287696ad0eef5c1c2c5fb8a38ba4e02cc9b5353afb59"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/collected/power.csv",
+      "bytes": 4851308,
+      "sha256": "8001a3a0684a05ca427c06ba8ab03ae482ff3ad091501066e03cd546dde1c5d7"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/command_angles.csv",
+      "bytes": 12369796,
+      "sha256": "5534d1d4cfc49a16e67a4edc7dad382f7c15f79c2e452051489bcbd171aec318"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/evidence/full_motion_envelope.json",
+      "bytes": 10009,
+      "sha256": "bb874d4bfebe43e7f8ee56a22a9cba398d9b8b091a1b5d9425e45037f035062a"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/evidence/joint_calibration.json",
+      "bytes": 1163,
+      "sha256": "ac93744fb50b7414eb33b3c7609d18bd7422abd95bcdf6d016eaa854b1d0b85b"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/evidence/supply_and_stop.json",
+      "bytes": 3494,
+      "sha256": "1166dd83f298f00c7c6fbbb9d533c6ee0e4b3cb5f6f2c8513c5c87d1920dbbb0"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/execution.csv",
+      "bytes": 5994,
+      "sha256": "d4f0e7087a50219839b06eac47f0f73b431b996e3ef3f250ab328343c5976d79"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/manifest.json",
+      "bytes": 129646,
+      "sha256": "43c804f860551f7b7581485db444ae98493c897aa61618a7ab6d051b82b6f14a"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/notes.json",
+      "bytes": 741,
+      "sha256": "81c3d496349b381ef0e186e9ceb711d4cb0b0b33a9e6e3cf0abefac9e8ed66c8"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/plan.json",
+      "bytes": 2611501,
+      "sha256": "695f03d812433e71066c4e8f927c6cefbfae43e983f2aa75ecb5a74bd21575fe"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/release.json",
+      "bytes": 3023,
+      "sha256": "e7853e215f1da5cb0554fb4704fab5c8de49d8b9715a001ca7705a322ee5ad99"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/sources/tools/a55_batch/analysis.py",
+      "bytes": 20140,
+      "sha256": "a0e8b37edb81a574fed07dca4c65c79781b855ab7e8377f599c6354378ac7a09"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/sources/tools/a55_batch/batch.py",
+      "bytes": 39536,
+      "sha256": "c92908258ba93e0756e5c2c781fdd6c03d6fdc7b7ff899b153e2990c3a53bc96"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/a55_motion.py",
+      "bytes": 10394,
+      "sha256": "8d1ca8bc4c0b8886d01cc0d9880ea1bc9137d085fa02e42b7e276484642f0443"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/campaign.py",
+      "bytes": 10246,
+      "sha256": "329351841cadf37acfc1cf283a29a830d606505db6d471bacf97dddfb5ab06db"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/measure.py",
+      "bytes": 12369,
+      "sha256": "3ff1772a5b408c741066286885ce4fa0adfafaf5563bf4d3bb4fc40cefa77390"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/station.py",
+      "bytes": 12688,
+      "sha256": "7075374d54fa7d86464dfb14177f1c740f30c74350183d4a21eaac26f29245e3"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/回冲续研_20261203/feather_spline_motion.py",
+      "bytes": 4361,
+      "sha256": "0f81ce6abef6c776bcf1a1c0a1a63f62303aff660279528c132ba6b6aaaf592e"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/重构_几何中位_20261115/reference/kinematic_reference.json",
+      "bytes": 6018,
+      "sha256": "bc0776bfa7cc9f8187e1ddb3b5a8b1ba69b5c9920017d4b7ff29164b02f87797"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/sources/tools/a55_batch/plan_four_frequency.json",
+      "bytes": 2684375,
+      "sha256": "03f939666415b497fab462289f6018fad1f389f1679106e5c94b99e5717c0fe0"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/sources/tools/a55_batch/plan_four_frequency_vertical_auxiliary.json",
+      "bytes": 2697125,
+      "sha256": "88bcc1c7d49cf0be370c2dcfeda6e33d84d37a4a81dbf852bb1347767aef1cee"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/sources/tools/a55_batch/plan_wrist_7mm.json",
+      "bytes": 2611501,
+      "sha256": "695f03d812433e71066c4e8f927c6cefbfae43e983f2aa75ecb5a74bd21575fe"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/upload_intent.json",
+      "bytes": 148,
+      "sha256": "750c77060f1d3803a333850560886468635f052ef1d13c2952473eb7ef9947df"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/uploaded.json",
+      "bytes": 15218,
+      "sha256": "e0a517179d4146f9cfe4afc04e62f73d10ded93508111c216da3f8a95dc6c32b"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/wave.u16le",
+      "bytes": 1392090,
+      "sha256": "3b3b040bdfb9afc6aa04429880c63ccea52d216221a10614d6f8197bbdf32a54"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/整理/批次索引.csv",
+      "bytes": 11362,
+      "sha256": "b06ff7ff1f838f9b3267261e705822964fcde88e37e4261e14d05828c4ffd702"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/批次/整理/汇总.json",
+      "bytes": 5964,
+      "sha256": "6306a2e6501b46823cfcb7703e5eb855f4c13804721a585b7948811e30ff51e1"
+    },
+    {
+      "path": "runs/A55_WRIST_7MM_20261211/测力配置.json",
+      "bytes": 987,
+      "sha256": "0bb04444701596f1b0d58e08e9a036e8134eb3f4828bf6403ee6f8b2012e7127"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/USB测力标定.json",
+      "bytes": 1672,
+      "sha256": "b08978f32fb84e82da51a196820973d3924113eea861944d4e015e66afbf6219"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/USB采集/20261211_115941_b150b8f6/adc_payload.bin",
+      "bytes": 653904,
+      "sha256": "de9ffdc1f1d7ed9c5ca79154fe7b3843f15b22594b3f7fda64d2260b85961e0e"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/USB采集/20261211_115941_b150b8f6/metadata.json",
+      "bytes": 3048,
+      "sha256": "9d5750ac8898368a29ad9795aae84ee50edd744a83dfd1cea38df46ec50074a2"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/USB采集/20261211_115941_b150b8f6/samples.csv",
+      "bytes": 9205556,
+      "sha256": "8f935699f60f651e51789b39520571719843ba0623139fddd1ef2ae5ed0187c0"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/USB采集/20261211_115941_b150b8f6/transfers.jsonl",
+      "bytes": 5786250,
+      "sha256": "e77c09faab8de5aeab5bff7908565ba66783947cb532cb8e7c12d5ba0cc4ccc3"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/USB采集/20261211_115941_b150b8f6/usb_transfers.bin",
+      "bytes": 734204,
+      "sha256": "376471140b415a96f793c27e66a294864089c8d1e9156d90f7f0273c74db624d"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/USB采集/20261211_120055_b987416d/adc_payload.bin",
+      "bytes": 186576,
+      "sha256": "7fdd62727f90d861eb4629105ddc0cf71a0689ac485e0a409b6dc10c40adbfa5"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/USB采集/20261211_120055_b987416d/metadata.json",
+      "bytes": 3048,
+      "sha256": "dc747ca32c19caa1b732e442437e8cbff7f28ee8d64a862ace2804391047f417"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/USB采集/20261211_120055_b987416d/samples.csv",
+      "bytes": 2604548,
+      "sha256": "b7277559bb039e5f8f4ddb1d5860a15d7043bbdaccee2f76fb7fda74e7cf8e39"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/USB采集/20261211_120055_b987416d/transfers.jsonl",
+      "bytes": 1613093,
+      "sha256": "79bc816ccc5336a0d6d1cc391cbf47d84e901514e951603bed950e192f473cf6"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/USB采集/20261211_120055_b987416d/usb_transfers.bin",
+      "bytes": 209108,
+      "sha256": "c2cbe6026b718b2e55307292f6726b3d32081fa18d8ae07383bd8cc81a0c9afd"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/after_status.json",
+      "bytes": 14850,
+      "sha256": "4e5645b7ff40ec83fff0b8afe1634cc893ac2b5faad6199ce71c5d887624ed96"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/authorization.json",
+      "bytes": 319,
+      "sha256": "9e0221523a1d4a8f2ea174aa14c6d14ce55ec120f3ab79b5ede6beabee672005"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/before_status.json",
+      "bytes": 14863,
+      "sha256": "e911daf14d63ca6af9295d403436aa80a76aab18741c08291ba9d70fad1fa50f"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/configured_status.json",
+      "bytes": 14866,
+      "sha256": "6fb9fe4b196c5895d76dfb791a2f56ca46a6c350a4c6ebcbb3bdefd2e916cf89"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/force_before_arm.json",
+      "bytes": 245,
+      "sha256": "4c6145cd24ee1cb131c8d821435a376eaf8d7a77bef06815a8600ff8af8ef2a4"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/force_stop_ack.json",
+      "bytes": 190,
+      "sha256": "a34d9eac5bb0886caa6925e97b6daedc8471a803eb688e42f9a86504193a4cea"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/monitor_samples.json",
+      "bytes": 1272001,
+      "sha256": "24688cfdf1923761b7fec0a9ce9091c0331b24959206bb3e34ee17c3c25ac4b9"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/power_mode_ack.json",
+      "bytes": 1297,
+      "sha256": "45157e29ca5f53bd19126231eadb1c9af89025537a621b61714642bb1037d34a"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/previous_archive_ack.json",
+      "bytes": 1016,
+      "sha256": "d7c064481377b84750211149c9fd71f2ed06b9362a130fa5cb5c2281c596c91b"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/previous_batch.json",
+      "bytes": 3157,
+      "sha256": "ee7dff3c6e224ff21b3197dbd05095eb1e93b2bd3ff709d91a7fad433baccdbd"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/pwm_frequency_ack.json",
+      "bytes": 1306,
+      "sha256": "14638c3a4941c3b3bb659c2a13db0ab86f8ff08f33651549d7b04cdd2e89b4b7"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/snapshot.json",
+      "bytes": 8696,
+      "sha256": "316f6659a209a78399df040565565ad0460d1582e837054627a44e9808c9226b"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/stop_ack.json",
+      "bytes": 104,
+      "sha256": "c969e87e90854087abc127292dbd1a9b6edf91187f9db2f4e5792902d879bf46"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/terminal_batch.json",
+      "bytes": 2977,
+      "sha256": "08e2b2fd61f8ba6d165b8d50e03f05d49f1122bffc67e3bc2d81bf286673b205"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/watch.json",
+      "bytes": 50,
+      "sha256": "5374f9943c14f3005c8d9a7ac97ea45d17639aadf84ea25fe757fae7e5a1d70d"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/arm_ack.json",
+      "bytes": 958,
+      "sha256": "94037ae8621c342111050fc3ba0c6ada5d37ffc2f9b55f7e81a111b6d3fe47c9"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/arm_clock.json",
+      "bytes": 702,
+      "sha256": "3049e5efaf7a760a47afa25c4afa7aae656ba2edfd2eda6982c9703e2fb5dd74"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/arm_intent.json",
+      "bytes": 185,
+      "sha256": "96754ed7fb7a7cebc30da5ec60d316e200db064b6a08bfa795bf6baecd1d1607"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/board_snapshot.json",
+      "bytes": 8696,
+      "sha256": "316f6659a209a78399df040565565ad0460d1582e837054627a44e9808c9226b"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/collected/board.json",
+      "bytes": 2977,
+      "sha256": "fa39474832ce5c217dde5487887dde5f0905b4a7d19646f6e9cdd4256efda82c"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/collected/events.csv",
+      "bytes": 315,
+      "sha256": "d8263f32eefd4909c86a29754373067cc7f9204bcc559c6b55730d4cda1ac859"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/collected/frames.csv",
+      "bytes": 42724,
+      "sha256": "95b4aecc8aef96503e9caca1dee1189d22031a08a43e94e3cbf1b0f5f7a1dac5"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/collected/imu.csv",
+      "bytes": 29512,
+      "sha256": "fd8d9e5fc0b315826d43bee5fe81ff4ad765e719e6519961dc2b42d5c99f8466"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/collected/manifest.json",
+      "bytes": 494,
+      "sha256": "8209f756b0607db4d9ecce08ad1f13b0cadc43f6d21881b96f3eac386c39d59b"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/collected/power.csv",
+      "bytes": 44681,
+      "sha256": "5267dbc19a71e4d48c62075ac0796152f5f72189570a97c47ab1cd40bdf90e8b"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/command_angles.csv",
+      "bytes": 141021,
+      "sha256": "d8cc12627adad6c994da683e48a1286e62869c39709bb907a82d810849e96609"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/evidence/full_motion_envelope.json",
+      "bytes": 10009,
+      "sha256": "bb874d4bfebe43e7f8ee56a22a9cba398d9b8b091a1b5d9425e45037f035062a"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/evidence/joint_calibration.json",
+      "bytes": 1163,
+      "sha256": "ac93744fb50b7414eb33b3c7609d18bd7422abd95bcdf6d016eaa854b1d0b85b"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/evidence/supply_and_stop.json",
+      "bytes": 3494,
+      "sha256": "1166dd83f298f00c7c6fbbb9d533c6ee0e4b3cb5f6f2c8513c5c87d1920dbbb0"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/execution.csv",
+      "bytes": 175,
+      "sha256": "b2ba28bc092a8dc232d0a8433d3617a252ad146c08b494807dfbbe87911ebaa8"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/manifest.json",
+      "bytes": 6209,
+      "sha256": "63526e1d1962da9dc3b8b3340348e7ae40810657706f76a0a7196d20035195f7"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/notes.json",
+      "bytes": 743,
+      "sha256": "555bc4e153e409c20d9a86d710bc7150ae6a34227b582155372a6fa8cc13b6a1"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/plan.json",
+      "bytes": 2684375,
+      "sha256": "03f939666415b497fab462289f6018fad1f389f1679106e5c94b99e5717c0fe0"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/release.json",
+      "bytes": 2883,
+      "sha256": "2a0067326fdd9300e19c2dc7cbeb1d99732d02a1f3a674f283600af77bfef29a"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/sources/tools/a55_batch/analysis.py",
+      "bytes": 19502,
+      "sha256": "0c98f822c2197eb1d8f7766ff3cd89df081b99a25f41472ab16f2c77ed0d18ca"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/sources/tools/a55_batch/batch.py",
+      "bytes": 35381,
+      "sha256": "0532063d190ba76c972e8f46ac33a99d0afa8fb0b57dbefffb3b121576d7e83a"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/a55_motion.py",
+      "bytes": 10394,
+      "sha256": "8d1ca8bc4c0b8886d01cc0d9880ea1bc9137d085fa02e42b7e276484642f0443"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/campaign.py",
+      "bytes": 10246,
+      "sha256": "329351841cadf37acfc1cf283a29a830d606505db6d471bacf97dddfb5ab06db"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/measure.py",
+      "bytes": 12369,
+      "sha256": "3ff1772a5b408c741066286885ce4fa0adfafaf5563bf4d3bb4fc40cefa77390"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/station.py",
+      "bytes": 12688,
+      "sha256": "7075374d54fa7d86464dfb14177f1c740f30c74350183d4a21eaac26f29245e3"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/回冲续研_20261203/feather_spline_motion.py",
+      "bytes": 4361,
+      "sha256": "0f81ce6abef6c776bcf1a1c0a1a63f62303aff660279528c132ba6b6aaaf592e"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/重构_几何中位_20261115/reference/kinematic_reference.json",
+      "bytes": 6018,
+      "sha256": "bc0776bfa7cc9f8187e1ddb3b5a8b1ba69b5c9920017d4b7ff29164b02f87797"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/sources/tools/a55_batch/plan_four_frequency.json",
+      "bytes": 2684375,
+      "sha256": "03f939666415b497fab462289f6018fad1f389f1679106e5c94b99e5717c0fe0"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/upload_intent.json",
+      "bytes": 148,
+      "sha256": "6f9120038f00d818a3cd11557a2df7fe4ad0460f359be613ad4bd7a55453406f"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/uploaded.json",
+      "bytes": 2903,
+      "sha256": "944398c6621e22a7da6508cd0cf6a33c67a1c6d0d80cfce9004d96ad59939e27"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/批次/wave.u16le",
+      "bytes": 16010,
+      "sha256": "c6f74ed3b52bdd3ba8fe8fe3f468ec1718c4e950f25fee832d153bcd1645f9f0"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_01/测力配置.json",
+      "bytes": 987,
+      "sha256": "0bb04444701596f1b0d58e08e9a036e8134eb3f4828bf6403ee6f8b2012e7127"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/USB测力标定.json",
+      "bytes": 1672,
+      "sha256": "b08978f32fb84e82da51a196820973d3924113eea861944d4e015e66afbf6219"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/USB采集/20261211_121013_e5670bfa/adc_payload.bin",
+      "bytes": 921376,
+      "sha256": "9273d95ff16f360cf226433287cc12e1d4001e202925f624051a0f59ade4e2d5"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/USB采集/20261211_121013_e5670bfa/metadata.json",
+      "bytes": 3049,
+      "sha256": "23836b9ab9e6481eb8dfeff5c1b1e96230caffa84bc873fff4c7e00fa96ffd9e"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/USB采集/20261211_121013_e5670bfa/samples.csv",
+      "bytes": 12983598,
+      "sha256": "861cea0d72f8d542b073812dbaee4b6e927a5e28821db47b00f8fc6317a5b02d"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/USB采集/20261211_121013_e5670bfa/transfers.jsonl",
+      "bytes": 7775425,
+      "sha256": "bc8d06d5ed1141703de4f52e83ec7fd4cfaf2eadd44eab8cd688b8c4ca01b8fb"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/USB采集/20261211_121013_e5670bfa/usb_transfers.bin",
+      "bytes": 1029236,
+      "sha256": "8fbd16c00af5b765b133e9f7c909f54a336543c20707724a283a5cbbdea4cfa3"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/after_status.json",
+      "bytes": 14838,
+      "sha256": "33d0820c8d711da6fe25d22d0ced43b41b60b17709c2f08dbca7a9b193123731"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/authorization.json",
+      "bytes": 319,
+      "sha256": "9e0221523a1d4a8f2ea174aa14c6d14ce55ec120f3ab79b5ede6beabee672005"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/before_status.json",
+      "bytes": 14801,
+      "sha256": "26f3dca24731beecdec363cbf9e2590715cdb47c907598b027046e5d1fdc756b"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/configured_status.json",
+      "bytes": 14790,
+      "sha256": "4e234b8c6f16a365ce06d3bb1483433e5802c3a2711297cf1eeb439134795791"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/force_before_arm.json",
+      "bytes": 245,
+      "sha256": "9e8d9a505668df831337d5184adcb6adebcc536ee730f8fa7b0ab16ae0e63689"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/force_stop_ack.json",
+      "bytes": 190,
+      "sha256": "4854d705f70b4aaa09438d8d368560c4fd6c2a323f6cd0891d8a6001dba8a89f"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/monitor_samples.json",
+      "bytes": 2219744,
+      "sha256": "fb8843792590aed476227638ea0823c91f9020b767d19d40e8aae1f0084086c3"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/power_mode_ack.json",
+      "bytes": 1289,
+      "sha256": "a944d9c0e591aec28d645e0186f9417a3f9fbd325add5b1632d2cd41d3671824"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/previous_archive_ack.json",
+      "bytes": 1022,
+      "sha256": "fbd445e828283b06ca600f480913d699cf9ca95243790c9a894b4c2a65e9bd87"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/previous_batch.json",
+      "bytes": 1020,
+      "sha256": "df9ad25b320f5b4f7933cbd612b7e9f415efccf97226d98b59ec163eddf67e83"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/pwm_frequency_ack.json",
+      "bytes": 1298,
+      "sha256": "cd8dc543edb3a9e676d6056480adcc368970846d92fa12fabd9b4441422ef3ac"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/snapshot.json",
+      "bytes": 8656,
+      "sha256": "27ad3a72e5ce66a28b1da51128e8867bc7b61d69acd8029bb706447b9bd9c2e2"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/stop_ack.json",
+      "bytes": 104,
+      "sha256": "c969e87e90854087abc127292dbd1a9b6edf91187f9db2f4e5792902d879bf46"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/terminal_batch.json",
+      "bytes": 2982,
+      "sha256": "551c4e959206bb0385d02b34bbd72965aaa182ea49a4d7f4c3ededf073cc9f23"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/watch.json",
+      "bytes": 50,
+      "sha256": "f2c2a9b988f06c272dcb7988d7d702939dc4a4b2d10a287b465849e49909e277"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/archive_ack.json",
+      "bytes": 1014,
+      "sha256": "8e3ff6833e9e9f1661293e1bf6c2aa1a7b2bfd625b469ea77ae48713dac45ab6"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/arm_ack.json",
+      "bytes": 954,
+      "sha256": "26cd7287b40be8935ec495a84989b4944f0dac6b912e2ab3ac4d3e637406805f"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/arm_clock.json",
+      "bytes": 701,
+      "sha256": "572ece3528963bb84269c56bcf7f992d9bd7838862f07005e086d0ea6946fa4d"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/arm_intent.json",
+      "bytes": 184,
+      "sha256": "e74492cc5e75c45ef13d3b60b8db430b8cb87aacbfdd08ab6add29da6a9f373e"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/board_snapshot.json",
+      "bytes": 8656,
+      "sha256": "27ad3a72e5ce66a28b1da51128e8867bc7b61d69acd8029bb706447b9bd9c2e2"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/collected/board.json",
+      "bytes": 2982,
+      "sha256": "f65c139d4d7fc71a07e55da6cc7311beeb71d80b5f0042ba9c8dd5c72e441485"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/collected/events.csv",
+      "bytes": 400,
+      "sha256": "23617d8a1af9a31973edb8090f6191503d9a31c212d5b69e9dc75d464c36e319"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/collected/frames.csv",
+      "bytes": 59253,
+      "sha256": "b759b78befdea981864da3ca43a3881b1926fc3283ac49f23855663073755af8"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/collected/imu.csv",
+      "bytes": 51136,
+      "sha256": "d692c280a3885e6cc8640e80892610b087efa0374e25d6b5534c815086042aed"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/collected/manifest.json",
+      "bytes": 494,
+      "sha256": "4981a91c258734cd0fda01d19e96ecfe3e3a350ce2664dc028ee1a0ee214e3d3"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/collected/power.csv",
+      "bytes": 77355,
+      "sha256": "85f7c0fc26bbc194918bc320e842e51f7079f947d761b999eb2305245ce540da"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/command_angles.csv",
+      "bytes": 141021,
+      "sha256": "d8cc12627adad6c994da683e48a1286e62869c39709bb907a82d810849e96609"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/evidence/full_motion_envelope.json",
+      "bytes": 10009,
+      "sha256": "bb874d4bfebe43e7f8ee56a22a9cba398d9b8b091a1b5d9425e45037f035062a"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/evidence/joint_calibration.json",
+      "bytes": 1163,
+      "sha256": "ac93744fb50b7414eb33b3c7609d18bd7422abd95bcdf6d016eaa854b1d0b85b"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/evidence/supply_and_stop.json",
+      "bytes": 3494,
+      "sha256": "1166dd83f298f00c7c6fbbb9d533c6ee0e4b3cb5f6f2c8513c5c87d1920dbbb0"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/execution.csv",
+      "bytes": 175,
+      "sha256": "b2ba28bc092a8dc232d0a8433d3617a252ad146c08b494807dfbbe87911ebaa8"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/manifest.json",
+      "bytes": 6209,
+      "sha256": "ceddf0ce5fa3e898a800594847e5379de7709fac249e0b14f5128cf6a4352d14"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/notes.json",
+      "bytes": 743,
+      "sha256": "555bc4e153e409c20d9a86d710bc7150ae6a34227b582155372a6fa8cc13b6a1"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/plan.json",
+      "bytes": 2684375,
+      "sha256": "03f939666415b497fab462289f6018fad1f389f1679106e5c94b99e5717c0fe0"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/release.json",
+      "bytes": 2883,
+      "sha256": "2a0067326fdd9300e19c2dc7cbeb1d99732d02a1f3a674f283600af77bfef29a"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/sources/tools/a55_batch/analysis.py",
+      "bytes": 19502,
+      "sha256": "0c98f822c2197eb1d8f7766ff3cd89df081b99a25f41472ab16f2c77ed0d18ca"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/sources/tools/a55_batch/batch.py",
+      "bytes": 35381,
+      "sha256": "0532063d190ba76c972e8f46ac33a99d0afa8fb0b57dbefffb3b121576d7e83a"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/a55_motion.py",
+      "bytes": 10394,
+      "sha256": "8d1ca8bc4c0b8886d01cc0d9880ea1bc9137d085fa02e42b7e276484642f0443"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/campaign.py",
+      "bytes": 10246,
+      "sha256": "329351841cadf37acfc1cf283a29a830d606505db6d471bacf97dddfb5ab06db"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/measure.py",
+      "bytes": 12369,
+      "sha256": "3ff1772a5b408c741066286885ce4fa0adfafaf5563bf4d3bb4fc40cefa77390"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/station.py",
+      "bytes": 12688,
+      "sha256": "7075374d54fa7d86464dfb14177f1c740f30c74350183d4a21eaac26f29245e3"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/回冲续研_20261203/feather_spline_motion.py",
+      "bytes": 4361,
+      "sha256": "0f81ce6abef6c776bcf1a1c0a1a63f62303aff660279528c132ba6b6aaaf592e"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/重构_几何中位_20261115/reference/kinematic_reference.json",
+      "bytes": 6018,
+      "sha256": "bc0776bfa7cc9f8187e1ddb3b5a8b1ba69b5c9920017d4b7ff29164b02f87797"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/sources/tools/a55_batch/plan_four_frequency.json",
+      "bytes": 2684375,
+      "sha256": "03f939666415b497fab462289f6018fad1f389f1679106e5c94b99e5717c0fe0"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/upload_intent.json",
+      "bytes": 147,
+      "sha256": "229a3a98c80c2b6860a0fb06bc4b267befc52dae06ad77c34f184e329eeb14ab"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/uploaded.json",
+      "bytes": 2900,
+      "sha256": "2b3105b0c14cad2b815a65d76b618a38bb81636888eeffd34c3786a02d2e5130"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/wave.u16le",
+      "bytes": 16010,
+      "sha256": "c6f74ed3b52bdd3ba8fe8fe3f468ec1718c4e950f25fee832d153bcd1645f9f0"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/整理/批次索引.csv",
+      "bytes": 336,
+      "sha256": "a8689796bf1e146e0d2d148da57a3a37926f97503007105e062df5669155bf62"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/批次/整理/汇总.json",
+      "bytes": 5650,
+      "sha256": "0c19b33338363b32c8141c4655701c0119fc82103381267aa5dada336c9f8c9e"
+    },
+    {
+      "path": "runs/DRY_SYNC_20261211_02/测力配置.json",
+      "bytes": 987,
+      "sha256": "0bb04444701596f1b0d58e08e9a036e8134eb3f4828bf6403ee6f8b2012e7127"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_01/before_status.json",
+      "bytes": 14802,
+      "sha256": "b0745ac720a3ae8e63e8c4a604043196eb834f7fe0baa2b8039e0db286c5cd3b"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_01/previous_archive_ack.json",
+      "bytes": 1022,
+      "sha256": "26e23e87cab617c8fabc436ff872c8fbc4bc6938efbe9e114fd5e384625dbf06"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_01/previous_batch.json",
+      "bytes": 1020,
+      "sha256": "5d72b3a81a409391c3d169b5a96734733f6804a2b577f11ad0b701b5c6519a1d"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/USB测力标定.json",
+      "bytes": 1672,
+      "sha256": "b08978f32fb84e82da51a196820973d3924113eea861944d4e015e66afbf6219"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/USB采集/20261211_115808_ad7be6ad/adc_payload.bin",
+      "bytes": 765824,
+      "sha256": "1dd801081d1876628b3203d7ad5536bef22a09703238fdda1219e31d14a166a7"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/USB采集/20261211_115808_ad7be6ad/metadata.json",
+      "bytes": 3048,
+      "sha256": "b839103845817f7e724eddd41586f9cb0cdfa7092a9d0b64d9d9e57c7258fc39"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/USB采集/20261211_115808_ad7be6ad/samples.csv",
+      "bytes": 10786426,
+      "sha256": "de4affbe1e53c72fafba525711184abcb2af3f132eda074e39c80c6721f5b723"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/USB采集/20261211_115808_ad7be6ad/transfers.jsonl",
+      "bytes": 6833975,
+      "sha256": "d049a8b34f3fbaab3dc13151c2ef5c2b6aa2383f4f54b672d3704dc24db9fc63"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/USB采集/20261211_115808_ad7be6ad/usb_transfers.bin",
+      "bytes": 860654,
+      "sha256": "55b8ad4ec04f7207f829f26c9852c3c5202688d9a1186d206182a448984263f7"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/after_status.json",
+      "bytes": 14855,
+      "sha256": "a76b2a8884af9efa8f36bd80a2eccef5487b82f72830eb40ed8f49586ed0fd27"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/authorization.json",
+      "bytes": 331,
+      "sha256": "dee57cf0974c7d910afa73bc66cff24ca466cb0d8272d3c5eb92f165eb8004c9"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/before_status.json",
+      "bytes": 14793,
+      "sha256": "9cbcb1771772c5cf0e5061f72d2db21d81b325043d7229cb346d726bef71ee97"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/configured_status.json",
+      "bytes": 14757,
+      "sha256": "4c06c99f20f7dc3505eb9e059d22f1028b7bde358a48c418bee6b9eba2608858"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/monitor_samples.json",
+      "bytes": 661182,
+      "sha256": "6f62d64d3afc1b571990c205033834b84197ee553c2a327d0451db49d87d63f3"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/power_mode_ack.json",
+      "bytes": 1292,
+      "sha256": "bb459b361065fcaf26e164e68f320fe8bde5f593a1f5d3b849f29ae725d6ddb9"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/previous_batch.json",
+      "bytes": 1022,
+      "sha256": "160011dc7e6b8b629bb6411afc2bd7c2a5f9747b8a83690fac6a08cd57f7d94d"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/pwm_frequency_ack.json",
+      "bytes": 1301,
+      "sha256": "fe665277b9415990c270c0d9a9c246f2afa947a846f35f5f724dbd8ea36bc50d"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/snapshot.json",
+      "bytes": 8669,
+      "sha256": "8cc5a0a78f48e3ce32807f3f2342b42a4a41564f3fd2fbbda36e7b2f9e084143"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/stop_ack.json",
+      "bytes": 104,
+      "sha256": "c969e87e90854087abc127292dbd1a9b6edf91187f9db2f4e5792902d879bf46"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/terminal_batch.json",
+      "bytes": 3157,
+      "sha256": "bf9a6556965a11d19f0a7b17349d2c4f51aebe2b02a641f7771846bd248fadbe"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/watch.json",
+      "bytes": 50,
+      "sha256": "67cb04450c4b6fb20213b25a43e3bed3ed54eb990e3d37ed97ac2b834ea4a27b"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/archive_ack.json",
+      "bytes": 1016,
+      "sha256": "d7c064481377b84750211149c9fd71f2ed06b9362a130fa5cb5c2281c596c91b"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/arm_ack.json",
+      "bytes": 956,
+      "sha256": "49bc9c69e31eca86b9f9c3f51398bb52d5ea073b6388dc8529034b4042b73ef6"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/arm_clock.json",
+      "bytes": 474,
+      "sha256": "5fd1fe72aaa24e094589eaaebe1804c3bb123002c6a0a0fd94852926550f7a9b"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/arm_intent.json",
+      "bytes": 185,
+      "sha256": "e6433abc1b4364ba158edcb5e51486166a666dec4bde8b7c58c260c6fbbfe822"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/board_snapshot.json",
+      "bytes": 8669,
+      "sha256": "8cc5a0a78f48e3ce32807f3f2342b42a4a41564f3fd2fbbda36e7b2f9e084143"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/collected/board.json",
+      "bytes": 3157,
+      "sha256": "ee7dff3c6e224ff21b3197dbd05095eb1e93b2bd3ff709d91a7fad433baccdbd"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/collected/events.csv",
+      "bytes": 678,
+      "sha256": "49be0a1e4c6812a2fd3b84591eae542320fe97a855d0b4465ae9a2aba61d691b"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/collected/frames.csv",
+      "bytes": 136166,
+      "sha256": "b32889336b3610ba25a5d1ecf66041a5a764c268292ba31993c073c6a7afa37a"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/collected/imu.csv",
+      "bytes": 91929,
+      "sha256": "1c488a4ef4bd74af2a84ffd3e80e6129cb6fe111e03251426451cd38cf0c1a64"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/collected/manifest.json",
+      "bytes": 494,
+      "sha256": "e4fd501d87e4d78a46e6fbefae403bb0312401086ad5cfe4da01d3fc2d91d717"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/collected/power.csv",
+      "bytes": 134457,
+      "sha256": "8d2e564e1e3246d5d8079b7a94f8e81b5f01e902bcbb2ab23c3bf41456ce0bfe"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/command_angles.csv",
+      "bytes": 318594,
+      "sha256": "c36ceec13e027419be478a0dc2302993f47e3721c0dbed99be9eb32b182fa619"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/evidence/full_motion_envelope.json",
+      "bytes": 10009,
+      "sha256": "bb874d4bfebe43e7f8ee56a22a9cba398d9b8b091a1b5d9425e45037f035062a"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/evidence/joint_calibration.json",
+      "bytes": 1163,
+      "sha256": "ac93744fb50b7414eb33b3c7609d18bd7422abd95bcdf6d016eaa854b1d0b85b"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/evidence/supply_and_stop.json",
+      "bytes": 3494,
+      "sha256": "1166dd83f298f00c7c6fbbb9d533c6ee0e4b3cb5f6f2c8513c5c87d1920dbbb0"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/execution.csv",
+      "bytes": 254,
+      "sha256": "0925a42b64fc03e6c2cf51e319ef812539124b9fa62047e912449de9016b0965"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/manifest.json",
+      "bytes": 7644,
+      "sha256": "e9104dc236146df99bcd52eb2aa57f8c215ac340ba9e0c36a29999e5c21c28e5"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/notes.json",
+      "bytes": 743,
+      "sha256": "555bc4e153e409c20d9a86d710bc7150ae6a34227b582155372a6fa8cc13b6a1"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/plan.json",
+      "bytes": 2684375,
+      "sha256": "03f939666415b497fab462289f6018fad1f389f1679106e5c94b99e5717c0fe0"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/release.json",
+      "bytes": 2897,
+      "sha256": "ba7f6042b8117cf88af639bc6df476c3eccf736408caee99ae2959fc4c9dfa81"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/sources/tools/a55_batch/analysis.py",
+      "bytes": 19502,
+      "sha256": "0c98f822c2197eb1d8f7766ff3cd89df081b99a25f41472ab16f2c77ed0d18ca"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/sources/tools/a55_batch/batch.py",
+      "bytes": 35381,
+      "sha256": "0532063d190ba76c972e8f46ac33a99d0afa8fb0b57dbefffb3b121576d7e83a"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/a55_motion.py",
+      "bytes": 10394,
+      "sha256": "8d1ca8bc4c0b8886d01cc0d9880ea1bc9137d085fa02e42b7e276484642f0443"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/campaign.py",
+      "bytes": 10246,
+      "sha256": "329351841cadf37acfc1cf283a29a830d606505db6d471bacf97dddfb5ab06db"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/measure.py",
+      "bytes": 12369,
+      "sha256": "3ff1772a5b408c741066286885ce4fa0adfafaf5563bf4d3bb4fc40cefa77390"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/station.py",
+      "bytes": 12688,
+      "sha256": "7075374d54fa7d86464dfb14177f1c740f30c74350183d4a21eaac26f29245e3"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/回冲续研_20261203/feather_spline_motion.py",
+      "bytes": 4361,
+      "sha256": "0f81ce6abef6c776bcf1a1c0a1a63f62303aff660279528c132ba6b6aaaf592e"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/重构_几何中位_20261115/reference/kinematic_reference.json",
+      "bytes": 6018,
+      "sha256": "bc0776bfa7cc9f8187e1ddb3b5a8b1ba69b5c9920017d4b7ff29164b02f87797"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/sources/tools/a55_batch/plan_four_frequency.json",
+      "bytes": 2684375,
+      "sha256": "03f939666415b497fab462289f6018fad1f389f1679106e5c94b99e5717c0fe0"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/upload_intent.json",
+      "bytes": 148,
+      "sha256": "9d351fd41750e9e124ad944832964fab00fc260bec999c8b6751a52d8ad1d7f7"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/uploaded.json",
+      "bytes": 3044,
+      "sha256": "5c3c69ec23011a3f8c39300dbd5b145844a630c88856e7cd57b33a9c15823282"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/批次/wave.u16le",
+      "bytes": 36020,
+      "sha256": "39d115841cb6789fd3b0fcd983052a2307515b8f5adae18ab15cd1764d75f73c"
+    },
+    {
+      "path": "runs/DRY_TWO_20261211_02/测力配置.json",
+      "bytes": 987,
+      "sha256": "0bb04444701596f1b0d58e08e9a036e8134eb3f4828bf6403ee6f8b2012e7127"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/USB测力标定.json",
+      "bytes": 1672,
+      "sha256": "b08978f32fb84e82da51a196820973d3924113eea861944d4e015e66afbf6219"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/USB采集/20261211_123254_1e08197e/adc_payload.bin",
+      "bytes": 1931504,
+      "sha256": "a480b6e5c2d2cac80cc8f260b6c658370976bd92e52f4f5ba5882bb6201f7dbd"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/USB采集/20261211_123254_1e08197e/metadata.json",
+      "bytes": 3051,
+      "sha256": "f7cb0805353f32bf8b119863ded4f9be8b17789a89c391ca8a76269f84e6211d"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/USB采集/20261211_123254_1e08197e/samples.csv",
+      "bytes": 27313823,
+      "sha256": "bf1c1e6b0b0245700d863c4f507e178d5a9f6b93ed30d02609e4721817c4a153"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/USB采集/20261211_123254_1e08197e/transfers.jsonl",
+      "bytes": 16730207,
+      "sha256": "60b96c9da230b702da67d972cf71b7819ebcdeb303221031fd800b7ec08e989e"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/USB采集/20261211_123254_1e08197e/usb_transfers.bin",
+      "bytes": 2162058,
+      "sha256": "4297e27edf22a49c1914d67c08498a6841cec5817de388111072b6969814bae5"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/after_status.json",
+      "bytes": 14849,
+      "sha256": "4a9c7d58f91d7fcff76b0847a65210d5e1953c15f439c816fbd1c9ea265985be"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/authorization.json",
+      "bytes": 355,
+      "sha256": "0270092f06c3234be2d25c0025ccc8ef903d58487724725ae0a9c242129bd7b7"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/before_status.json",
+      "bytes": 14867,
+      "sha256": "17b5f52041baea151cba91aac54b61a952732774fd5c95fc975ce2743ffc0f26"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/configured_status.json",
+      "bytes": 14863,
+      "sha256": "345c14502afbe975b534e4765ca921ccfcae07b2d3d62a130baf196eb975a2e9"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/force_before_arm.json",
+      "bytes": 253,
+      "sha256": "eae02d9e109f72ebba8cddd05457ef5b7ce553aab53c77d46d139f8cf9bc84d6"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/force_stop_ack.json",
+      "bytes": 195,
+      "sha256": "2033478b0497085de29f47197bd30933ae2736851158e0f921c7ff9016b31206"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/monitor_samples.json",
+      "bytes": 6409575,
+      "sha256": "036986d5aabe7a8b75a40d6b6411c7bbda174fee2f86273306ac3255d4cf7e36"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/power_mode_ack.json",
+      "bytes": 1295,
+      "sha256": "3c589eb249a1f325bb9b75e146b040c674deab91f970ae470691b38d51007105"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/previous_archive_ack.json",
+      "bytes": 1014,
+      "sha256": "8e3ff6833e9e9f1661293e1bf6c2aa1a7b2bfd625b469ea77ae48713dac45ab6"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/previous_batch.json",
+      "bytes": 2982,
+      "sha256": "f65c139d4d7fc71a07e55da6cc7311beeb71d80b5f0042ba9c8dd5c72e441485"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/pwm_frequency_ack.json",
+      "bytes": 1304,
+      "sha256": "d24ca289d92852eb07268c269acc4d6e31c890396cc04384f246ab7b77b7845e"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/snapshot.json",
+      "bytes": 8694,
+      "sha256": "ea28ce3fb3bfbe98ab14004f72a4141146da73f40fe62b8ce74921bd3d917952"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/stop_ack.json",
+      "bytes": 104,
+      "sha256": "c969e87e90854087abc127292dbd1a9b6edf91187f9db2f4e5792902d879bf46"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/terminal_batch.json",
+      "bytes": 3509,
+      "sha256": "8cbae16247a903fb1ecd167bc8f63bd4da3fe5465fbaf2db0103ea0f321f7916"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/watch.json",
+      "bytes": 50,
+      "sha256": "5b3c0897e5262a1ecaa638176e13c675476f71fd8b9c8aa88fa8d4fe801fe8a8"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/archive_ack.json",
+      "bytes": 1015,
+      "sha256": "7a5103247d6b915fc2c983c529a80e01a529b18e91f3b3ef498cc844e81d013f"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/arm_ack.json",
+      "bytes": 956,
+      "sha256": "27e79485d4ffb5727dad656275bcce1234a76a3d24ec618645fbffe3e1285d57"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/arm_clock.json",
+      "bytes": 708,
+      "sha256": "1e1944217a4995f05f8dee9a507b23ba96fd668aa21bf1cefc588c52c5a9b731"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/arm_intent.json",
+      "bytes": 184,
+      "sha256": "db727ac568342cb05ca5a2b276cc6272b6556b9245ff8b5d73202a2fb053bb8e"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/board_snapshot.json",
+      "bytes": 8694,
+      "sha256": "ea28ce3fb3bfbe98ab14004f72a4141146da73f40fe62b8ce74921bd3d917952"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/collected/board.json",
+      "bytes": 3509,
+      "sha256": "03fcb89970e7ff0e48d3f32654f841b10303ddf5aedc18f0459dcb0dc95144bf"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/collected/events.csv",
+      "bytes": 1243,
+      "sha256": "acb4ade28ef95630e268239fc78e70c89bdae46236b2411e17f9b69cec447935"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/collected/frames.csv",
+      "bytes": 245576,
+      "sha256": "288d6014da3c1245243510516d3356b3f5cc3ed9f03907804ffadeab19ac1bcd"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/collected/imu.csv",
+      "bytes": 155317,
+      "sha256": "88c9c475800c8b9339b7db4b0187360c2ac47d0b07fca8ac5428d9a9e2a0894b"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/collected/manifest.json",
+      "bytes": 494,
+      "sha256": "a9d64b38e578a655f90920e33d6ba27cb775139f2778344c19c316dec27ce5db"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/collected/power.csv",
+      "bytes": 232114,
+      "sha256": "067b92ac64fea06d283cc7b21f690988116980155dcaeb6a051ff962f09a9e5a"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/command_angles.csv",
+      "bytes": 567603,
+      "sha256": "ca01c1bcf8051dee31be88d0967c4c3f77339ce95de9444945cf1d5345e2bab7"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/evidence/full_motion_envelope.json",
+      "bytes": 10009,
+      "sha256": "bb874d4bfebe43e7f8ee56a22a9cba398d9b8b091a1b5d9425e45037f035062a"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/evidence/joint_calibration.json",
+      "bytes": 1163,
+      "sha256": "ac93744fb50b7414eb33b3c7609d18bd7422abd95bcdf6d016eaa854b1d0b85b"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/evidence/supply_and_stop.json",
+      "bytes": 3494,
+      "sha256": "1166dd83f298f00c7c6fbbb9d533c6ee0e4b3cb5f6f2c8513c5c87d1920dbbb0"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/execution.csv",
+      "bytes": 455,
+      "sha256": "76fee81ea8721936d7c061b870cd2f93c91a8cd8dc7ffcd91e690e6861ed8c37"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/manifest.json",
+      "bytes": 10675,
+      "sha256": "b1c0a0584290e7b17279c37a6652b1eb7fccda6a2791567477555a8df89d4f40"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/notes.json",
+      "bytes": 743,
+      "sha256": "555bc4e153e409c20d9a86d710bc7150ae6a34227b582155372a6fa8cc13b6a1"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/plan.json",
+      "bytes": 2697125,
+      "sha256": "88bcc1c7d49cf0be370c2dcfeda6e33d84d37a4a81dbf852bb1347767aef1cee"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/release.json",
+      "bytes": 2925,
+      "sha256": "672aecd23c4bc24398ef35206e1a8ef4a2da068ec519ba476d5718e63b7bc683"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/sources/tools/a55_batch/analysis.py",
+      "bytes": 20140,
+      "sha256": "a0e8b37edb81a574fed07dca4c65c79781b855ab7e8377f599c6354378ac7a09"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/sources/tools/a55_batch/batch.py",
+      "bytes": 38735,
+      "sha256": "4ad1a61e76963885efc7dec17f2610d0fe94e196b93373856499e0bcd88011f1"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/a55_motion.py",
+      "bytes": 10394,
+      "sha256": "8d1ca8bc4c0b8886d01cc0d9880ea1bc9137d085fa02e42b7e276484642f0443"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/campaign.py",
+      "bytes": 10246,
+      "sha256": "329351841cadf37acfc1cf283a29a830d606505db6d471bacf97dddfb5ab06db"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/measure.py",
+      "bytes": 12369,
+      "sha256": "3ff1772a5b408c741066286885ce4fa0adfafaf5563bf4d3bb4fc40cefa77390"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/台架步态实验_20261204/九鳍离线台架/station.py",
+      "bytes": 12688,
+      "sha256": "7075374d54fa7d86464dfb14177f1c740f30c74350183d4a21eaac26f29245e3"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/回冲续研_20261203/feather_spline_motion.py",
+      "bytes": 4361,
+      "sha256": "0f81ce6abef6c776bcf1a1c0a1a63f62303aff660279528c132ba6b6aaaf592e"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/sources/tools/a55_batch/frozen/步态控制总控_20261115/重构_几何中位_20261115/reference/kinematic_reference.json",
+      "bytes": 6018,
+      "sha256": "bc0776bfa7cc9f8187e1ddb3b5a8b1ba69b5c9920017d4b7ff29164b02f87797"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/sources/tools/a55_batch/plan_four_frequency_vertical_auxiliary.json",
+      "bytes": 2697125,
+      "sha256": "88bcc1c7d49cf0be370c2dcfeda6e33d84d37a4a81dbf852bb1347767aef1cee"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/upload_intent.json",
+      "bytes": 147,
+      "sha256": "8cadb5ce1c5b74c91ddcfb9a0f45899615653e2ede52da1bf8a747fa65176506"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/uploaded.json",
+      "bytes": 3331,
+      "sha256": "2824b0d76e412ae98b7198ded811790d8e2ed75bc4409ed0e7c95aa277e23580"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/wave.u16le",
+      "bytes": 64040,
+      "sha256": "1d11531b2de9105a37526be394d900e5fc4d60c71c0392ba21a1913cec728471"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/整理/批次索引.csv",
+      "bytes": 763,
+      "sha256": "43d0a0c5671230a8a34282cf41c4f5024268cbceb04547d334abe526368574b1"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/批次/整理/汇总.json",
+      "bytes": 5677,
+      "sha256": "255636d0d6c4f9c188b85470232a2859e3a35423b030684397790392cc9973b4"
+    },
+    {
+      "path": "runs/DRY_VERTICAL_20261211_01/测力配置.json",
+      "bytes": 987,
+      "sha256": "0bb04444701596f1b0d58e08e9a036e8134eb3f4828bf6403ee6f8b2012e7127"
+    },
+    {
+      "path": "三维力现场记录与实验总索引.xlsx",
+      "bytes": 22726,
+      "sha256": "5d5a660c3e1cdf42a6e088dbabfba91eea2fa24facc6bdc3b5010753c6fca087"
+    },
+    {
+      "path": "实机读取/DAQ6606_20261210_115543/adc_payload.bin",
+      "bytes": 63984,
+      "sha256": "f33f67f4c9881c646f1fef7a0b95523b2ee5ed5e08aa9f0f66302ef6ab6a4271"
+    },
+    {
+      "path": "实机读取/DAQ6606_20261210_115543/adc_voltage.csv",
+      "bytes": 681950,
+      "sha256": "36e43ce3fc5eade5b229eb0d0c91db387049499aafc9d0ea4c9b7e29a37fee87"
+    },
+    {
+      "path": "实机读取/DAQ6606_20261210_115543/metadata.json",
+      "bytes": 1538,
+      "sha256": "f336be4df0d0657dc8f464fbaf716f00d2104ee18c9438b57fb1bedd24e9a5be"
+    },
+    {
+      "path": "实机读取/DAQ6606_20261210_115543/transfers.json",
+      "bytes": 626200,
+      "sha256": "215137714f36cdccc9caa91279408313cdae89af9668a977e5e6ec14c74e2171"
+    },
+    {
+      "path": "实机读取/DAQ6606_20261210_115543/usb_transfers.bin",
+      "bytes": 71982,
+      "sha256": "a2a4c8f604140bf199e1a52114d2d50c4a3a2e891c3adb046f615b3d62ccc87d"
+    },
+    {
+      "path": "验收/C027_fix_short_20261211/archive_ack.json",
+      "bytes": 1016,
+      "sha256": "4723f3fc585dc16ff10e3c4520a3d5c1abca64b79a52635fc2d984504004d577"
+    },
+    {
+      "path": "验收/C027_fix_short_20261211/arm_ack.json",
+      "bytes": 956,
+      "sha256": "24a04e37b1ba2edb5f233b0310f33bac4d519517543d0459c1ee389c2b065c13"
+    },
+    {
+      "path": "验收/C027_fix_short_20261211/collected/board.json",
+      "bytes": 2985,
+      "sha256": "cb1076a7da4a718dc5f720865e85a6303e626addb3f7cb904276915d191b2d5a"
+    },
+    {
+      "path": "验收/C027_fix_short_20261211/collected/events.csv",
+      "bytes": 400,
+      "sha256": "0a2dec4355199c0b58d4e5a2e2e62e3cd6edb496f67536dd95dad9546fe12e7a"
+    },
+    {
+      "path": "验收/C027_fix_short_20261211/collected/frames.csv",
+      "bytes": 58698,
+      "sha256": "a210abedbd77896f242ac06df3b29c8d5b1cc933e28dd9277031b3e1c8f4c046"
+    },
+    {
+      "path": "验收/C027_fix_short_20261211/collected/imu.csv",
+      "bytes": 54856,
+      "sha256": "14794f2b78bae70e9bc1215593f2fb87a59a98ba8e274237ac98def4871f12e9"
+    },
+    {
+      "path": "验收/C027_fix_short_20261211/collected/manifest.json",
+      "bytes": 494,
+      "sha256": "683c2c532eef9eccaeca243946a10f6d4eb30207cf235b576800c35a71e251cd"
+    },
+    {
+      "path": "验收/C027_fix_short_20261211/collected/power.csv",
+      "bytes": 77740,
+      "sha256": "15f2040e2decbc8eb7001bde92f0bb7aa0b254e2a0bd1ced80c04238f071ab41"
+    },
+    {
+      "path": "验收/C027_fix_short_20261211/manifest.json",
+      "bytes": 6389,
+      "sha256": "9a4fea5e3560f804af6b880710c5a5b0a5cb5d30b6c9d2f9b50dbb2f24b2decb"
+    },
+    {
+      "path": "验收/C027_fix_short_20261211/plan.json",
+      "bytes": 2697125,
+      "sha256": "88bcc1c7d49cf0be370c2dcfeda6e33d84d37a4a81dbf852bb1347767aef1cee"
+    },
+    {
+      "path": "验收/C027_fix_short_20261211/release.json",
+      "bytes": 2694,
+      "sha256": "af1d7991738bdb2a1a05a6f3ed8e8aebaff75ada6764c1e3168bbeb91d2fb932"
+    },
+    {
+      "path": "验收/C027_fix_short_20261211/uploaded.json",
+      "bytes": 2903,
+      "sha256": "72f71ba5b6be1d48a1fdfb513ee44f305f1490d768340d8677636597b6bb766d"
+    },
+    {
+      "path": "验收/C027_fix_short_20261211/wave.u16le",
+      "bytes": 16010,
+      "sha256": "09139e14734085df14902a0d0521834b89fd479974798c9c2e8f254657108e3c"
+    },
+    {
+      "path": "验收/OTA_C027_countdown_fix_20261211.json",
+      "bytes": 1328,
+      "sha256": "310b0bf5f4146a8541c650abcabe67fb3ca3ccb7ba8bd6abab384a5816d334ac"
+    },
+    {
+      "path": "验收/OTA_C027_fix_20261211.json",
+      "bytes": 1328,
+      "sha256": "7ac98be6e355bf6ec1c81f620c9716a005b84a2bff3bfd3e3b818b75d6262fb7"
+    },
+    {
+      "path": "验收/OTA_timing_fix_20261211.json",
+      "bytes": 1369,
+      "sha256": "0c93e6aa7ec69cfdfa4990eca0aa3090bf9b5b482c2d2d4aa5ece9ebe5e35f7a"
+    },
+    {
+      "path": "验收/USB读取核验.json",
+      "bytes": 1068,
+      "sha256": "0f5eda0dd903733c3edb4a979a0c2ab4e636ae7064251ec33fde5da864a807bf"
+    },
+    {
+      "path": "验收/a55-replay-timing.patch",
+      "bytes": 5779,
+      "sha256": "340cc3d78aed6d62c3d7db255ab2b027d28912f694725bf06a59068b7c8462b2"
+    },
+    {
+      "path": "验收/firmware-bench-63f9b9c.bin",
+      "bytes": 1322288,
+      "sha256": "391c803226f10ec08dbae07cc01388a10d0cc37a33d362a826aa0d695b190c0c"
+    },
+    {
+      "path": "验收/power-race-87groups-200hz.txt",
+      "bytes": 419,
+      "sha256": "9b0c1a270d7d1573ce5b87a89128e6a4ac226f552bad558aa8bd3c0bd71c3f02"
+    },
+    {
+      "path": "验收/power-race-after-fix.txt",
+      "bytes": 418,
+      "sha256": "8d915ca4783530fc3cb1822b07f1b6a8ac00bbce6bba974056db09e703d94886"
+    },
+    {
+      "path": "验收/power-race-before-fix.txt",
+      "bytes": 250,
+      "sha256": "548f51a45d3ba4266993b64e9349baf4375dab212a740e518f70a5de5d98b910"
+    },
+    {
+      "path": "验收/监控手机_合成演示.png",
+      "bytes": 97908,
+      "sha256": "0e3153ae3cf46dfde7aa23ef0214e1730da53552cf2760688a27523f45434af6"
+    },
+    {
+      "path": "验收/监控桌面_模拟追加.png",
+      "bytes": 123641,
+      "sha256": "65cc25031c1476e515c0582c38bf71aa6bf98c8b271abd0439650f6172742f85"
+    }
+  ]
+}
