@@ -24,18 +24,20 @@
 #endif
 
 /* Return 1 for the next frame, 0 while holding the previous frame, and -1
- * for invalid time/configuration or a missed frame. UINT32_MAX means no
- * frame has been emitted. The first successful write is frame zero. */
+ * for invalid time/configuration or more than one overdue frame. A single
+ * overdue frame is emitted in sequence and its actual write time is traced.
+ * UINT32_MAX means no frame has been emitted. */
 int fin_bench_replay_index(uint64_t first_us,uint64_t now_us,uint32_t dt_ms,
                            uint32_t count,uint32_t last_index,uint32_t *index){
     if(!index || (dt_ms!=5 && dt_ms!=10 && dt_ms!=20) || !count ||
        now_us<first_us)return -1;
     uint64_t due=(now_us-first_us)/((uint64_t)dt_ms*1000U);
-    if(due>=count)return -1;
+    if(due>count)return -1;
     if(last_index==UINT32_MAX){if(due)return -1;*index=0;return 1;}
-    if(last_index>=count || due<last_index || due>(uint64_t)last_index+1)return -1;
+    if(last_index>=count || due<last_index || due>(uint64_t)last_index+2)return -1;
     if(due==last_index)return 0;
-    *index=(uint32_t)due;return 1;
+    if(last_index==count-1)return -1;
+    *index=last_index+1;return 1;
 }
 
 enum { EMPTY, DELAY, RUN, POSTZERO, COMPLETE, FAILED, ARCHIVED };

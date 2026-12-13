@@ -1,0 +1,91 @@
+{
+  "schema": "force_calibration_check_v1",
+  "date": "2026-12-11",
+  "operator_reported": {
+    "sensor_range_n": 2.0,
+    "sensor_label_sensitivity_mv_per_n": 0.14725,
+    "extreme_near_range_calibrated": true
+  },
+  "runtime_calibration": {
+    "sensitivity_mN_per_V": 393.001691,
+    "channels": [1, 2, 3],
+    "axis_signs": {
+      "Fx": 1,
+      "Fy": 1,
+      "Fz": -1
+    },
+    "tare_applied_in_recorder": false,
+    "source": "用户于2026-12-10提供的系统链路标定，2026-12-11 单点复核"
+  },
+  "raw_recording": {
+    "session": "A55_WRIST_7MM_20261211",
+    "relative_path": "runs/A55_WRIST_7MM_20261211/USB采集/20261211_162224_2f90d41d",
+    "samples": 835633,
+    "nominal_rate_hz": 1000,
+    "daq_range_v": [-10.0, 10.0]
+  },
+  "baseline": {
+    "window_s": [313.799, 328.799],
+    "samples": 15000,
+    "mean_v": {
+      "CH1": 0.99508569,
+      "CH2": -0.75404159,
+      "CH3": -6.75533150
+    },
+    "mean_force_untared_n": {
+      "Fx": 0.39107036,
+      "Fy": -0.29633962,
+      "Fz": 2.65485670
+    },
+    "sd_mN": {
+      "Fx": 1.68195152,
+      "Fy": 12.37023804,
+      "Fz": 3.99627403
+    }
+  },
+  "loaded_113g": {
+    "mass_kg": 0.113,
+    "window_s": [343.799, 358.799],
+    "samples": 15000,
+    "mean_v": {
+      "CH1": 0.92631999,
+      "CH2": -0.75776031,
+      "CH3": -9.56861208
+    },
+    "mean_force_untared_n": {
+      "Fx": 0.36404532,
+      "Fy": -0.29780109,
+      "Fz": 3.76048073
+    },
+    "sd_mN": {
+      "Fx": 10.51625321,
+      "Fy": 16.39477811,
+      "Fz": 5.88130886
+    }
+  },
+  "result": {
+    "delta_force_n": {
+      "Fx": -0.02702504,
+      "Fy": -0.00146147,
+      "Fz": 1.10562402
+    },
+    "expected_fz_n": 1.10815145,
+    "fz_error_mN": -2.52743,
+    "fz_relative_error_percent": -0.22808,
+    "vector_magnitude_n": 1.10595523,
+    "angle_from_z_deg": 1.40226,
+    "one_point_corrected_sensitivity_mN_per_V": 393.90008178
+  },
+  "unload_return": {
+    "window_s": [480.0, 490.0],
+    "mean_fz_untared_n": 2.6571,
+    "difference_from_preload_baseline_mN": 2.2
+  },
+  "interpretation": {
+    "runtime_scale_supported": true,
+    "z_sign_supported": true,
+    "single_point_linearity_supported": true,
+    "full_range_linearity_established": false,
+    "note": "接近 DAQ 采集轨不单独构成无效判据；应以是否仍随输入变化以及是否形成平顶判定削顶。未去皮显示值必须扣除支架-only零点。"
+  }
+}

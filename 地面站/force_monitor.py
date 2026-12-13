@@ -1,4 +1,4 @@
-"""Read-only A55 live preview. Raw records are owned by the manufacturer's logger."""
+"""Independent force recording and read-only robot batch monitoring."""
 import codecs
 import csv
 import hashlib
@@ -7,15 +7,18 @@ import math
 import os
 import re
 import stat
+import struct
 import threading
 import time
 import uuid
 from collections import deque
 from datetime import datetime
 from pathlib import Path
+from force_archive import export_session, recover_board
 
 DEFAULT_KIT = Path(__file__).resolve().parent.parent/"outputs/三维力台架_20261211"
 LIMIT = 512 * 1024
+DEMO_PLAN = Path(__file__).resolve().parent.parent/"tools/a55_batch/plan_four_frequency.json"
 
 
 def check(cond, msg):
@@ -232,6 +235,9 @@ class Watch:
         self.live_at=None
         self.terminal=None
         self.identity_fault=False
+        self.wave_identity=None
+        self.side_points=None
+        self.side_digest=None
 
     def identity(self,data):
         return (self.man and data.get("protocol")=="fin_batch_v1" and data.get("run_id")==self.man["run_id"] and
@@ -258,14 +264,20 @@ class Watch:
             check(m["mode"]=="real" and 1<=len(m["groups"])<=96,"真实监控拒绝合成或未知批次")
             self.man,self.man_key,self.man_hash=m,key,hashlib.sha256(raw).hexdigest()
             self.groups=[dict(**g,duration=(g["count"]-1)*m["dt_ms"]/1000) for g in m["groups"]]
-            self.live=self.terminal=None
+            self.live=self.live_at=self.terminal=None
+            self.side_points=self.side_digest=None
+            self.wave_identity=None
             self.identity_fault=False
         ack=self.receipt(root/"arm_ack.json")
         boot=ack.get("boot_id")
         state=self.receipt(root/"collected/board.json")
-        common={"run_id":self.man["run_id"],"total":len(self.groups)}
+        release=self.receipt(root/"release.json")
+        setup=release.get("setup",{}) if isinstance(release,dict) else {}
+        common={"run_id":self.man["run_id"],"total":len(self.groups),"setup":setup,
+                "hardware_ready":release.get("hardware_ready") if isinstance(release,dict) else None}
         if state and self.identity(state) and state.get("state") in ("failed","complete","archived"):
-            return dict(common,source="collected",state=state["state"],done=state.get("completed_groups"),reason=state.get("reason"))
+            return dict(common,source="collected",state=state["state"],done=state.get("completed_groups"),
+                        reason=state.get("reason"),trace_available=state.get("trace_available"))
         if self.identity_fault:
             return dict(common,source="unknown",state="运行身份或启动会话变化，停止推算")
         if self.terminal:
@@ -281,13 +293,87 @@ class Watch:
         if (ack.get("state")!="delay" or not ack.get("durable") or not self.identity(ack) or
                 intent.get("run_id")!=self.man["run_id"] or intent.get("boot_id")!=boot):
             return dict(common,source="none",state="未取得匹配的 ARM 回执",last=self.live)
-        elapsed=time.time()-timestamp(intent["at"])
-        extra=schedule(self.groups,ack["delay_s"],max(0,elapsed))
         clock=self.receipt(root/"arm_clock.json")
-        extra.update(clock_source=clock.get("schema"),clock_uncertainty_s=clock.get("uncertainty_s"),
-                     arm_round_trip_ms=clock.get("round_trip_ms"))
+        clock_ok=(clock.get("run_id")==self.man["run_id"] and clock.get("boot_id")==boot and
+                  clock.get("board_armed_us")==ack.get("armed_us") and ack.get("armed_us",0)>0 and
+                  type(clock.get("host_midpoint_unix_ns")) is int)
+        arm_time=clock["host_midpoint_unix_ns"]/1e9 if clock_ok else timestamp(intent["at"])
+        mono=clock.get("host_midpoint_monotonic_ns") if clock_ok else None
+        mono_age=(time.monotonic_ns()-mono)/1e9 if type(mono) is int else None
+        elapsed=mono_age if mono_age is not None and 0<=mono_age<=24*3600 else time.time()-arm_time
+        extra=schedule(self.groups,ack["delay_s"],max(0,elapsed))
+        if clock_ok:
+            extra.update(clock_source=clock.get("schema"),clock_uncertainty_s=clock.get("uncertainty_s"),
+                         arm_round_trip_ms=clock.get("round_trip_ms"))
         return dict(common,source="estimated",state="计划推算，非板端实况",last=self.live,age=age,**extra)
 
+    def trajectory(self,progress):
+        group=progress.get("group") if isinstance(progress,dict) else None
+        if not self.man or not isinstance(group,int) or not 1<=group<=len(self.groups):
+            return None
+        root=self.session/"批次"
+        path=root/"wave.u16le"
+        check(path.is_file() and not path.is_symlink(),"批次波形文件缺失或不是普通文件")
+        st=path.stat()
+        identity=(st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns)
+        check(stat.S_ISREG(st.st_mode) and st.st_size==self.man["count"]*10,"波形长度与清单不符")
+        if identity!=self.wave_identity:
+            digest=hashlib.sha256()
+            with path.open("rb") as f:
+                for block in iter(lambda:f.read(1024*1024),b""):
+                    digest.update(block)
+            check(digest.hexdigest()==self.man["wave_sha256"],"波形 SHA-256 与批次清单不符")
+            self.wave_identity=identity
+        cfg=self.man.get("config",{})
+        channels=cfg.get("channel",[])
+        check(len(channels)==4 and len(set(channels))==4 and all(type(ch) is int and 0<=ch<5 for ch in channels),
+              "批次四轴通道映射无效")
+        g=self.groups[group-1]
+        count=g["count"]
+        check(type(g.get("offset")) is int and type(count) is int and count>1 and
+              g["offset"]>=0 and g["offset"]+count<=self.man["count"],"当前组波形范围无效")
+        with path.open("rb") as f:
+            f.seek(g["offset"]*10)
+            raw=f.read(count*10)
+        check(len(raw)==count*10,"当前组波形读取不完整")
+        stride=max(1,math.ceil(count/160))
+        indexes=list(range(0,count,stride))
+        if indexes[-1]!=count-1:
+            indexes.append(count-1)
+        points=[]
+        for i in indexes:
+            row=struct.unpack_from("<5H",raw,i*10)
+            points.append([round(i*self.man["dt_ms"]/1000,4),*[row[ch] for ch in channels]])
+        result={"group":group,"condition":g.get("condition_id"),"label":g.get("label"),
+                "channels":["A1","B1","A2","B2"],"points":points,"unit":"μs",
+                "source":"compiled_pwm"}
+        if self.man.get("side_view_sha256"):
+            result["side"]=self.side_view(root, group)
+            result["side_source"]="cad_command"
+        return result
+
+    def side_view(self, root, group):
+        path=root/"side_view.json"
+        check(path.is_file() and path.stat().st_size<=2*1024*1024,"侧视轨迹文件缺失或过大")
+        key=(path.stat().st_mtime_ns,path.stat().st_size)
+        if key!=self.side_digest:
+            raw=path.read_bytes()
+            check(hashlib.sha256(raw).hexdigest()==self.man["side_view_sha256"],"侧视轨迹 SHA-256 不匹配")
+            data=json.loads(raw)
+            check(data["schema"]=="fin_side_xz_mm_v1" and data["wave_sha256"]==self.man["wave_sha256"] and
+                  len(data["groups"])==len(self.groups),"侧视轨迹与批次波形不匹配")
+            if self.man.get("fin_id")=="R66":
+                check(data.get("fin_id")=="R66" and data.get("source")=="cad_command" and
+                      data.get("geometry_step_sha256")==self.man.get("geometry_step_sha256") and
+                      data.get("axes")==["forward","tank_up"] and data.get("tracks")==["left","right"],
+                      "R66 侧视几何、坐标或左右顺序不符")
+            for tracks in data["groups"]:
+                check(isinstance(tracks,list) and len(tracks)==2,"侧视轨迹需提供左右两鳍")
+                for points in tracks:
+                    check(2<=len(points)<=600 and all(len(p)==2 and all(type(v) in (int,float) and
+                          math.isfinite(v) for v in p) for p in points),"侧视轨迹坐标无效")
+            self.side_digest,self.side_points=key,data["groups"]
+        return self.side_points[group-1]
     def board_update(self, data):
         if not self.identity(data):
             if self.live or self.receipt(self.session/"批次/arm_ack.json"):
@@ -297,7 +383,8 @@ class Watch:
         if ack and data.get("boot_id")!=ack.get("boot_id"):
             self.identity_fault=True
             return
-        self.live=dict(source="board",state=data["state"],done=data.get("completed_groups",0),reason=data.get("reason"))
+        self.live=dict(source="board",state=data["state"],done=data.get("completed_groups",0),
+                       reason=data.get("reason"),trace_available=data.get("trace_available"))
         self.live_at=time.monotonic()
         if data["state"] in ("complete","failed","archived"):
             self.terminal=dict(self.live)
@@ -332,7 +419,8 @@ class Watch:
         if (len(edges)>len(due) or abs(edges[0][1]-arm_time-2)>1.5 or
                 any(abs((edges[i][0]-edges[i-1][0])-(due[i]-due[i-1]))>.8 for i in range(1,len(edges)))):
             return {"note":"光标间隔不匹配，不推断组号"}
-        return {"done":len(edges)-2,"note":f"同钟光标已对应 {len(edges)}/85 沿（现场旁证）"}
+        return {"source":"marker","done":len(edges)-2,"total":len(self.groups),"verified":True,
+                "note":f"同钟光标已对应 {len(edges)}/{len(due)} 沿（现场旁证）"}
 
     def snapshot(self,seconds):
         self.touched=time.monotonic()
@@ -341,17 +429,26 @@ class Watch:
             rows=[[i/20,4+11*math.sin(i/20*6),3*math.cos(i/20*6+.6),-2+5*math.sin(i/20*6+2),False]
                   for i in range(max(0,int((age-seconds)*20)),int(age*20)+1)]
             return dict(mode="demo",signal="demo",points=envelope(rows,seconds),latest=rows[-1],age=None,
-                        count=len(rows),gaps=0,file=None,progress=dict(source="demo",state="合成演示",total=83,
+                        count=len(rows),gaps=0,file=None,progress=dict(source="demo",state="合成演示",total=len(self.groups),
                         **schedule(self.groups,10,age)))
         try:
             progress=self.batch_info()
         except (OSError, ValueError, KeyError, TypeError) as exc:
             progress={"source":"unknown","state":"批次记录异常："+str(exc)}
         if not self.tail:
-            return dict(mode="live",signal="none",file=None,points=[],latest=None,count=0,gaps=0,age=None,progress=progress)
+            try:
+                trajectory=self.trajectory(progress)
+            except (OSError,ValueError,KeyError,TypeError,struct.error) as exc:
+                trajectory={"error":str(exc)}
+            return dict(mode="live",signal="none",file=None,points=[],latest=None,count=0,gaps=0,age=None,
+                        progress=progress,trajectory=trajectory)
         f=self.tail
         if hasattr(f,'snapshot'):
-            return dict(f.snapshot(seconds,envelope),progress=progress)
+            try:
+                trajectory=self.trajectory(progress)
+            except (OSError,ValueError,KeyError,TypeError,struct.error) as exc:
+                trajectory={"error":str(exc)}
+            return dict(f.snapshot(seconds,envelope),progress=progress,trajectory=trajectory)
         f.tick()
         age=time.monotonic()-f.last_new if f.last_new is not None else None
         signal="error" if f.error else "waiting" if age is None else "stale" if age>2 else "live"
@@ -359,9 +456,19 @@ class Watch:
             optical=self.optical_progress()
         except (OSError, ValueError, KeyError, TypeError) as exc:
             optical={"note":"光标关联异常："+str(exc)}
+        if optical and optical.get("source")=="marker" and progress.get("source")=="estimated":
+            done=optical["done"]
+            total=optical["total"]
+            progress={**progress,"source":"marker","done":done}
+            if progress.get("group") not in (done,done+1):
+                progress.update(group=None,condition=None,label=None,remaining=None,phase="光标与预计组次不一致")
+        try:
+            trajectory=self.trajectory(progress)
+        except (OSError,ValueError,KeyError,TypeError,struct.error) as exc:
+            trajectory={"error":str(exc)}
         return dict(mode="live",signal=signal,file=f.path.name,points=envelope(f.rows,seconds),
                     latest=f.rows[-1] if f.rows else None,age=age,count=f.count,gaps=f.gaps,error=f.error,
-                    progress=progress,optical=optical)
+                    progress=progress,optical=optical,trajectory=trajectory)
 
 
 class ForceMonitor:
@@ -370,6 +477,7 @@ class ForceMonitor:
         self.watches={}
         self.lock=threading.Lock()
         self.usb=None
+        self.recovering=set()
 
     def sessions(self):
         root=self.kit/"runs"
@@ -382,7 +490,7 @@ class ForceMonitor:
         session=None
         groups=[]
         if demo:
-            plan=load(self.kit/"Windows原版/tools/a55_batch/plan_four_frequency.json")
+            plan=load(DEMO_PLAN)
             groups=plan["sequence"]
         else:
             name=body.get("session","")
@@ -427,9 +535,28 @@ class ForceMonitor:
     def device(self):
         with self.lock:
             d=self.usb
-            return dict(active=bool(d and d.thread.is_alive()),session=d.session.name if d else None,
+            fresh=bool(d and d.running and not d.error and d.last_new is not None and time.monotonic()-d.last_new<2)
+            return dict(active=bool(d and d.thread.is_alive()),fresh=fresh,session=d.session.name if d else None,
                         file=str(d.path) if d else None,error=d.error if d else None)
 
+    def collect(self, token, request=None):
+        watch=self.get(token)
+        session=watch.session
+        check(session is not None,"演示会话没有实机日志")
+        with self.lock:
+            check(session not in self.recovering,"本会话正在回收")
+            usb=self.usb if self.usb and self.usb.session==session else None
+            self.recovering.add(session)
+        try:
+            force_dir=usb.path if usb and not isinstance(watch.tail,ForceTail) else None
+            vendor=watch.tail.path if isinstance(watch.tail,ForceTail) else None
+            board=recover_board(session/"批次",request)
+            receipt=export_session(session,board,force_dir,vendor)
+            return dict(state=receipt["state"],done=receipt["completed_groups"],imu_rows=receipt["imu_rows"],
+                        alignment=receipt["alignment"],path=str(session/"批次"/"整理"))
+        finally:
+            with self.lock:
+                self.recovering.discard(session)
     def stop_usb(self,token):
         w=self.get(token)
         with self.lock:

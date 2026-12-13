@@ -1,12 +1,16 @@
+import csv
 import hashlib
 import json
+import struct
 import tempfile
 import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 from force_monitor import ForceMonitor, ForceTail, Watch, envelope, schedule
+from force_archive import LOGS, LOG_PAGE_ROWS, export_session, recover_board, sha
 
 
 FMT=dict(axes=["A","B","C"],time="T",encoding="utf-8-sig",delimiter=",",time_unit="ms",unit="N",
@@ -60,7 +64,7 @@ class TestForceMonitor(unittest.TestCase):
     def test_source_precedence_and_identity(self):
         root=self.root/"批次"
         root.mkdir()
-        m=dict(mode="real",groups=[G]*83,dt_ms=20,run_id="bc"*16,device_id="test",wave_sha256="w")
+        m=dict(mode="real",groups=[G]*4,dt_ms=20,run_id="bc"*16,device_id="test",wave_sha256="w")
         mf=root/"manifest.json";mf.write_text(json.dumps(m))
         stamp=datetime.now(timezone.utc).isoformat()
         ack=dict(protocol="fin_batch_v1",run_id=m["run_id"],device_id="test",boot_id=12,
@@ -71,6 +75,7 @@ class TestForceMonitor(unittest.TestCase):
         (root/"arm_intent.json").write_text(json.dumps(dict(run_id=m["run_id"],boot_id=12,at=stamp)))
         (root/"arm_ack.json").write_text(json.dumps(ack))
         self.assertEqual(w.snapshot(30)["progress"]["source"],"estimated")
+        self.assertEqual(w.snapshot(30)["progress"]["total"],4)
         w.board_update(dict(ack,state="gap",completed_groups=2))
         self.assertEqual(w.snapshot(30)["progress"]["group"],2)
         w.live_at-=5
@@ -90,7 +95,7 @@ class TestForceMonitor(unittest.TestCase):
         tail=ForceTail(self.file,FMT)
         w=Watch(self.root,tail,False,[])
         w.man=dict(run_id="00"*16,device_id="x",wave_sha256="w")
-        w.man_hash="m";w.groups=[dict(G,duration=8)]*83
+        w.man_hash="m";w.groups=[dict(G,duration=8)]*4
         stamp=time.time();tail.attached=stamp-2
         intent=dict(boot_id=3,run_id="00"*16,at=datetime.fromtimestamp(stamp,timezone.utc).isoformat())
         ack=dict(intent,protocol="fin_batch_v1",device_id="x",wave_sha256="w",manifest_sha256="m",
@@ -99,6 +104,7 @@ class TestForceMonitor(unittest.TestCase):
         with patch.object(w,"receipt",side_effect=lambda p:rec[p.name]):
             tail.edges.extend([(102.,stamp+2),(106.,stamp+6),(125.4,stamp+25.4)])
             self.assertEqual(w.optical_progress()["done"],1)
+            self.assertEqual(w.optical_progress()["total"],4)
             tail.edges.append((161.2,stamp+61.2))
             self.assertNotIn("done",w.optical_progress())
 
@@ -112,3 +118,73 @@ class TestForceMonitor(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"缺少 USB 采集依赖"):
                 monitor.open({"mode":"usb","session":"R01"})
         self.assertFalse((session/"USB采集").exists())
+
+    def test_wave_identity_and_archive_retry(self):
+        session=self.root
+        batch=session/"批次"
+        batch.mkdir()
+        wave=batch/"wave.u16le"
+        wave.write_bytes(struct.pack("<5H",1500,1510,1520,1530,1540)*401)
+        m=dict(mode="real",run_id="a"*32,device_id="test",dt_ms=20,count=401,wave_sha256=sha(wave),
+               config={"channel":[2,1,3,0]},groups=[dict(G,offset=0)])
+        manifest=batch/"manifest.json"
+        manifest.write_text(json.dumps(m))
+        w=Watch(session,None,False,[])
+        w.batch_info()
+        self.assertEqual(w.trajectory({"group":1})["points"][0],[0,1520,1510,1530,1500])
+        bad_wave=batch/"bad.u16le"
+        bad_wave.write_bytes(b"\x00"*wave.stat().st_size)
+        bad_wave.replace(wave)
+        with self.assertRaisesRegex(ValueError,"SHA-256"):
+            w.trajectory({"group":1})
+        wave.write_bytes(struct.pack("<5H",1500,1510,1520,1530,1540)*401)
+        s=dict(protocol="fin_batch_v1",state="failed",device_id="test",run_id=m["run_id"],
+               wave_sha256=m["wave_sha256"],manifest_sha256=sha(manifest),boot_id=7,trial_boot=7,
+               trace_available=True,completed_groups=0,armed_us=1000000,
+               group_records=[[1,1,0,401,12000000,0,1,0,0,0,0]])
+        for _,key,_,_ in LOGS:
+            s[key]=1
+        s["imu_rows"] = LOG_PAGE_ROWS + 1
+        def request(path):
+            if path=="/api/fin-batch":
+                return s
+            query = parse_qs(urlsplit(path).query)
+            kind = query["kind"][0]
+            offset = int(query["offset"][0])
+            key, cols = next((key, cols) for name, key, _, cols in LOGS if name == kind)
+            rows = [[i] + [0] * (len(cols) - 1) for i in range(offset, min(offset + LOG_PAGE_ROWS, s[key]))]
+            return dict(run_id=s["run_id"], boot_id=7, wave_sha256=s["wave_sha256"],
+                        offset=offset, total=s[key], rows=rows)
+        def bad_request(path):
+            response=request(path)
+            return dict(response,boot_id=8) if path.startswith("/api/fin-batch-log") else response
+        with self.assertRaisesRegex(ValueError,"身份"):
+            recover_board(batch,bad_request)
+        self.assertFalse((batch/"collected").exists())
+        def interrupted_request(path):
+            response = request(path)
+            if response.get("offset") == LOG_PAGE_ROWS:
+                raise TimeoutError("Wi-Fi interrupted")
+            return response
+        with self.assertRaises(TimeoutError):
+            recover_board(batch, interrupted_request)
+        self.assertFalse((batch / "collected").exists())
+        def changed_board(path):
+            return dict(request(path), boot_id=8, trial_boot=8)
+        with self.assertRaisesRegex(ValueError, "身份"):
+            recover_board(batch, changed_board)
+        def resume_request(path):
+            self.assertNotIn("kind=imu&offset=0", path)
+            return request(path)
+        self.assertEqual(recover_board(batch, resume_request), s)
+        with (batch / "collected" / "imu.csv").open(encoding="utf-8-sig", newline="") as file:
+            rows = list(csv.DictReader(file))
+        self.assertEqual([int(row["time_us"]) for row in rows], list(range(s["imu_rows"])))
+        self.assertEqual(recover_board(batch,None),s)
+        (session/"测力配置.json").write_text("{}")
+        self.file.write_text("T,Fx,Fy,Fz\n0,1,2,3\n")
+        receipt=export_session(session,s,vendor_file=self.file)
+        self.assertEqual(receipt["state"],"failed")
+        self.assertEqual(receipt["imu_rows"],s["imu_rows"])
+        self.assertEqual(receipt["alignment"]["method"],"unavailable")
+        self.assertEqual(export_session(session,s),receipt)

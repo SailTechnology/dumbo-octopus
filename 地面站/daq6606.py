@@ -159,9 +159,13 @@ class DaqRecorder:
             device.ctrl_transfer(0x40, 0, 1, 1, None, 1000)
             device.ctrl_transfer(0x40, 0, 2, 1, None, 1000)
             self.t0 = time.monotonic()
+            self.meta['trigger_before_monotonic_ns'] = time.monotonic_ns()
+            self.meta['trigger_before_unix_ns'] = time.time_ns()
             attempted_start = True
             if device.write(2, START, 1000) != len(START):
                 raise ValueError('采集启动命令写入不完整')
+            self.meta['trigger_after_unix_ns'] = time.time_ns()
+            self.meta['trigger_after_monotonic_ns'] = time.monotonic_ns()
             self.running = True
             self.meta['state'] = 'recording'
             self._metadata()

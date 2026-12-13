@@ -5,22 +5,29 @@ const {once}=require('node:events');
   const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'a55-ui-fixture-'));
   const kit=path.join(tmp,'kit'),s=path.join(kit,'runs','LAB_TEST'),batch=path.join(s,'批次');
   fs.mkdirSync(batch,{recursive:true});
-  const references=[process.env.A55_REFERENCE_ROOT,
-    path.resolve(__dirname,'../outputs/三维力台架_20261211/Windows原版'),
-    path.resolve(__dirname,'../../../Windows原版')].filter(Boolean);
-  const reference=references.find(fs.existsSync);
-  if(!reference)throw Error('缺少 A55 Windows原版参考数据目录');
-  fs.symlinkSync(reference,path.join(kit,'Windows原版'),'dir');
   const put=(where,obj)=>fs.writeFileSync(where,JSON.stringify(obj));
   const file=path.join(tmp,'厂商追加.csv');fs.writeFileSync(file,'T,X,Y,Z\n0,0,0,0\n');
   put(path.join(s,'测力配置.json'),{verified:true,time:'T',time_unit:'s',unit:'mN',axes:['X','Y','Z'],
     body_from_sensor:[[1,0,0],[0,1,0],[0,0,1]],reaction_sign:1,clip_abs_native:[1000,1000,1000],encoding:'utf-8',delimiter:','});
-  const plan=JSON.parse(fs.readFileSync(path.join(kit,'Windows原版/tools/a55_batch/plan_four_frequency.json')));
-  const m={mode:'real',run_id:'1'.repeat(32),device_id:'UI_FIXTURE_ONLY',wave_sha256:'w',dt_ms:20,
-    groups:plan.sequence.map(g=>({...g,count:Math.ceil(g.timing.stop_ack_earliest_s/.02)+1}))};
+  const plan=JSON.parse(fs.readFileSync(path.resolve(__dirname,'../tools/a55_batch/plan_four_frequency.json')));
+  let count=0;
+  const groups=plan.sequence.slice(0,4).map(g=>{
+    const length=Math.ceil(g.timing.stop_ack_earliest_s/.02)+1;
+    const group={...g,count:length,offset:count};count+=length;
+    return group;
+  });
+  const wave=Buffer.alloc(count*10);
+  for(let i=0;i<count*5;i++)wave.writeUInt16LE(1500+Math.round(100*Math.sin(i/99)),i*2);
+  fs.writeFileSync(path.join(batch,'wave.u16le'),wave);
+  const digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
+  const waveHash=digest(wave),tracks=[[[0,5],[20,10],[15,25]],[[0,10],[25,0],[30,20]]];
+  const side=JSON.stringify({schema:'fin_side_xz_mm_v1',wave_sha256:waveHash,groups:groups.map(()=>tracks)});
+  fs.writeFileSync(path.join(batch,'side_view.json'),side);
+  const m={mode:'real',run_id:'1'.repeat(32),device_id:'UI_FIXTURE_ONLY',wave_sha256:waveHash,dt_ms:20,
+    count,groups,config:{channel:[0,1,2,3]},side_view_sha256:digest(side)};
   put(path.join(batch,'manifest.json'),m);
   put(path.join(batch,'arm_intent.json'),{run_id:m.run_id,boot_id:7,at:new Date(Date.now()-49500).toISOString()});
-  put(path.join(batch,'arm_ack.json'),{run_id:m.run_id,boot_id:7,device_id:m.device_id,wave_sha256:'w',protocol:'fin_batch_v1',
+  put(path.join(batch,'arm_ack.json'),{run_id:m.run_id,boot_id:7,device_id:m.device_id,wave_sha256:waveHash,protocol:'fin_batch_v1',
     manifest_sha256:crypto.createHash('sha256').update(JSON.stringify(m)).digest('hex'),state:'delay',delay_s:30,durable:true});
   const probe=net.createServer();
   const port=await new Promise((resolve,reject)=>probe.listen(0,'127.0.0.1',()=>{const p=probe.address().port;probe.close(()=>resolve(p));}).on('error',reject));
@@ -44,12 +51,17 @@ const {once}=require('node:events');
     try{await page.waitForFunction(()=>document.querySelector('#fm-signal')?.textContent==='等候厂家追加',null,{timeout:6000});}
     catch(e){throw Error('文件接入失败：'+await page.locator('.force-page').innerText()+' '+JSON.stringify(errors));}
     await page.waitForFunction(()=>document.querySelector('#fm-source').textContent==='仅按计划预计');
+    assert.match(await page.locator('#fm-group').textContent(),/\/ 4 组/);
+    await page.waitForFunction(()=>document.querySelector('#fm-trajectory-title').textContent.includes('侧视'));
+    const sideInk=await page.locator('#fm-trajectory-canvas').evaluate(cv=>
+      cv.getContext('2d').getImageData(0,0,cv.width,cv.height).data.some((a,i)=>i%4===3&&a>0));
+    assert(sideInk);
     const points=Array.from({length:2000},(_,i)=>[(i+1)/100,9*Math.sin(i/100*6),-5*Math.cos(i/100*6),3*Math.sin(i/100*6+2)].join(','));
     fs.appendFileSync(file,points.join('\n')+'\n20.01,9.75,-1.25,2.5\n');
     await page.waitForFunction(()=>document.querySelector('#fm-v0').textContent==='9.75');
     assert.equal(await page.locator('#fm-v1').textContent(),'-1.25');
     assert.equal(await page.locator('#fm-done').textContent(),'—');
-    const ink=await page.locator('canvas').evaluate(cv=>{
+    const ink=await page.locator('.fm-plot canvas').evaluate(cv=>{
       const data=cv.getContext('2d').getImageData(0,0,cv.width,cv.height).data;let count=0;
       for(let i=0;i<data.length;i+=4)if(data[i+3]>100&&Math.max(...data.slice(i,i+3))-Math.min(...data.slice(i,i+3))>70)count++;return count;
     });assert(ink>200);

@@ -132,9 +132,11 @@ class Application:
         self.engineering = EngineeringLibrary(PROJECT, self.workspace.store.root)
         self.discovery = DeviceDiscovery(self)
         self.realtime_navigation = NavigationService(self)
-        force_kit = None if os.environ.get('DUMBO_FORCE_KIT') else PROJECT.parent.parent
-        if force_kit is not None and not (force_kit/'Windows原版'/'tools'/'a55_batch'/'plan_four_frequency.json').is_file():
-            force_kit = None
+        force_kit = os.environ.get('DUMBO_FORCE_KIT')
+        if not force_kit:
+            candidates = (PROJECT.parent, PROJECT.parent.parent)
+            force_kit = next((str(path) for path in candidates if
+                (path/'Windows原版'/'tools'/'a55_batch'/'plan_four_frequency.json').is_file()), None)
         self.force_monitor = ForceMonitor(kit=force_kit)
 
     def experiment_context(self):
@@ -994,6 +996,17 @@ class Handler(OpticalHandler):
                     result = app.force_monitor.stop_usb(body.get('watch',''))
                 elif self.path == '/gcs/api/force-monitor/close':
                     result = app.force_monitor.close(body.get('watch',''))
+                elif self.path == '/gcs/api/force-monitor/collect':
+                    token = body.get('watch','')
+                    watch = app.force_monitor.get(token)
+                    with watch.lock:
+                        wanted = (watch.man or {}).get('device_id')
+                    request = None
+                    if wanted and app.source == 'live' and app.device_id == wanted:
+                        url = app.require_live()
+                        def request(endpoint):
+                            return app.transport(url, endpoint, timeout=3, priority=False)
+                    result = app.force_monitor.collect(token, request)
                 elif (app.flap_center.snapshot().get('active') and
                     self.path.startswith('/gcs/api/servos/') and
                     self.path != '/gcs/api/servos/auto-center' and body.get('action') != 'stop'):
