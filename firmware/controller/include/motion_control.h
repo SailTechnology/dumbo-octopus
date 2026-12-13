@@ -10,6 +10,8 @@
 #define MOTION_PI 3.14159265358979323846f
 #define MOTION_LEASE_MS 800u
 #define MOTION_IMU_MAX_MS 150u
+#define MOTION_DEPTH_MAX_MS 250u
+#define MOTION_DEPTH_CORRECTION_LIMIT_US 10.0f
 #define MOTION_PULSE_MIN 0
 #define MOTION_PULSE_MAX 4096
 
@@ -21,7 +23,7 @@
 #include "wp4_control.h"
 
 typedef struct {
-    bool active, saturated, imu_valid;
+    bool active, saturated, imu_valid, depth_valid;
     uint32_t session_id, ticks;
     uint32_t interval_count, interval_min_ms, interval_max_ms, late_intervals, missed_deadlines;
     uint64_t interval_total_ms;
@@ -42,6 +44,9 @@ typedef struct {
     uint32_t navigation_epoch;
     bool inertial_valid, inertial_window_ready;
     float mean_az, inertial_vz, inertial_z, vertical_correction_us;
+    float depth_target_m, depth_m, depth_error_m, depth_rate_mps;
+    float depth_integral_m_s, depth_correction_us;
+    uint64_t depth_sample_ms;
 } motion_snapshot_t;
 
 static inline float motion_clip(float x, float lo, float hi)
@@ -60,11 +65,12 @@ static inline bool motion_range(float x, float lo, float hi)
 
 static inline bool motion_config_valid(const motion_config_t *c)
 {
-    if (!c || (c->inertial_assist && !c->stabilize) || !parameter_ranges_valid(c) || !isfinite(c->frequency_hz) || c->frequency_hz<=0) return false;
+    if (!c || ((c->inertial_assist || c->depth_hold) && !c->stabilize) || !parameter_ranges_valid(c) || !isfinite(c->frequency_hz) || c->frequency_hz<=0) return false;
     const float values[]={c->target_roll_deg,c->target_pitch_deg,c->frequency_slew_hz_s,
         c->amplitude_us,c->twist_us,c->bias_us,c->yaw_rate_dps,c->slew_us_s,c->ramp_s,
         c->duration_s,c->kp_roll,c->kp_pitch,c->kp_yaw,c->kd_roll,c->kd_pitch,c->kd_yaw,
-        c->kz_position,c->kz_velocity,c->kz_accel};
+        c->kz_position,c->kz_velocity,c->kz_accel,
+        c->depth_kp_us_per_m,c->depth_ki_us_per_m_s,c->depth_kd_us_per_mps};
     for(unsigned i=0;i<sizeof(values)/sizeof(*values);++i) if(!isfinite(values[i]))return false;
     for(unsigned i=0;i<5;i++) if(c->min_us[i]>c->max_us[i] ||
         c->center_us[i]+c->trim_us[i]<c->min_us[i] || c->center_us[i]+c->trim_us[i]>c->max_us[i]) return false;
@@ -158,6 +164,7 @@ static inline bool motion_advance(motion_snapshot_t *s, uint64_t now,
                                    bool imu_fresh, const double q[4], const double gyro[3])
 {
     if(!s->active)return false;
+    if(s->config.depth_hold && !s->depth_valid) { s->reason="motion_depth_stale"; return false; }
     if(now<s->updated_ms)return true;
     s->imu_valid=imu_fresh && motion_body(&s->config,q,gyro,s->body_rpy_deg,s->body_rate_dps);
     /* Capture the initial heading from a real sample, including at start time.
@@ -200,7 +207,21 @@ static inline bool motion_advance(motion_snapshot_t *s, uint64_t now,
     s->vertical_correction_us=0;
     if(c->stabilize && c->inertial_assist && s->imu_valid && s->inertial_valid && s->inertial_window_ready)
         s->vertical_correction_us=-c->kz_position*s->inertial_z-c->kz_velocity*s->inertial_vz-c->kz_accel*s->mean_az;
-    float amplitude=c->amplitude_us+s->vertical_correction_us;
+    float previous_depth_correction=s->depth_correction_us;
+    s->depth_correction_us=0;
+    if(c->stabilize && c->depth_hold && s->depth_valid) {
+        float candidate_integral=motion_clip(s->depth_integral_m_s+s->depth_error_m*dt,-1.0f,1.0f);
+        float rate_term=c->depth_kd_us_per_mps*s->depth_rate_mps;
+        float candidate_correction=-c->depth_kp_us_per_m*s->depth_error_m-rate_term-
+            c->depth_ki_us_per_m_s*candidate_integral;
+        bool saturation_worsens=was_saturated &&
+            fabsf(candidate_correction)>fabsf(previous_depth_correction);
+        if(!saturation_worsens)s->depth_integral_m_s=candidate_integral;
+        s->depth_correction_us=motion_clip(-c->depth_kp_us_per_m*s->depth_error_m-rate_term-
+            c->depth_ki_us_per_m_s*s->depth_integral_m_s,-MOTION_DEPTH_CORRECTION_LIMIT_US,
+            MOTION_DEPTH_CORRECTION_LIMIT_US);
+    }
+    float amplitude=c->amplitude_us+s->vertical_correction_us+s->depth_correction_us;
     if(!isfinite(amplitude)) { s->reason="motion_numeric_fault";return false; }
     if(c->stabilize && c->inertial_assist && amplitude<0) { amplitude=0;s->saturated=true; }
     generator_mix(c,s->phase_rad,amplitude,s->correction_us,s->logical_us);

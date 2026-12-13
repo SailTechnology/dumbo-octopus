@@ -25,6 +25,8 @@ static int httpd_register_uri_handler(httpd_handle_t s,const httpd_uri_t *r){(vo
 uint32_t navigation_board_boot_id(void){return 17;}
 void navigation_device_id(char out[13]){memcpy(out,"fixture00001",13);}
 void movement_log_audit(const char *s,const cJSON *o,int e){(void)s;(void)o;(void)e;}
+void depth_snapshot(depth_snapshot_t *out)
+{memset(out,0,sizeof(*out));out->started=out->valid=out->zeroed=true;out->depth_m=1.0f;}
 /* Cryptographic SHA256 is supplied by mbedTLS on target. This host substitute
  * only supplies a content fingerprint; no cryptographic qualification claimed. */
 static int mbedtls_sha256(const unsigned char *data,size_t n,unsigned char out[32],int is224)
@@ -41,6 +43,36 @@ static void reject(const char *body)
 {httpd_req_t req=request(body);control_receipt_t r;assert(control_http_request(&req,"/api/control",&r)!=ESP_OK);all_stopped();}
 int main(void)
 {
+    cJSON *trial_args=cJSON_CreateObject();
+    assert(trial_args);
+    cJSON_AddNumberToObject(trial_args,"trial_id",4);
+    motion_config_t trial_config=parameter_defaults();
+    cJSON_AddItemToObject(trial_args,"config",parameter_encode(&trial_config));
+    control_command_t trial_command={0};
+    assert(decode("/api/motion","pool_trial_start",trial_args,&trial_command));
+    assert(trial_command.args.pool_trial.trial_id==4);
+    cJSON_ReplaceItemInObjectCaseSensitive(trial_args,"trial_id",cJSON_CreateNumber(5));
+    assert(!decode("/api/motion","pool_trial_start",trial_args,&trial_command));
+    cJSON_Delete(trial_args);
+
+    trial_args=cJSON_CreateObject();
+    assert(trial_args);
+    cJSON_AddNumberToObject(trial_args,"trial_id",3);
+    cJSON_AddItemToObject(trial_args,"config",parameter_encode(&trial_config));
+    cJSON *trial_frequencies=cJSON_AddArrayToObject(trial_args,"forward_frequencies_hz");
+    cJSON_AddItemToArray(trial_frequencies,cJSON_CreateNumber(1.0));
+    cJSON_AddItemToArray(trial_frequencies,cJSON_CreateNumber(1.5));
+    assert(decode("/api/motion","pool_trial_start",trial_args,&trial_command));
+    assert(trial_command.args.pool_trial.frequency_hz[0]==1.0f);
+    assert(trial_command.args.pool_trial.frequency_hz[1]==1.5f);
+    cJSON_AddItemToArray(trial_frequencies,cJSON_CreateNumber(1.8));
+    assert(!decode("/api/motion","pool_trial_start",trial_args,&trial_command));
+    cJSON_DeleteItemFromArray(trial_frequencies,2);
+    cJSON_ReplaceItemInArray(trial_frequencies,0,cJSON_CreateNumber(1.5));
+    cJSON_ReplaceItemInArray(trial_frequencies,1,cJSON_CreateNumber(1.0));
+    assert(!decode("/api/motion","pool_trial_start",trial_args,&trial_command));
+    cJSON_Delete(trial_args);
+
     fresh(0);assert(servo_test_start()==ESP_OK);all_stopped();
     control_snapshot_t snap;control_get(&snap);
     /* Synchronous set executes once, and an invalid device state keeps revision. */

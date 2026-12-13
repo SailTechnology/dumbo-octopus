@@ -100,6 +100,27 @@
       ]
     },
     {
+      "enum": "POOL_TRIAL_START",
+      "operation": "motion.pool_trial_start",
+      "route": "/api/motion",
+      "action": "pool_trial_start",
+      "label": "开始板载池试",
+      "parameters": [
+        "trial_id",
+        "config",
+        "forward_frequencies_hz"
+      ]
+    },
+    {
+      "enum": "POOL_TRIAL_STOP",
+      "operation": "motion.pool_trial_stop",
+      "route": "/api/motion",
+      "action": "pool_trial_stop",
+      "label": "停止板载池试",
+      "priority": "stop",
+      "parameters": []
+    },
+    {
       "enum": "MOTION_FREQUENCY",
       "operation": "motion.frequency",
       "route": "/api/motion",

@@ -1,4 +1,4 @@
-"""A55 四档、83组专用台架工具。默认离线；inspect/upload/arm/collect才联网。"""
+"""A55 四档步态台架工具。默认离线；inspect/upload/arm/collect才联网。"""
 from __future__ import annotations
 import argparse
 import copy
@@ -23,6 +23,13 @@ from station import Shore
 from measure import close_config
 
 PLAN = HERE / 'plan_four_frequency.json'
+VERTICAL_PLAN = HERE / 'plan_four_frequency_vertical_auxiliary.json'
+VERTICAL_AUXILIARY_SPECS = (
+    ('C074', 12.0, 8.0),
+    ('C075', -12.0, -8.0),
+    ('C076', 12.0, -8.0),
+    ('C077', -12.0, 8.0),
+)
 FRAME_COLUMNS = ['frame_index','time_us',*[f's{i}_us' for i in range(5)]]
 POWER_COLUMNS = ['observed_us','adc_sample_ms','pack_v','cell0_v','cell1_v','valid_mask',
                  *[x for i in range(5) for x in (f's{i}_sample_ms',f's{i}_bus_v',f's{i}_current_a')]]
@@ -82,10 +89,60 @@ def synthetic_release(dt=20):
 def conditions(plan):
     return {x['condition_id']:x for x in [*plan['conditions'],plan['static_control']]}
 
+def build_vertical_auxiliary_plan():
+    base=read(PLAN)
+    require(base['condition_count']==73 and len(base['conditions'])==73 and len(base['sequence'])==83,
+            '垂向辅助计划必须从冻结的73/83主计划派生')
+    require([x['condition_id'] for x in base['sequence'][-2:]]==['C001','Z000'],
+            '主计划末尾参考复测/静止基线不符')
+    base_conditions=conditions(base)
+    template=base_conditions['C001']
+    plan=copy.deepcopy(base)
+    plan['conditions']=[*plan['conditions']]
+    auxiliary_sequence=[]
+    for condition_id,a_bias,b_bias in VERTICAL_AUXILIARY_SPECS:
+        cond=copy.deepcopy(template)
+        label=f'垂向辅助筛选 A偏置{a_bias:+g}°/B偏置{b_bias:+g}°'
+        cond.update(condition_id=condition_id,category='V',label=label)
+        law=cond['recipe']['law']
+        law['A_bias_deg']=[a_bias,a_bias]
+        law['B_bias_deg']=[b_bias,b_bias]
+        plan['conditions'].append(cond)
+        seq=copy.deepcopy(base['sequence'][1])
+        seq.update(condition_id=condition_id,role='垂向辅助筛选',label=label)
+        auxiliary_sequence.append(seq)
+    plan['sequence']=[*base['sequence'][:-2],*auxiliary_sequence,*base['sequence'][-2:]]
+    for run_index,seq in enumerate(plan['sequence'],start=1):
+        seq['run_index']=run_index
+    added_s=sum(template['timing']['stop_ack_earliest_s']+10 for _ in VERTICAL_AUXILIARY_SPECS)
+    plan['condition_count']=len(plan['conditions'])
+    plan['run_count']=len(plan['sequence'])
+    plan['planned_total_s']=round(base['planned_total_s']+added_s,1)
+    plan['remaining_to_30min_s']=round(base['remaining_to_30min_s']-added_s,1)
+    plan['vertical_auxiliary_screen']=dict(
+        schema='a55_vertical_auxiliary_v1',
+        derived_from_plan_sha256=filehash(PLAN),
+        condition_ids=[x[0] for x in VERTICAL_AUXILIARY_SPECS],
+        baseline_condition='C001',
+        frequency_Hz=1.0,
+        A_amplitude_deg=45.0,
+        B_amplitude_deg=40.0,
+        A_phase_deg=-30.0,
+        bias_combinations=[dict(condition_id=cid,A_bias_deg=a,B_bias_deg=b)
+                           for cid,a,b in VERTICAL_AUXILIARY_SPECS],
+        added_nominal_s=added_s,
+        role='辅助筛选，不纳入Fx主排名',
+        direction='Fz需结合传感器轴向、reaction_sign和倒置安装姿态校准后解释为世界向下力')
+    return plan
+
 def verify_plan(plan):
-    require(plan['condition_count']==73 and len(plan['conditions'])==73 and len(plan['sequence'])==83,'不是批准的原四档73/83计划')
+    if 'vertical_auxiliary_screen' in plan:
+        require(digest(plan)==digest(build_vertical_auxiliary_plan()),'垂向辅助计划与冻结主计划/四组定义不符')
+    else:
+        require(plan['condition_count']==73 and len(plan['conditions'])==73 and len(plan['sequence'])==83 and plan['run_count']==83,
+                '不是批准的原四档73/83计划')
     require(plan['motion_source_sha256']==filehash(LEGACY/'a55_motion.py') and plan['reference_sha256']==filehash(REF),'冻结运动源/参考发生变化')
-    require([plan['sequence'][i]['condition_id'] for i in (81,82)]==['C001','Z000'],'末尾参考/静止基线不符')
+    require([x['condition_id'] for x in plan['sequence'][-2:]]==['C001','Z000'],'末尾参考/静止基线不符')
     hz={x['recipe']['law']['frequency_Hz'] for x in plan['conditions']}
     require(hz=={.75,1.,1.25,1.5},'原四档丢失')
 
@@ -123,6 +180,9 @@ def compile_condition(cond,r,cfg):
                                    peaks={k:v.tolist() for k,v in zip(('q_deg','v_deg_s','a_deg_s2'),peaks)})
 
 def compile_batch(out,release,plan_path=PLAN,release_base=None):
+    plan_path=Path(plan_path).resolve()
+    try:plan_path.relative_to(PROJECT)
+    except ValueError:raise ValueError('计划文件必须位于H盘项目目录内')
     p=read(plan_path);verify_plan(p);r=copy.deepcopy(release);dt=r['dt_ms']
     require(dt in (5,10,20),'需要板上实际PWM周期5/10/20ms；不自动改载波')
     evidence_files=[];snapshot=None
@@ -155,7 +215,7 @@ def compile_batch(out,release,plan_path=PLAN,release_base=None):
         offset+=len(rows)
     require(offset<=160000,'超过固件波形容量，不能删帧')
     data=np.concatenate(wave).astype('<u2').tobytes()
-    source_paths=[Path(__file__),HERE/'analysis.py',PLAN,LEGACY/'a55_motion.py',LEGACY/'campaign.py',LEGACY/'station.py',LEGACY/'measure.py',REF,FEATHER]
+    source_paths=[Path(__file__),HERE/'analysis.py',plan_path,LEGACY/'a55_motion.py',LEGACY/'campaign.py',LEGACY/'station.py',LEGACY/'measure.py',REF,FEATHER]
     manifest=dict(schema='a55_batch_manifest_v1',mode=r['mode'],created=datetime.now(timezone.utc).isoformat(),
         run_id=uuid.uuid4().hex,device_id=r['device_id'],firmware='1.1.4-bench1-n8r8',dt_ms=dt,count=offset,groups=compiled,
         plan_sha256=filehash(plan_path),wave_sha256=hashlib.sha256(data).hexdigest(),calibration_sha256=digest(r['calibration']),
@@ -171,7 +231,11 @@ def compile_batch(out,release,plan_path=PLAN,release_base=None):
     for src,name in evidence_files:
         target=root/name;target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(src,target)
     shutil.copy2(plan_path,root/'plan.json');(root/'wave.u16le').write_bytes(data)
-    save(root/'notes.json',dict(claude_corrections=NOTES,reference_at_group=82,
+    reference_groups=[g['index']+1 for g in compiled if g['role']=='参考复测']
+    auxiliary_groups=[g['index']+1 for g in compiled if g['role']=='垂向辅助筛选']
+    save(root/'notes.json',dict(claude_corrections=NOTES,reference_groups=reference_groups,
+        vertical_auxiliary_groups=auxiliary_groups,
+        vertical_auxiliary='仅作探索性Fz筛选，不进入Fx主排名；世界向下方向须结合传感器轴向、反力符号和倒置安装姿态核定',
         five_cycles='同一次运行的连续5周期，不是5次独立重复',phase='指令周期，非实测机械相位',yaw='三轴力不直接给真实yaw力矩'))
     csv_write(root/'command_angles.csv',['frame_index','group','nominal_ms',*JOINTS],commands)
     csv_write(root/'execution.csv',['group','condition','role','label','hz','effective_start_s','effective_end_s','cycles','nominal_stop_s','note'],
@@ -179,7 +243,7 @@ def compile_batch(out,release,plan_path=PLAN,release_base=None):
           g['timing']['effective_end_s'],g['timing']['cycles'],(g['count']-1)*dt/1000,g['note']) for g in compiled))
     for path in source_paths:
         target=root/'sources'/path.relative_to(PROJECT);target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(path,target)
-    return dict(root=str(root),groups=len(compiled),conditions=73,frames=offset,dt_ms=dt,mode=r['mode'],physical_experiment=False)
+    return dict(root=str(root),groups=len(compiled),conditions=len(p['conditions']),frames=offset,dt_ms=dt,mode=r['mode'],physical_experiment=False)
 
 def bundle(root):
     root=Path(root);m=read(root/'manifest.json');r=read(root/'release.json')
@@ -292,10 +356,12 @@ def discard(root,url,reason):
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__);sp=ap.add_subparsers(dest='cmd',required=True)
-    for name in ('template','format-template','compile','demo-compile','inspect','upload','arm','collect','archive','discard','analyze'):
+    for name in ('template','format-template','derive-vertical-plan','compile','demo-compile','inspect','upload','arm','collect','archive','discard','analyze'):
         a=sp.add_parser(name)
         if name in ('template','format-template','compile','demo-compile','inspect'):a.add_argument('--out',type=Path,required=True)
+        if name=='derive-vertical-plan':a.add_argument('--out',type=Path,default=VERTICAL_PLAN)
         if name=='compile':a.add_argument('--release',type=Path,required=True)
+        if name in ('compile','demo-compile'):a.add_argument('--plan',type=Path,default=PLAN)
         if name=='demo-compile':a.add_argument('--dt-ms',type=int,choices=[5,10,20],default=20)
         if name in ('upload','arm','collect','archive','discard','analyze'):a.add_argument('--root',type=Path,required=True)
         if name in ('inspect','upload','arm','collect','archive','discard'):a.add_argument('--board',required=True)
@@ -305,11 +371,15 @@ def main():
             a.add_argument('--force',type=Path,required=True);a.add_argument('--format',type=Path,required=True);a.add_argument('--anchors',type=Path)
     a=ap.parse_args()
     if a.cmd=='template':save(a.out,release_template());return str(a.out)
+    if a.cmd=='derive-vertical-plan':
+        plan=build_vertical_auxiliary_plan();verify_plan(plan);save(a.out,plan)
+        return dict(plan=str(a.out),conditions=plan['condition_count'],groups=plan['run_count'],
+                    planned_total_s=plan['planned_total_s'],remaining_to_30min_s=plan['remaining_to_30min_s'])
     if a.cmd=='format-template':
         from analysis import format_template
         save(a.out,format_template());return str(a.out)
-    if a.cmd=='compile':return compile_batch(a.out,read(a.release),release_base=a.release.parent)
-    if a.cmd=='demo-compile':return compile_batch(a.out,synthetic_release(a.dt_ms))
+    if a.cmd=='compile':return compile_batch(a.out,read(a.release),a.plan,release_base=a.release.parent)
+    if a.cmd=='demo-compile':return compile_batch(a.out,synthetic_release(a.dt_ms),a.plan)
     if a.cmd=='inspect':return inspect(a.board,a.out)
     if a.cmd=='upload':return upload(a.root,a.board)
     if a.cmd=='arm':return arm(a.root,a.board,a.delay)

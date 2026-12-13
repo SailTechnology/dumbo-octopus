@@ -11,6 +11,8 @@
     {"enum":"SWEEP_START","operation":"sweep.start","route":"/api/servo-program","action":"start","label":"开始往复","parameters":["servo","parameters","half_period_s","expected_revision"]},
     {"enum":"SWEEP_SPEED","operation":"sweep.speed","route":"/api/servo-program","action":"set_speed","label":"调整往复速度","parameters":["session_id","expected_revision","half_period_s"]},
     {"enum":"MOTION_START","operation":"motion.start","route":"/api/motion","action":"start","label":"开始运动","parameters":["config"]},
+    {"enum":"POOL_TRIAL_START","operation":"motion.pool_trial_start","route":"/api/motion","action":"pool_trial_start","label":"开始板载池试","parameters":["trial_id","config","forward_frequencies_hz"]},
+    {"enum":"POOL_TRIAL_STOP","operation":"motion.pool_trial_stop","route":"/api/motion","action":"pool_trial_stop","label":"停止板载池试","priority":"stop","parameters":[]},
     {"enum":"MOTION_FREQUENCY","operation":"motion.frequency","route":"/api/motion","action":"set_frequency","label":"调整拍动频率","parameters":["session_id","frequency_hz"]},
     {"enum":"MOTION_HEARTBEAT","operation":"motion.heartbeat","route":"/api/motion","action":"heartbeat","label":"兼容状态确认","parameters":["session_id"]},
     {"enum":"PARAMETERS_APPLY","operation":"parameters.apply","route":"/api/parameters","action":"apply","label":"应用运动参数","parameters":["config","revision"]},

@@ -7,6 +7,10 @@ typedef struct {
     bool stabilize;
     bool autonomous;
     bool inertial_assist;
+    bool depth_hold;
+    float depth_kp_us_per_m;
+    float depth_ki_us_per_m_s;
+    float depth_kd_us_per_mps;
     float frequency_hz;
     float amplitude_us;
     float twist_us;
@@ -57,6 +61,10 @@ static inline motion_config_t parameter_defaults(void) {
         .stabilize=false,
         .autonomous=false,
         .inertial_assist=false,
+        .depth_hold=false,
+        .depth_kp_us_per_m=0,
+        .depth_ki_us_per_m_s=0,
+        .depth_kd_us_per_mps=0,
         .frequency_hz=0.5,
         .amplitude_us=20,
         .twist_us=10,
@@ -104,6 +112,9 @@ static inline motion_config_t parameter_defaults(void) {
     }; return c;
 }
 static inline bool parameter_ranges_valid(const motion_config_t *c) {
+    if(!isfinite((double)c->depth_kp_us_per_m) || (double)c->depth_kp_us_per_m < -300 || (double)c->depth_kp_us_per_m > 300) return false;
+    if(!isfinite((double)c->depth_ki_us_per_m_s) || (double)c->depth_ki_us_per_m_s < -100 || (double)c->depth_ki_us_per_m_s > 100) return false;
+    if(!isfinite((double)c->depth_kd_us_per_mps) || (double)c->depth_kd_us_per_mps < -300 || (double)c->depth_kd_us_per_mps > 300) return false;
     if(!isfinite((double)c->frequency_hz) || (double)c->frequency_hz < 1e-06 || (double)c->frequency_hz > 3e+38) return false;
     if(!isfinite((double)c->amplitude_us) || (double)c->amplitude_us < -3e+38 || (double)c->amplitude_us > 3e+38) return false;
     if(!isfinite((double)c->twist_us) || (double)c->twist_us < -3e+38 || (double)c->twist_us > 3e+38) return false;
@@ -198,6 +209,7 @@ static inline bool parameter_live_compatible(const motion_config_t *a,const moti
     if(a->stabilize != b->stabilize) return false;
     if(a->autonomous != b->autonomous) return false;
     if(a->inertial_assist != b->inertial_assist) return false;
+    if(a->depth_hold != b->depth_hold) return false;
     if(a->frequency_slew_hz_s != b->frequency_slew_hz_s) return false;
     if(a->slew_us_s != b->slew_us_s) return false;
     if(a->ramp_s != b->ramp_s) return false;
@@ -243,6 +255,10 @@ static inline bool parameter_equal(const motion_config_t *a,const motion_config_
     if(a->stabilize != b->stabilize) return false;
     if(a->autonomous != b->autonomous) return false;
     if(a->inertial_assist != b->inertial_assist) return false;
+    if(a->depth_hold != b->depth_hold) return false;
+    if(a->depth_kp_us_per_m != b->depth_kp_us_per_m) return false;
+    if(a->depth_ki_us_per_m_s != b->depth_ki_us_per_m_s) return false;
+    if(a->depth_kd_us_per_mps != b->depth_kd_us_per_mps) return false;
     if(a->frequency_hz != b->frequency_hz) return false;
     if(a->amplitude_us != b->amplitude_us) return false;
     if(a->twist_us != b->twist_us) return false;

@@ -5,6 +5,7 @@
 #include "servo_current_guard.h"
 #include "motion_control.h"
 #include "servo_program.h"
+#include "pool_trial_sequence.h"
 
 /* S4 remains the default for legacy clients and idle current sampling. */
 #define SERVO_TEST_INDEX 4
@@ -49,6 +50,12 @@ typedef struct {
     servo_supply_fault_t supply_fault;
 } servo_group_snapshot_t;
 
+typedef struct {
+    pool_trial_sequence_t sequence;
+    float forward_frequency_hz[POOL_TRIAL_FREQUENCY_LEVELS];
+    bool depth_control_enabled;
+} servo_pool_trial_snapshot_t;
+
 esp_err_t servo_test_start(void);
 /* Recursive core transaction boundary: typed dispatcher and driver APIs share
  * one owner lock, so revision validation cannot race a protection/OTA stop. */
@@ -74,6 +81,9 @@ esp_err_t servo_group_set_pwm_frequency(unsigned int hz);
 
 void servo_motion_get(motion_snapshot_t *snapshot);
 esp_err_t servo_motion_start(const motion_config_t *config);
+esp_err_t servo_pool_trial_start(uint8_t trial_id, const motion_config_t *config,
+                                 const float forward_frequency_hz[POOL_TRIAL_FREQUENCY_LEVELS]);
+void servo_pool_trial_get(servo_pool_trial_snapshot_t *snapshot);
 esp_err_t servo_motion_refresh(uint32_t session_id);
 esp_err_t servo_motion_set_frequency(uint32_t session_id, float target_hz);
 esp_err_t servo_pool_frequency(uint32_t session_id, uint32_t revision, uint64_t sample_ms, float target_hz);

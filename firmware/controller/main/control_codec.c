@@ -108,6 +108,21 @@ static bool decode(const char *route,const char *action,const cJSON *o,control_c
     }
     if(!strcmp(route,"/api/motion")){
         if(!strcmp(action,"start")){c->op=CONTROL_MOTION_START;return parameter_decode(cJSON_GetObjectItemCaseSensitive(o,"config"),&c->args.parameters.config);}
+        if(!strcmp(action,"pool_trial_start")){
+            c->op=CONTROL_POOL_TRIAL_START;
+            uint32_t trial_id;
+            if(!integer(o,"trial_id",&trial_id,4)||trial_id<1||
+               !parameter_decode(cJSON_GetObjectItemCaseSensitive(o,"config"),&c->args.pool_trial.config))return false;
+            c->args.pool_trial.trial_id=(uint8_t)trial_id;
+            const cJSON *freq=cJSON_GetObjectItemCaseSensitive(o,"forward_frequencies_hz");
+            if(c->args.pool_trial.trial_id==3){
+                if(!cJSON_IsArray(freq)||cJSON_GetArraySize(freq)!=(int)POOL_TRIAL_FREQUENCY_LEVELS)return false;
+                for(unsigned i=0;i<POOL_TRIAL_FREQUENCY_LEVELS;i++){const cJSON *v=cJSON_GetArrayItem(freq,i);if(!cJSON_IsNumber(v)||!isfinite(v->valuedouble)||v->valuedouble<.1||v->valuedouble>2.0)return false;c->args.pool_trial.frequency_hz[i]=(float)v->valuedouble;}
+                if(!(c->args.pool_trial.frequency_hz[0]<c->args.pool_trial.frequency_hz[1]))return false;
+            }
+            return true;
+        }
+        if(!strcmp(action,"pool_trial_stop")){c->op=CONTROL_POOL_TRIAL_STOP;return true;}
         if(!strcmp(action,"pool_frequency")){
             double ms;c->op=CONTROL_POOL_FREQUENCY;
             if(!real(o,"sample_ms",&ms)||ms<1||ms>9007199254740991.||ms!=floor(ms))return false;

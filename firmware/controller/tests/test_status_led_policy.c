@@ -14,11 +14,11 @@ int main(void)
         {.enabled=true,.generator=true,.autonomous=true,.remaining_ms=2000},
         {.enabled=true,.generator=true,.saturated=true},
         {.stop_reason="motion_complete"},{.stop_reason="manual_stop"},
-        {.ota=true},{.fault=true,.ota=true}
+        {.ota=true},{.fault=true,.ota=true},{.fault=true,.stop_reason="depth_safety_limit"}
     };
     const unsigned colors[][3]={{0,0,204},{102,0,204},{0,204,204},{0,204,0},
         {0,204,0},{204,204,0},{204,204,0},{204,204,204},{0,0,204},
-        {204,204,204},{204,0,0}};
+        {204,204,204},{204,0,0},{204,0,0}};
     for(unsigned t=0;t<10000;t+=17){
         for(unsigned i=0;i<sizeof(modes)/sizeof(modes[0]);i++){
             status_indicator_t v=movement_indicator(&modes[i],t,204);
@@ -40,8 +40,8 @@ int main(void)
         }
     }
     assert(!movement_fault_reason(NULL)&&!movement_fault_reason("fault_reset")&&!movement_fault_reason("motion_complete"));
-    const char *faults[]={"motion_imu_stale","motion_tilt_limit","motion_timing_fault","motion_driver_error","motion_lease_expired","connection_timeout","battery_shutdown","motion_imu_busy"};
-    for(unsigned i=0;i<8;i++)assert(movement_fault_reason(faults[i]));
+    const char *faults[]={"motion_imu_stale","motion_tilt_limit","motion_timing_fault","motion_driver_error","motion_lease_expired","connection_timeout","battery_shutdown","motion_imu_busy","tilt_safety_limit","depth_safety_limit"};
+    for(unsigned i=0;i<10;i++)assert(movement_fault_reason(faults[i]));
     puts("Status policy v3: steady movement/battery/sample colors across all phases; fault/OTA priority passed");
     assert(status_led_test_parameters_valid(STATUS_LED_TEST_OFF, 1, 1000));
     assert(status_led_test_parameters_valid(STATUS_LED_TEST_BOTH, 32, 120000));

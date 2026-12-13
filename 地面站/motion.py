@@ -140,12 +140,12 @@ class MotionLink:
     def command(self, body):
         a = self.app
         action = body.get('action')
-        if action not in ('start', 'heartbeat', 'set_frequency', 'stop'):
+        if action not in ('start', 'pool_trial_start', 'pool_trial_stop', 'heartbeat', 'set_frequency', 'stop'):
             raise ValueError('不支持的运动命令')
         if a.source != 'live':
             raise RuntimeError('请先连接主板；离线预演不会发送运动命令')
         monitor = a.server.monitor
-        if action == 'start':
+        if action in ('start', 'pool_trial_start'):
             a.yield_manual_for_takeover()
             a.busy()
             config = validate(body.get('config'))
@@ -171,6 +171,22 @@ class MotionLink:
             if current.get('internal_imu_mount_available') is not True:
                 wire['mount_deg']=copy.deepcopy(current.get('config',{}).get('mount_deg',[0,0,0]))
             payload.update(config=wire)
+            if action == 'pool_trial_start':
+                trial_id=body.get('trial_id')
+                if type(trial_id) is not int or trial_id not in (1, 2, 3, 4):
+                    raise ValueError('池试编号必须为 1、2、3 或 4')
+                if not config['stabilize'] or not config['depth_hold'] or not config['autonomous']:
+                    raise ValueError('池试要求启用姿态稳定、深度保持和板载自主运行')
+                if abs(config['depth_kp_us_per_m']) < 1e-3:
+                    raise ValueError('池试需要非零深度比例增益；当前配置无法跟踪上下目标或抑制前进时的深度漂移')
+                payload['trial_id']=trial_id
+                if trial_id==3:
+                    freqs=body.get('forward_frequencies_hz')
+                    if (not isinstance(freqs,list) or len(freqs)!=2 or
+                        any(type(v) not in (int,float) or not math.isfinite(v) or not .1<=v<=2 for v in freqs) or
+                        not freqs[0]<freqs[1]):
+                        raise ValueError('前进频率必须是递增的两个有效挡位')
+                    payload['forward_frequencies_hz']=freqs
         elif action in ('heartbeat', 'set_frequency'):
             if any(type(body.get(k)) is not int or not 0 < body[k] <= 0xffffffff for k in ('boot_id', 'session_id')):
                 raise ValueError('运动会话标识无效')
@@ -187,7 +203,7 @@ class MotionLink:
                 if any(body[k] != current.get(k) for k in ('boot_id', 'session_id')):
                     raise RuntimeError('调频会话已过期，请使用当前运行会话')
                 payload['frequency_hz'] = target
-        else:
+        elif action in ('stop','pool_trial_stop'):
             payload = {'action': 'stop'}
         # No retry, and no background renewal after browser close/disconnect.
         result = a.transport(monitor.url, '/api/motion', payload, timeout=1.5)
@@ -208,9 +224,10 @@ class MotionLink:
             if action == 'stop' and control.get('pwm_enabled') is not False:
                 raise RuntimeError('主板尚未确认全部 PWM 停止')
             result = {**result, 'motion_state_pending': True}
-        if action == 'start':
+        if action in ('start','pool_trial_start'):
             self.save(config)
-            a.workspace.event('板载运动启动命令已完成', detail='手动结束；运行会话以最新遥测为准')
+            a.workspace.event('板载池试启动命令已完成' if action=='pool_trial_start' else '板载运动启动命令已完成',
+                              detail='等待深度稳定后自动执行；任务在主板上运行')
         elif action == 'stop':
             a.workspace.event('发生器与全部 PWM 已停止')
         elif action == 'set_frequency':

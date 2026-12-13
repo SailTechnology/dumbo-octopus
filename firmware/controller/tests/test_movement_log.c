@@ -54,10 +54,25 @@ int main(void){
     const char *clock="{\"device_id\":\"test\",\"boot_id\":123,\"utc_ms\":1793923200000}";
     httpd_req_t req={.content_len=(int)strlen(clock),.body=clock};assert(clock_post(&req)==ESP_OK);
     o=read_page("kind=events&limit=1");cJSON *row=cJSON_GetArrayItem(cJSON_GetObjectItem(o,"rows"),0);assert(cJSON_IsNumber(cJSON_GetObjectItem(row,"utc_ms")));assert(cJSON_GetObjectItem(row,"utc_ms")->valuedouble-cJSON_GetObjectItem(row,"uptime_ms")->valuedouble==s_utc_offset);cJSON_Delete(o);
+    s_samples[0]=(log_sample_t){.seq=1,.ms=test_ms,.depth_m=1.25f,.depth_target_m=1.2f,
+        .depth_error_m=.05f,.depth_rate_mps=.01f,.depth_correction_us=-4.0f};
+    s_sample_seq=1;o=read_page("kind=samples&limit=1");
+    row=cJSON_GetArrayItem(cJSON_GetObjectItem(o,"rows"),0);
+    assert(fabs(cJSON_GetObjectItem(row,"depth_m")->valuedouble-1.25)<1e-5);
+    assert(fabs(cJSON_GetObjectItem(row,"depth_target_m")->valuedouble-1.2)<1e-5);
+    assert(fabs(cJSON_GetObjectItem(row,"depth_error_m")->valuedouble-.05)<1e-5);
+    assert(fabs(cJSON_GetObjectItem(row,"depth_rate_mps")->valuedouble-.01)<1e-5);
+    assert(fabs(cJSON_GetObjectItem(row,"depth_correction_us")->valuedouble+4.0)<1e-5);
+    cJSON *meta=read_page("kind=samples&limit=1");
+    assert(cJSON_GetObjectItem(meta,"sample_hz")->valuedouble==10);
+    assert(cJSON_GetObjectItem(meta,"window_s")->valuedouble==600);
+    assert(strstr(cJSON_GetObjectItem(meta,"storage")->valuestring,"volatile"));
+    cJSON_Delete(meta);
+    cJSON_Delete(o);
     clock="{\"device_id\":\"other\",\"boot_id\":123,\"utc_ms\":1793923200000}";req.content_len=strlen(clock);req.body=clock;assert(clock_post(&req)==ESP_FAIL);
     test_ms+=WINDOW_MS+1;o=read_page("kind=events");assert(!cJSON_GetArraySize(cJSON_GetObjectItem(o,"rows")));assert(!cJSON_IsTrue(cJSON_GetObjectItem(o,"more")));cJSON_Delete(o);
     assert(log_get(&(httpd_req_t){.query="limit=999"})==ESP_FAIL);
-    puts("PASS production rolling log wrap, gap detection, pagination, 30 minute expiry, UTC projection and clock identity");
+    puts("PASS production rolling log wrap, gap detection, pagination, 30 minute expiry, UTC projection, clock identity and depth telemetry serialization");
     free(response);free(s_events);free(s_samples);
 }
 

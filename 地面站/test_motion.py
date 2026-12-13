@@ -180,6 +180,29 @@ class MotionTests(unittest.TestCase):
         self.assertEqual(len(self.calls),2);self.assertEqual(self.calls[-1][1]['config']['duration_s'],0)
         self.link.snapshot();self.link.snapshot();self.assertEqual(len(self.calls),2)
 
+    def test_pool_trial_requires_nonzero_depth_proportional_gain(self):
+        self.app.source='live';self.reply.update(parameter_schema=1,heading_hold_available=True,
+            autonomous_stabilize_available=True)
+        config=defaults();config.update(stabilize=True,depth_hold=True,autonomous=True)
+        body={'action':'pool_trial_start','boot_id':31,'trial_id':2,'config':config}
+        with self.assertRaisesRegex(ValueError,'非零深度比例增益'):
+            self.link.command(body)
+        self.assertTrue(all(payload is None for _,payload in self.calls))
+        config['depth_kp_us_per_m']=50
+        self.link.command(body)
+        self.assertEqual(self.calls[-1][1]['action'],'pool_trial_start')
+        self.assertEqual(self.calls[-1][1]['trial_id'],2)
+        body['trial_id']=4
+        self.link.command(body)
+        self.assertEqual(self.calls[-1][1]['trial_id'],4)
+        body.update(trial_id=3,forward_frequencies_hz=[1.0,1.5])
+        self.link.command(body)
+        self.assertEqual(self.calls[-1][1]['forward_frequencies_hz'],[1.0,1.5])
+        for frequencies in ([1.0,.8],[.5,1.0,1.5]):
+            body['forward_frequencies_hz']=frequencies
+            with self.assertRaisesRegex(ValueError,'两个有效挡位'):
+                self.link.command(body)
+
     def test_frequency_uses_live_session_and_accepts_wider_value(self):
         self.app.source='live';self.reply['active']=True
         self.link.command({'action':'set_frequency','boot_id':31,'session_id':2,'frequency_hz':5})

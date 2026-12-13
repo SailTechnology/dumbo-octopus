@@ -242,6 +242,7 @@ static void status_task(void *argument)
         servo_group_snapshot_t group; servo_group_get(&group);
         servo_test_snapshot_t servo; servo_test_get(&servo);
         motion_snapshot_t motion; servo_motion_get(&motion);
+        servo_pool_trial_snapshot_t pool_trial; servo_pool_trial_get(&pool_trial);
         if(!motion.active || motion.session_id!=indicator_session)limited_until_ms=0;
         indicator_session=motion.session_id;
         if(motion.active && motion.saturated)limited_until_ms=now+1000;
@@ -250,13 +251,17 @@ static void status_task(void *argument)
         portEXIT_CRITICAL(&s_lock);
         status_indicator_t battery=battery_indicator(group.battery_valid,connected,group.cell_v[0],group.cell_v[1],now,BOARD_STATUS_LED_MAX_BRIGHTNESS);
         bool fault=group.protection.latched || group.shutdown_requested ||
+            pool_trial.sequence.state==POOL_TRIAL_FAILED ||
             (peripherals.complete && (!identity_ok(&peripherals.imu) || !identity_ok(&peripherals.ina[0]) || !identity_ok(&peripherals.ina[1]))) ||
             movement_fault_reason(servo.reason);
         const movement_status_t movement_status={.fault=fault,.ota=ota_update_is_busy(),.enabled=group.enabled,
-            .generator=motion.active,.stabilize=motion.config.stabilize,.autonomous=false,
+            .generator=motion.active,.stabilize=motion.config.stabilize,.autonomous=motion.config.autonomous,
             .saturated=motion.active && now<limited_until_ms,.phase_rad=motion.phase_rad,
             .remaining_ms=motion.end_ms>now?motion.end_ms-now:0,.stop_reason=servo.reason};
         status_indicator_t movement=movement_indicator(&movement_status,now,BOARD_STATUS_LED_MAX_BRIGHTNESS);
+        if(pool_trial.sequence.state==POOL_TRIAL_WAIT_STABLE && !fault && !movement_status.ota) {
+            movement=(status_indicator_t){{0,BOARD_STATUS_LED_MAX_BRIGHTNESS,BOARD_STATUS_LED_MAX_BRIGHTNESS},"pool_trial_wait_stable"};
+        }
         uint64_t remaining=0;
         const char *capture_stop=group.low_battery?"battery_low":group.shutdown_requested?"power_shutdown":
             group.protection.latched?"protection_latched":fault?"hardware_fault":movement_status.ota?"ota_busy":

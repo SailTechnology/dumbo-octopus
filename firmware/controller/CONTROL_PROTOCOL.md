@@ -14,7 +14,7 @@
 - `POST /api/control`：`operation`、`arguments` 和 `control` 信封。
 - `GET /api/control?command_id=<32位小写十六进制>`：查询该命令结果。
 
-0.9.2-n8r8 追加 `motion.pool_frequency`：只在既有手动运动会话上叠加临时拍频，参数为 `session_id`、`parameter_revision`、`sample_ms`（本次启动的融合状态 esp_timer 毫秒）及 `frequency_hz`。与通用控制信封修订号分别校验；不覆盖配置、不写 NVS、不启动 PWM。能力由 `GET /api/motion` 的 `pool_frequency_available` 回读；`pool_frequency_active`、`pool_sample_ms` 和 `pool_target_hz` 校验实际受理的覆盖量。失去新样本满 1 s 或本轮达 60 s 即回到原手动拍频，结束或故障后不自动重新授权；普通运动仍是手动停止。主板没有独立光惯定深器，`depth_hold_available` 仍为 false。详见[水池首测手册](../../步态控制总控_20261115/展腕垂向闭环与水池首测_20261121.md)。
+0.9.2-n8r8 追加 `motion.pool_frequency`：只在既有手动运动会话上叠加临时拍频，参数为 `session_id`、`parameter_revision`、`sample_ms`（本次启动的融合状态 esp_timer 毫秒）及 `frequency_hz`。与通用控制信封修订号分别校验；不覆盖配置、不写 NVS、不启动 PWM。能力由 `GET /api/motion` 的 `pool_frequency_available` 回读；`pool_frequency_active`、`pool_sample_ms` 和 `pool_target_hz` 校验实际受理的覆盖量。失去新样本满 1 s 或本轮达 60 s 即回到原手动拍频，结束或故障后不自动重新授权；普通运动仍是手动停止。后续 1.1.5-bench2-n8r8 试验构建增加深度计反馈的目标深度捕获和有界共同扑幅 PI-D 修正，`depth_hold_available` 由 `GET /api/motion` 的传感器与会话字段给出，修正限幅为 ±10 μs。深度增益默认全零，地面站首次启动 5 cm 双向校验时可使用临时 `Kp=50 μs/m、Ki=Kd=0`；这只是限幅下的辨向起点，水池确认符号前不能把它当作已校准定深参数。校验通过后再依次执行 40 s 定深、30 cm 上下移动和直线前进两档：1.0 Hz 与 1.5 Hz 各 20 s。详见[明日去腕版池试流程](../../docs/experiments/2026-12-14-pool-trial/README.md)。
 
 信封必须包含 `device_id`、`boot_id`、`expected_revision`、`command_id`。示例仅说明协议，不自动发送：
 

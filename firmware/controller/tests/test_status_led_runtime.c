@@ -19,6 +19,8 @@ typedef int portMUX_TYPE;
 #define pdPASS 1
 #define ESP_LOGI(...) ((void)0)
 #define ESP_LOGE(...) ((void)0)
+int fin_bench_light(uint8_t rgb[3], uint8_t peak, char token[33]);
+void fin_bench_light_sent(int index, const char *token, uint64_t us);
 #define RMT_CLK_SRC_DEFAULT 0
 typedef void *rmt_channel_handle_t;
 typedef void *rmt_encoder_handle_t;
@@ -39,6 +41,12 @@ esp_err_t rmt_del_encoder(rmt_encoder_handle_t);
 esp_err_t rmt_transmit(rmt_channel_handle_t, rmt_encoder_handle_t, const void *, size_t, const rmt_transmit_config_t *);
 esp_err_t rmt_tx_wait_all_done(rmt_channel_handle_t, int);
 #include "../main/status_led.c"
+void servo_pool_trial_get(servo_pool_trial_snapshot_t *snapshot)
+{memset(snapshot,0,sizeof(*snapshot));}
+int fin_bench_light(uint8_t rgb[3], uint8_t peak, char token[33])
+{(void)rgb;(void)peak;(void)token;return -1;}
+void fin_bench_light_sent(int index, const char *token, uint64_t us)
+{(void)index;(void)token;(void)us;}
 static ps_run_t capture_test;
 bool pool_sample_live(void){return ps_live(capture_test.phase);}
 void pool_sample_summary(ps_run_t *out){*out=capture_test;}
@@ -266,7 +274,7 @@ void vTaskDelay(unsigned ms)
     case 30: {
         status_led_snapshot_t led;status_led_get(&led);
         assert(!strcmp(led.state,"motion_limited")&&actual_rgb[1][0]==204);
-        clock_us=9000000;return;
+        test_motion.config.autonomous=false;clock_us=9000000;return;
     }
     case 31: {
         status_led_snapshot_t led;status_led_get(&led);

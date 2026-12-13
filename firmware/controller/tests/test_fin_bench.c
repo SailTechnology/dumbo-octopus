@@ -13,6 +13,7 @@ static int mbedtls_sha256(const unsigned char *input,size_t len,unsigned char ou
 #include "test_servo_group_runtime.c"
 #undef main
 #include "cJSON.h"
+#include "depth_sensor.h"
 #include "status_led.h"
 #include "../main/parameter_codec.c"
 typedef struct {int method;size_t content_len;} httpd_req_t;
@@ -53,6 +54,7 @@ bool ota_update_is_busy(void){return false;}
 bool pool_sample_live(void){return false;}
 uint32_t navigation_board_boot_id(void){return 17;}
 void navigation_device_id(char out[13]){strcpy(out,"board0000001");}
+void depth_snapshot(depth_snapshot_t *s){memset(s,0,sizeof(*s));}
 void status_led_test_get(status_led_test_snapshot_t *s){memset(s,0,sizeof *s);}
 #define names bench_state_names
 #define EMPTY FIN_BENCH_EMPTY

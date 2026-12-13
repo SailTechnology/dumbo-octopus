@@ -45,8 +45,8 @@ typedef struct {
 static inline bool movement_fault_reason(const char *reason)
 {
     return reason && strcmp(reason,"fault_reset") &&
-        (strstr(reason,"error") || strstr(reason,"timeout") || strstr(reason,"stale") ||
-         strstr(reason,"fault") || strstr(reason,"tilt_limit") || strstr(reason,"lease_expired") ||
+        (strstr(reason,"error") || strstr(reason,"timeout") || strstr(reason,"stale") || strstr(reason,"invalid") ||
+         strstr(reason,"fault") || strstr(reason,"tilt_limit") || strstr(reason,"safety_limit") || strstr(reason,"lease_expired") ||
          !strcmp(reason,"motion_imu_busy") || !strcmp(reason,"battery_shutdown"));
 }
 

@@ -12,6 +12,7 @@
 #include "servo_program_http.h"
 #include "control_http.h"
 #include "navigation.h"
+#include "depth_sensor.h"
 #include "esp_timer.h"
 
 #include "parameter_codec.h"
@@ -30,7 +31,9 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     if(!s.active)imu_mount_get(s.config.mount_deg,NULL);
     servo_group_snapshot_t group; servo_group_get(&group);
     servo_test_snapshot_t single; servo_test_get(&single);
+    servo_pool_trial_snapshot_t trial; servo_pool_trial_get(&trial);
     navigation_snapshot_t nav; navigation_get(&nav);
+    depth_snapshot_t depth; depth_snapshot(&depth);
     char id[13];navigation_device_id(id);
     uint64_t now=esp_timer_get_time()/1000;
     float rpy[3]={0},rate[3]={0};
@@ -45,6 +48,16 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON_AddBoolToObject(o,"internal_imu_mount_available",true);
     cJSON_AddNumberToObject(o,"boot_id",navigation_board_boot_id());
     cJSON_AddNumberToObject(o,"server_ms",now);
+    static const char *trial_states[]={"idle","waiting_stable_depth","running","complete","failed","cancelled"};
+    static const char *trial_stages[]={"none","captured","hold_initial","descend","hold_low","ascend","hold_reference","forward","finished"};
+    cJSON_AddStringToObject(o,"pool_trial_state",trial_states[trial.sequence.state<=POOL_TRIAL_CANCELLED?trial.sequence.state:POOL_TRIAL_FAILED]);
+    cJSON_AddStringToObject(o,"pool_trial_stage",trial_stages[trial.sequence.stage<=POOL_TRIAL_STAGE_FINISHED?trial.sequence.stage:POOL_TRIAL_STAGE_NONE]);
+    cJSON_AddNumberToObject(o,"pool_trial_id",trial.sequence.trial_id);
+    cJSON_AddStringToObject(o,"pool_trial_reason",trial.sequence.reason?trial.sequence.reason:"idle");
+    cJSON_AddBoolToObject(o,"pool_trial_depth_control_enabled",trial.depth_control_enabled);
+    cJSON_AddNumberToObject(o,"pool_trial_reference_m",trial.sequence.reference_m);
+    cJSON_AddNumberToObject(o,"pool_trial_target_m",trial.sequence.target_m);
+    floats(o,"pool_trial_forward_frequencies_hz",trial.forward_frequency_hz,POOL_TRIAL_FREQUENCY_LEVELS);
     cJSON_AddItemToObject(o,"servo_program",servo_program_json());
     cJSON_AddItemToObject(o,"control",control_status_json());
     if(receipt)cJSON_AddItemToObject(o,"receipt",control_receipt_json(receipt));
@@ -54,8 +67,6 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON_AddBoolToObject(o,"pwm_enabled",group.enabled);
     cJSON_AddBoolToObject(o,"saturated",s.saturated);
     cJSON_AddBoolToObject(o,"pose_valid",pose_valid);
-    cJSON_AddBoolToObject(o,"depth_hold_available",false);
-    /* Estimation/PID are on the station, not an autonomous onboard depth hold. */
     cJSON_AddBoolToObject(o,"pool_frequency_available",true);
     cJSON_AddBoolToObject(o,"pool_frequency_active",motion_pool_live(&s,now));
     cJSON_AddBoolToObject(o,"pool_frequency_expired",s.pool_expired);
@@ -69,6 +80,25 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON_AddStringToObject(o,"link_policy","manual_stop");
     cJSON_AddBoolToObject(o,"heading_hold_available",true);
     cJSON_AddBoolToObject(o,"inertial_assist_available",true);
+    cJSON_AddBoolToObject(o,"depth_sensor_valid",depth.valid && depth.zeroed && depth.age_ms<=MOTION_DEPTH_MAX_MS);
+    cJSON_AddBoolToObject(o,"depth_sensor_zeroed",depth.zeroed);
+    cJSON_AddNumberToObject(o,"depth_sensor_age_ms",depth.age_ms==UINT64_MAX?999999:(double)depth.age_ms);
+    if(depth.valid && depth.zeroed) cJSON_AddNumberToObject(o,"depth_sensor_m",depth.depth_m);
+    else cJSON_AddNullToObject(o,"depth_sensor_m");
+    cJSON_AddBoolToObject(o,"depth_hold_active",s.active && s.config.depth_hold && s.depth_valid);
+    if(s.active && s.config.depth_hold && s.depth_valid) {
+        cJSON_AddNumberToObject(o,"depth_target_m",s.depth_target_m);
+        cJSON_AddNumberToObject(o,"depth_m",s.depth_m);
+        cJSON_AddNumberToObject(o,"depth_error_m",s.depth_error_m);
+        cJSON_AddNumberToObject(o,"depth_rate_mps",s.depth_rate_mps);
+        cJSON_AddNumberToObject(o,"depth_correction_us",s.depth_correction_us);
+    } else {
+        cJSON_AddNullToObject(o,"depth_target_m");
+        cJSON_AddNullToObject(o,"depth_m");
+        cJSON_AddNullToObject(o,"depth_error_m");
+        cJSON_AddNullToObject(o,"depth_rate_mps");
+        cJSON_AddNullToObject(o,"depth_correction_us");
+    }
     cJSON_AddNumberToObject(o,"accel_window_s",1);
     bool inertial_valid=s.active && s.config.stabilize && s.config.inertial_assist &&
         s.inertial_valid && pose_valid;

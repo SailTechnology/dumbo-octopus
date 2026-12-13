@@ -24,7 +24,8 @@ def export(app):
     # Pin each ring's end sequence; samples continue recording while downloading.
     header=fetch(app,limit=1);boot=header['boot_id'];frames=[]
     frames.append(dict(type='header',kind='dumbo_board_movement_log',schema=1,device_id=app.device_id,boot_id=boot,
-                       storage=header['storage'],clock_synced=header['clock_synced'],utc_offset_ms=header.get('utc_offset_ms'),window_s=1800,sample_hz=header.get('sample_hz',1)))
+                       storage=header['storage'],clock_synced=header['clock_synced'],utc_offset_ms=header.get('utc_offset_ms'),
+                       window_s=header.get('window_s',0),sample_hz=header.get('sample_hz',1)))
     for kind in ('events','samples'):
         after=0;end=0
         for _ in range(120):

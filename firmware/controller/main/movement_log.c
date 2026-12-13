@@ -1,5 +1,5 @@
-#include "movement_log.h"
 #include "servo_test.h"
+#include "movement_log.h"
 #include "navigation.h"
 #include "power_monitor.h"
 #include "esp_heap_caps.h"
@@ -14,12 +14,13 @@
 #include <string.h>
 
 #define WINDOW_MS 1800000ULL
-#define SAMPLE_CAP 1800u
+#define SAMPLE_CAP 6000u
 #define EVENT_CAP 512u
 typedef struct {
     uint64_t seq,ms;
     uint32_t session,revision;
-    float rpy[3],rate[3],correction[3],current[5],voltage,phase,frequency;
+    float rpy[3],rate[3],accel_world[3],correction[3],current[5],voltage,phase,frequency;
+    float depth_m,depth_target_m,depth_error_m,depth_rate_mps,depth_correction_us;
     uint16_t pwm[5],flags;
 } log_sample_t;
 typedef struct {uint64_t seq,ms;int result;char action[40],detail[192];} log_event_t;
@@ -34,7 +35,7 @@ void movement_log_audit(const char *source,const cJSON *payload,int result) {
     const char *action=cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(payload,"action"));
     char name[40];snprintf(name,sizeof(name),"%s/%s",source,action?action:"request");
     movement_log_event(name,"command result",result);
-    const char *allowed[]={"config","parameters","angles_deg","pulse_us","frequency_hz","current_limit_a","enabled","mode","servo","field"};
+    const char *allowed[]={"config","parameters","angles_deg","pulse_us","frequency_hz","forward_frequencies_hz","trial_id","current_limit_a","enabled","mode","servo","field"};
     for(unsigned i=0;i<sizeof(allowed)/sizeof(*allowed);i++) {
         const cJSON *value=cJSON_GetObjectItemCaseSensitive(payload,allowed[i]);if(!value)continue;
         if(cJSON_IsObject(value)) {
@@ -54,15 +55,31 @@ static void logger_task(void *arg) {
     motion_snapshot_t m;servo_group_snapshot_t g;servo_test_snapshot_t servo;
     navigation_snapshot_t nav;power_snapshot_t power;
     bool was_enabled=false,was_motion=false;uint32_t revision=0;const char *reason=NULL;
+    pool_trial_state_t last_trial_state=POOL_TRIAL_IDLE;pool_trial_stage_t last_trial_stage=POOL_TRIAL_STAGE_NONE;
     while(true) {
         uint64_t now=millis();servo_motion_get(&m);servo_group_get(&g);servo_test_get(&servo);
+        servo_pool_trial_snapshot_t trial;servo_pool_trial_get(&trial);
         navigation_get(&nav);power_monitor_get(&power);
         log_sample_t row={.ms=now,.session=m.session_id,.revision=m.parameter_revision,
-            .voltage=NAN,.phase=m.phase_rad,.frequency=m.current_frequency_hz};
+            .voltage=NAN,.phase=m.phase_rad,.frequency=m.current_frequency_hz,
+            .depth_m=NAN,.depth_target_m=NAN,.depth_error_m=NAN,.depth_rate_mps=NAN,
+            .depth_correction_us=NAN};
         bool fresh=nav.sensor_ready&&nav.samples&&nav.driver_error==ESP_OK&&now>=nav.updated_ms&&now-nav.updated_ms<=150;
         float rpy[3],rate[3];fresh=fresh&&motion_body(&m.config,nav.attitude_quaternion,nav.gyro_rps,rpy,rate);
-        row.flags=(servo.enabled?1:0)|(m.active?2:0)|(fresh?4:0)|(m.saturated?8:0)|(g.protection.latched?16:0)|(g.protection.enabled?32:0);
-        for(unsigned i=0;i<3;i++){row.rpy[i]=fresh?rpy[i]:NAN;row.rate[i]=fresh?rate[i]:NAN;row.correction[i]=m.active?m.correction_us[i]:0;}
+        row.flags=(servo.enabled?1:0)|(m.active?2:0)|(fresh?4:0)|(m.saturated?8:0)|
+            (g.protection.latched?16:0)|(g.protection.enabled?32:0)|(m.depth_valid?64:0);
+        if(m.depth_valid) {
+            row.depth_m=m.depth_m;
+            row.depth_target_m=m.depth_target_m;
+            row.depth_error_m=m.depth_error_m;
+            row.depth_rate_mps=m.depth_rate_mps;
+            row.depth_correction_us=m.depth_correction_us;
+        }
+        for(unsigned i=0;i<3;i++){
+            row.rpy[i]=fresh?rpy[i]:NAN;row.rate[i]=fresh?rate[i]:NAN;
+            row.accel_world[i]=fresh?(float)nav.linear_accel_mps2[i]:NAN;
+            row.correction[i]=m.active?m.correction_us[i]:0;
+        }
         if(power.samples&&power.adc_valid[0]&&now>=power.updated_ms&&now-power.updated_ms<=500)row.voltage=power.pack_v;
         for(unsigned i=0;i<5;i++) {
             row.pwm[i]=servo.enabled&&(g.group_active||servo.servo==i)?g.pulse_us[i]:0;
@@ -74,7 +91,15 @@ static void logger_task(void *arg) {
             movement_log_event("state",detail,servo.last_error);was_enabled=servo.enabled;was_motion=m.active;reason=servo.reason;
         }
         if(revision!=m.parameter_revision){char detail[80];snprintf(detail,sizeof(detail),"revision=%lu controller=%u waveform=%u",(unsigned long)m.parameter_revision,m.config.controller_id,m.config.waveform_id);movement_log_event("parameter_revision",detail,0);revision=m.parameter_revision;}
-        vTaskDelayUntil(&wake,pdMS_TO_TICKS(1000));
+        if(trial.sequence.state!=last_trial_state || trial.sequence.stage!=last_trial_stage) {
+            char detail[160];snprintf(detail,sizeof(detail),"trial=%u state=%u stage=%u reason=%s reference_m=%.3f target_m=%.3f depth_control=%u",
+                trial.sequence.trial_id,(unsigned)trial.sequence.state,(unsigned)trial.sequence.stage,
+                trial.sequence.reason?trial.sequence.reason:"",trial.sequence.reference_m,trial.sequence.target_m,
+                trial.depth_control_enabled);
+            movement_log_event("pool_trial",detail,trial.sequence.state==POOL_TRIAL_FAILED?-1:0);
+            last_trial_state=trial.sequence.state;last_trial_stage=trial.sequence.stage;
+        }
+        vTaskDelayUntil(&wake,pdMS_TO_TICKS(100));
     }
 }
 esp_err_t movement_log_start(void) {
@@ -103,7 +128,7 @@ static esp_err_t log_get(httpd_req_t *req) {
     if(!end||end>latest)end=latest;
     cJSON *o=cJSON_CreateObject();char id[13];navigation_device_id(id);
     cJSON_AddStringToObject(o,"device_id",id);cJSON_AddNumberToObject(o,"boot_id",navigation_board_boot_id());
-    cJSON_AddNumberToObject(o,"server_ms",now);cJSON_AddNumberToObject(o,"window_s",1800);cJSON_AddNumberToObject(o,"sample_hz",1);
+    cJSON_AddNumberToObject(o,"server_ms",now);cJSON_AddNumberToObject(o,"window_s",600);cJSON_AddNumberToObject(o,"sample_hz",10);
     cJSON_AddStringToObject(o,"storage","psram_volatile");cJSON_AddNumberToObject(o,"memory_bytes",SAMPLE_CAP*sizeof(log_sample_t)+EVENT_CAP*sizeof(log_event_t));
     cJSON_AddBoolToObject(o,"clock_synced",clock);if(clock)cJSON_AddNumberToObject(o,"utc_offset_ms",offset);else cJSON_AddNullToObject(o,"utc_offset_ms");
     cJSON_AddNumberToObject(o,"end",end);cJSON_AddNumberToObject(o,"oldest_available",first);
@@ -121,6 +146,10 @@ static esp_err_t log_get(httpd_req_t *req) {
         else {
             cJSON_AddNumberToObject(row,"session",sample.session);cJSON_AddNumberToObject(row,"revision",sample.revision);cJSON_AddNumberToObject(row,"flags",sample.flags);
             values(row,"rpy_deg",sample.rpy,3);values(row,"rate_dps",sample.rate,3);values(row,"correction_us",sample.correction,3);values(row,"current_a",sample.current,5);
+            values(row,"linear_accel_world_mps2",sample.accel_world,3);
+            values(row,"depth_m",&sample.depth_m,1);values(row,"depth_target_m",&sample.depth_target_m,1);
+            values(row,"depth_error_m",&sample.depth_error_m,1);values(row,"depth_rate_mps",&sample.depth_rate_mps,1);
+            values(row,"depth_correction_us",&sample.depth_correction_us,1);
             values(row,"voltage_v",&sample.voltage,1);cJSON_AddNumberToObject(row,"frequency_hz",sample.frequency);cJSON_AddNumberToObject(row,"phase_rad",sample.phase);
             cJSON *pwm=cJSON_AddArrayToObject(row,"pwm_us");for(unsigned i=0;i<5;i++)cJSON_AddItemToArray(pwm,sample.pwm[i]?cJSON_CreateNumber(sample.pwm[i]):cJSON_CreateNull());
         }cJSON_AddItemToArray(rows,row);count++;
