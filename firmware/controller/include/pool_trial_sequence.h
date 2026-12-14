@@ -10,7 +10,8 @@ typedef enum {
     POOL_TRIAL_RUNNING,
     POOL_TRIAL_COMPLETE,
     POOL_TRIAL_FAILED,
-    POOL_TRIAL_CANCELLED
+    POOL_TRIAL_CANCELLED,
+    POOL_TRIAL_CENTERING
 } pool_trial_state_t;
 
 typedef enum {
@@ -44,6 +45,7 @@ typedef struct {
 } pool_trial_sequence_t;
 
 #define POOL_TRIAL_PLACEMENT_WAIT_S 20.0f
+#define POOL_TRIAL_CENTER_MS 2000u
 #define POOL_TRIAL_ARM_TIMEOUT_US 180000000ULL
 #define POOL_TRIAL_DEFAULT_HOLD_S 40.0f
 #define POOL_TRIAL_DEPTH_HOLD_S 10.0f

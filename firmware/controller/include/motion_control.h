@@ -47,8 +47,39 @@ typedef struct {
     float depth_target_m, depth_m, depth_error_m, depth_rate_mps;
     float depth_integral_m_s, depth_correction_us;
     float depth_target_rate_mps, depth_target_accel_mps2;
-    uint64_t depth_sample_ms;
+    uint64_t depth_sample_ms,depth_raw_ms;
+    float depth_raw_m;
+    uint32_t depth_rejections;
+    bool depth_rejected;
 } motion_snapshot_t;
+
+/* Compare distinct sensor frames, not 5 ms PWM ticks. A rejected pressure
+ * conversion must not advance the age or derivative of the last good one. */
+static inline void motion_depth_sample(motion_snapshot_t *s,float raw,uint64_t sample_ms,
+                                       uint64_t age_ms,bool valid)
+{
+    if(!valid || !isfinite(raw) || age_ms>MOTION_DEPTH_MAX_MS || sample_ms<s->depth_raw_ms) {
+        s->depth_valid=false;
+        return;
+    }
+    if(sample_ms>s->depth_raw_ms) {
+        s->depth_raw_ms=sample_ms;
+        s->depth_raw_m=raw;
+        float dt=(float)(sample_ms-s->depth_sample_ms)*.001f;
+        float rate=(raw-s->depth_m)/dt;
+        s->depth_rejected=s->config.controller_id==3 && fabsf(rate)>1.0f;
+        if(s->depth_rejected) {
+            s->depth_rate_mps=0.0f;
+            ++s->depth_rejections;
+        } else {
+            s->depth_rate_mps=.25f*rate+.75f*s->depth_rate_mps;
+            s->depth_m=raw;
+            s->depth_sample_ms=sample_ms;
+        }
+    }
+    s->depth_valid=sample_ms-s->depth_sample_ms<=MOTION_DEPTH_MAX_MS-age_ms;
+    s->depth_error_m=s->depth_m-s->depth_target_m;
+}
 
 static inline float motion_clip(float x, float lo, float hi)
 { return fminf(hi, fmaxf(lo, x)); }
@@ -185,17 +216,22 @@ static inline bool motion_advance(motion_snapshot_t *s, uint64_t now,
     if(c->stabilize && c->controller_id==3) {
         if(!captured && s->imu_valid)s->target_yaw_deg=motion_wrap_deg(s->target_yaw_deg+c->yaw_rate_dps*dt);
         s->yaw_error_deg=motion_wrap_deg(s->target_yaw_deg-s->body_rpy_deg[2]);
+        s->unified.depth_held=s->depth_rejected;
         if(!unified_update(&s->unified,c,dt,s->imu_valid,s->body_rpy_deg,s->body_rate_dps,s->yaw_error_deg,
              s->depth_valid,s->depth_error_m,s->depth_rate_mps,s->depth_target_rate_mps,s->depth_target_accel_mps2)) {
             s->reason="motion_numeric_fault";return false;
         }
-        s->current_frequency_hz=s->unified.q[U_F];s->phase_rad=s->unified.phase;s->ramp=1;
-        s->saturated=(s->unified.flags&(U_ATTITUDE_RESIDUAL|U_DEPTH_RESIDUAL|U_YAW_RESIDUAL|U_FORWARD_RESIDUAL))!=0;
+        s->current_frequency_hz=s->unified.q[U_F];s->phase_rad=s->unified.phase;
+        s->ramp=s->unified.ramp;
+        /* Attitude is intentionally a soft last-priority objective. Only
+         * mission-force or command-limit residuals mark the output saturated. */
+        s->saturated=(s->unified.flags&(U_DEPTH_RESIDUAL|U_YAW_RESIDUAL|
+            U_FORWARD_RESIDUAL|U_FORCE_LIMITED|U_PWM_CLIPPED))!=0;
         s->vertical_correction_us=s->depth_correction_us=0;
         for(unsigned i=0;i<3;i++)s->correction_us[i]=0;
         for(unsigned i=0;i<4;i++) {
             float degrees=i%2?c->flap_total_deg*.5f:90;
-            s->logical_us[i]=s->unified.angles_deg[i]*c->pwm_half_span_us[i]/degrees;
+            s->logical_us[i]=s->ramp*s->unified.angles_deg[i]*c->pwm_half_span_us[i]/degrees;
         }
     } else {
     s->current_frequency_hz=motion_pool_live(s,now)?s->pool_hz:c->frequency_hz;

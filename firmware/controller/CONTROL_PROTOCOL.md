@@ -14,7 +14,7 @@
 - `POST /api/control`：`operation`、`arguments` 和 `control` 信封。
 - `GET /api/control?command_id=<32位小写十六进制>`：查询该命令结果。
 
-`1.2.0-unified-n8r8` 的池试输入为 `trial_id`、完整 `config` 和前进组的两个 `forward_force_demands_n`。固件强制池试 `yaw_rate_dps=0`；运动启动瞬间以当前 IMU 相对航向作为锁定目标。深度、roll/pitch、偏航和前向推力通过同一分配器映射为频率与 A/B 步态参数。遥测提供 `gait_parameters`、`target_wrench`、`predicted_wrench`、`allocation_residual`、`adaptive_parameters` 和航向状态。模型来自 R66 历史数据及几何力矩推算，并非完整六轴实测；详见[池试流程](../../docs/experiments/2026-12-14-pool-trial/README.md)。
+`1.2.0-unified-n8r8` 的池试输入为 `trial_id`、完整 `config` 和前进组的两个 `forward_force_demands_n`。固件强制池试 `yaw_rate_dps=0`；运动启动瞬间以当前 IMU 相对航向作为锁定目标。深度、偏航、前进和 roll/pitch 软阻尼通过同一分配器映射为频率与 A/B 步态参数，任务优先级为深度、偏航、前向、姿态；姿态不再作为硬约束。悬停/定深启用较窄的左右差动和相位包络，避免长时间贴近全差分边界。正常完成的池试先停止步态、按五路标定中位保持 2 秒（`pool_trial_state=centering`，带 `pool_trial_center_remaining_ms`），随后再关闭 PWM；手动停止、故障、低压、过流和舵机写入失败仍立即关断，不进入归中延时。遥测提供 `gait_parameters`、`target_wrench`、`predicted_wrench`、`allocation_residual`、`adaptive_parameters`、深度原始/隔离值、锁定航向/误差、`roll_braking` 和分配原因位。模型来自 R66 历史数据及几何力矩推算，并非完整六轴实测；详见[池试流程](../../docs/experiments/2026-12-14-pool-trial/README.md)。
 
 信封必须包含 `device_id`、`boot_id`、`expected_revision`、`command_id`。示例仅说明协议，不自动发送：
 

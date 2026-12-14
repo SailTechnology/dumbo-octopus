@@ -44,8 +44,10 @@ esp_err_t parameter_store_save(const motion_config_t *c) {(void)c;return test_st
 static uint64_t test_now=1000;
 static power_snapshot_t test_power;
 static navigation_snapshot_t test_nav;
+static depth_snapshot_t test_depth;
+static bool test_depth_override;
 static unsigned duties[5], held_mask;
-static unsigned timer_frequency=50;
+static unsigned timer_frequency=200;
 static bool frequency_readback_mismatch;
 static int failed_channel=-1;
 static bool sleep_called, wake_disabled;
@@ -60,17 +62,20 @@ void navigation_get(navigation_snapshot_t *s) {*s=test_nav;}
 uint32_t navigation_motion_reset(void) { return 123; }
 void navigation_motion_stop(void) {}
 void power_monitor_get(power_snapshot_t *s) {*s=test_power;}
+#ifndef TEST_EXTERNAL_DEPTH_SNAPSHOT
 void depth_snapshot(depth_snapshot_t *s) {
+    if(test_depth_override){*s=test_depth;return;}
     memset(s,0,sizeof(*s));s->valid=true;s->zeroed=true;s->age_ms=0;s->depth_m=0;
 }
+#endif
 esp_err_t depth_zero(void) {return ESP_OK;}
 esp_err_t ledc_set_duty(int mode,int channel,unsigned duty)
 { (void)mode; if(channel==failed_channel)return ESP_FAIL;duties[channel]=duty;return ESP_OK; }
 esp_err_t ledc_update_duty(int mode,int channel) {(void)mode;(void)channel;return ESP_OK;}
 esp_err_t ledc_stop(int mode,int channel,int idle) {(void)mode;(void)idle;duties[channel]=0;return ESP_OK;}
-esp_err_t ledc_timer_config(const ledc_timer_config_t *c) {assert(c->freq_hz==50);return ESP_OK;}
-esp_err_t ledc_set_freq(int mode,int timer,unsigned hz) {(void)mode;(void)timer;assert(hz==50||hz==100||hz==200);timer_frequency=hz;return ESP_OK;}
-unsigned ledc_get_freq(int mode,int timer) {(void)mode;(void)timer;return frequency_readback_mismatch&&timer_frequency==200?199:timer_frequency;}
+esp_err_t ledc_timer_config(const ledc_timer_config_t *c) {assert(c->freq_hz==200);timer_frequency=c->freq_hz;return ESP_OK;}
+esp_err_t ledc_set_freq(int mode,int timer,unsigned hz) {(void)mode;(void)timer;assert(hz==200);timer_frequency=hz;return ESP_OK;}
+unsigned ledc_get_freq(int mode,int timer) {(void)mode;(void)timer;if(frequency_readback_mismatch){frequency_readback_mismatch=false;return 199;}return timer_frequency;}
 esp_err_t ledc_channel_config(const ledc_channel_config_t *c) {assert(c->gpio_num>=4&&c->gpio_num<=8);duties[c->channel]=0;return ESP_OK;}
 esp_err_t gpio_set_level(int pin,int value) {(void)pin;assert(!value);return ESP_OK;}
 esp_err_t gpio_set_direction(int pin,int mode) {(void)pin;(void)mode;return ESP_OK;}
@@ -101,12 +106,94 @@ static void tick(void) {if(!setjmp(task_end))servo_task(NULL);}
 static void all_stopped(void) {for(unsigned i=0;i<5;i++)assert(!duties[i]);assert(!s_state.enabled);}
 static void reset(void) {fresh(1);assert(servo_group_reset_fault()==ESP_OK);all_stopped();}
 static const uint16_t center[5]={1500,1500,1500,1500,1500};
+static void test_pool_center(void)
+{
+    motion_config_t c=motion_defaults();
+    c.controller_id=3;c.stabilize=c.depth_hold=c.autonomous=true;
+    test_nav.sensor_ready=true;test_nav.samples=1;test_nav.driver_error=ESP_OK;
+    test_nav.attitude_quaternion[0]=1;
+    test_depth_override=true;test_depth.valid=test_depth.zeroed=true;
+    for(unsigned mode=0;mode<5;mode++){
+        fresh(1);assert(servo_pool_trial_start(1,&c,NULL)==ESP_OK);
+        fresh(20000);test_depth.sample_time_ms=test_nav.updated_ms=test_now;tick();
+        assert(s_motion.active&&s_pool_trial.sequence.state==POOL_TRIAL_RUNNING);
+        for(unsigned i=1;i<8000;i++) {
+            fresh(5);test_depth.sample_time_ms=test_nav.updated_ms=test_now;tick();
+            assert(s_motion.active&&s_state.enabled);
+        }
+        if(mode==4)failed_channel=s_channels[3];
+        fresh(5);test_depth.sample_time_ms=test_nav.updated_ms=test_now;tick();
+        if(mode==4){
+            failed_channel=-1;all_stopped();assert(s_pool_trial.sequence.state==POOL_TRIAL_FAILED);
+            assert(!strcmp(s_state.reason,"center_driver_error"));continue;
+        }
+        assert(s_state.enabled&&!s_motion.active&&s_pool_trial.sequence.state==POOL_TRIAL_CENTERING);
+        assert(servo_group_command(false,center,0)==ESP_ERR_INVALID_STATE);
+        assert(servo_pool_trial_start(1,&c,NULL)==ESP_ERR_INVALID_STATE);
+        for(unsigned i=0;i<5;i++){
+            unsigned pulse=lroundf(s_motion.config.center_us[i]+s_motion.config.trim_us[i]);
+            assert(s_group.pulse_us[i]==pulse&&duties[s_channels[i]]==(pulse*16384u+2500u)/5000u);
+        }
+        if(mode==0){
+            fresh(1999);tick();assert(s_state.enabled);
+            fresh(1);tick();all_stopped();assert(s_pool_trial.sequence.state==POOL_TRIAL_COMPLETE);
+            assert(!strcmp(s_state.reason,"motion_complete"));
+        }else{
+            fresh(5);
+            if(mode==1)servo_test_stop("manual_stop");
+            if(mode==2)test_power.channels[0].current_a=6;
+            if(mode==3)test_power.midpoint_v=3.5f;
+            tick();all_stopped();assert(s_pool_trial.sequence.state==POOL_TRIAL_CANCELLED);
+            fresh(2001);tick();all_stopped();reset();
+        }
+    }
+    test_depth_override=false;memset(&test_nav,0,sizeof(test_nav));
+    puts("PASS pool neutral 2 s, blocked takeover, stop/overcurrent/low-cell/write failure");
+}
 static void start(void) {fresh(1);assert(servo_group_command(true,center,1500)==ESP_OK);}
+
+static void test_depth_outlier_runtime(void)
+{
+    reset();
+    memset(&test_nav,0,sizeof(test_nav));test_nav.sensor_ready=true;test_nav.samples=1;
+    test_nav.driver_error=ESP_OK;test_nav.updated_ms=test_now;test_nav.attitude_quaternion[0]=1;
+    memset(&test_depth,0,sizeof(test_depth));test_depth.valid=test_depth.zeroed=true;
+    test_depth.age_ms=0;test_depth.depth_m=1.0f;test_depth.sample_time_ms=test_now;
+    test_depth_override=true;
+    motion_config_t c=motion_defaults();c.stabilize=c.depth_hold=true;c.unified_adaptation=false;
+    c.unified_frequency_max_hz=1.2f;c.unified_attitude_band_deg=15;
+    fresh(1);test_nav.updated_ms=test_now;assert(servo_motion_start(&c)==ESP_OK);
+    for(unsigned n=0;n<60;n++) {
+        fresh(5);test_nav.updated_ms=test_now;
+        if(n%10==0){test_depth.sample_time_ms=test_now;test_depth.depth_m=1.0f+(float)(n/10)*.001f;test_depth.age_ms=0;}
+        tick();assert(s_motion.active);
+    }
+    float good_depth=s_motion.depth_m,integral=s_motion.unified.depth_integral_force;
+    fresh(5);test_nav.updated_ms=test_now;test_depth.sample_time_ms=test_now;
+    test_depth.depth_m=-4.258f;test_depth.age_ms=0;tick();
+    assert(s_motion.active && s_motion.depth_rejected && s_motion.depth_rejections==1);
+    assert(fabsf(s_motion.depth_m-good_depth)<.002f);
+    assert(isfinite(s_motion.unified.target[2])&&fabsf(s_motion.unified.target[2])<.4f);
+    assert(fabsf(s_motion.unified.depth_integral_force-integral)<.002f);
+    fresh(5);test_nav.updated_ms=test_now;tick();
+    assert(s_motion.depth_rejections==1);
+    fresh(5);test_nav.updated_ms=test_now;test_depth.sample_time_ms=test_now;
+    test_depth.depth_m=1.006f;test_depth.age_ms=0;tick();
+    assert(s_motion.active && !s_motion.depth_rejected);
+    assert(fabsf(s_motion.depth_m-1.006f)<.002f);
+    for(unsigned n=0;n<16&&s_motion.active;n++) {
+        fresh(20);test_nav.updated_ms=test_now;test_depth.sample_time_ms=test_now;
+        test_depth.depth_m=-4.2f;test_depth.age_ms=0;tick();
+    }
+    assert(!s_motion.active&&!strcmp(s_motion.reason,"motion_depth_stale"));
+    all_stopped();
+    test_depth_override=false;memset(&test_nav,0,sizeof(test_nav));
+}
 
 static void test_onboard_program(void)
 {
     servo_program_config_t c={1000,1800,3000,1480,1520,false};
-    assert(servo_group_set_pwm_frequency(50)==ESP_OK);
+    assert(servo_group_set_pwm_frequency(200)==ESP_OK);
     for(unsigned channel=0;channel<5;channel++){
         fresh(1);uint32_t before=s_program.revision;
         assert(servo_program_start(channel,&c,1,1,0,0,before)==ESP_OK);
@@ -119,8 +206,8 @@ static void test_onboard_program(void)
         assert(servo_motion_start(&motion)==ESP_ERR_INVALID_STATE);
         double low=3000,high=1000;unsigned min_pwm=9999,max_pwm=0;
         /* Sixty seconds of real task execution, with NO network/lease calls. */
-        for(unsigned j=0;j<3000;j++){
-            fresh(20);tick();assert(s_program.active && s_state.enabled);
+        for(unsigned j=0;j<12000;j++){
+            fresh(5);tick();assert(s_program.active && s_state.enabled);
             if(s_program.position<low)low=s_program.position;
             if(s_program.position>high)high=s_program.position;
             if(s_program.pulse_us<min_pwm)min_pwm=s_program.pulse_us;
@@ -128,7 +215,7 @@ static void test_onboard_program(void)
             for(unsigned k=0;k<5;k++)assert((duties[s_channels[k]]!=0)==(k==channel));
         }
         assert(low==1000 && high==3000 && min_pwm==1480 && max_pwm==1520);
-        assert(s_program.ticks==3000 && s_program.interval_min_ms==20 && s_program.interval_max_ms==20);
+        assert(s_program.ticks==12000 && s_program.interval_min_ms==5 && s_program.interval_max_ms==5);
         assert(s_program.missed_deadlines==0);
         uint32_t id=s_program.session_id,revision=s_program.revision;
         double position=s_program.position;unsigned pulse=s_program.pulse_us;
@@ -148,19 +235,16 @@ static void test_onboard_program(void)
     mapped.config.inversion=true;assert(servo_program_pulse(&mapped)==1520);
     mapped.position=3000;assert(servo_program_pulse(&mapped)==1480);
     mapped.position=1800;assert(servo_program_pulse(&mapped)==1500);
-    assert(servo_group_set_pwm_frequency(100)==ESP_OK);
-    assert(timer_frequency==100 && s_state.pwm_frequency_hz==100);
+    assert(servo_group_set_pwm_frequency(100)==ESP_ERR_INVALID_ARG);
+    assert(servo_group_set_pwm_frequency(50)==ESP_ERR_INVALID_ARG);
+    assert(timer_frequency==200 && s_state.pwm_frequency_hz==200);
     all_stopped();
     fresh(1);assert(servo_program_start(0,&c,1,1,0,0,s_program.revision)==ESP_OK);
-    assert(duties[s_channels[0]]==(1500U*16384U+5000U)/10000U);
-    assert(servo_group_set_pwm_frequency(50)==ESP_ERR_INVALID_STATE);
-    for(unsigned j=0;j<40;j++) {fresh(5);tick();assert(s_program.ticks==(j+1)/2);}
-    assert(s_program.interval_min_ms==10 && s_program.interval_max_ms==10 && s_program.missed_deadlines==0);
-    servo_test_stop("manual");all_stopped();
-    assert(servo_group_set_pwm_frequency(200)==ESP_OK);
-    fresh(1);assert(servo_program_start(0,&c,1,1,0,0,s_program.revision)==ESP_OK);
+    assert(duties[s_channels[0]]==(1500U*16384U+2500U)/5000U);
+    assert(servo_group_set_pwm_frequency(200)==ESP_ERR_INVALID_STATE);
     for(unsigned j=0;j<20;j++){fresh(5);tick();}
     assert(s_program.ticks==20 && s_program.interval_min_ms==5 && s_program.interval_max_ms==5);
+    servo_test_stop("manual");all_stopped();
     servo_test_lock_out(true);all_stopped();assert(!s_program.active);
     assert(servo_program_start(0,&c,1,1,0,0,s_program.revision)==ESP_ERR_INVALID_STATE);
     servo_test_lock_out(false);
@@ -181,8 +265,8 @@ static void test_onboard_program(void)
     assert(servo_program_start(0,&c,NAN,NAN,0,0,s_program.revision)==ESP_ERR_INVALID_ARG);
     assert(servo_program_set_speed(1,1,INFINITY,INFINITY,0,0)==ESP_ERR_INVALID_ARG);
     c.max_angle=c.min_angle;assert(servo_program_start(0,&c,1,1,0,0,s_program.revision)==ESP_ERR_INVALID_ARG);
-    all_stopped();assert(servo_group_set_pwm_frequency(50)==ESP_OK);
-    puts("PASS onboard sweep: five isolated channels, 60s without network each, endpoints/inversion, phase-continuous speed, 50/100/200Hz, stale command rejection, stop/OTA/overcurrent/low-voltage/task-delay/PTK interlocks");
+    all_stopped();assert(servo_group_set_pwm_frequency(200)==ESP_OK);
+    puts("PASS onboard sweep: five isolated channels, 60s without network each, endpoints/inversion, phase-continuous speed, fixed 200Hz and rejected 50/100Hz, stale command rejection, stop/OTA/overcurrent/low-voltage/task-delay/PTK interlocks");
 }
 
 static control_command_t intent(control_op_t op)
@@ -220,16 +304,16 @@ static void test_control_service(void)
     control_service_step();assert(control_service_lookup(move.id,&r) && !strcmp(r.result,"stale_control_revision"));
     all_stopped();reset();
     for(unsigned i=0;i<CONTROL_QUEUE_CAPACITY;i++){
-        control_command_t command=intent(CONTROL_PWM_FREQUENCY);command.args.number=50;
+        control_command_t command=intent(CONTROL_PWM_FREQUENCY);command.args.number=200;
         assert(control_service_submit(&command,&r)==ESP_OK);
     }
-    control_command_t excess=intent(CONTROL_PWM_FREQUENCY);excess.args.number=50;
+    control_command_t excess=intent(CONTROL_PWM_FREQUENCY);excess.args.number=200;
     assert(control_service_submit(&excess,&r)==ESP_ERR_INVALID_STATE && !strcmp(r.result,"queue_full"));
     stop_intent=intent(CONTROL_STOP);assert(control_service_submit(&stop_intent,&r)==ESP_OK);
     assert(control_service_pending()==1);control_service_step();all_stopped();
     /* Evicted successful requests are still fenced by the global revision. */
     for(unsigned i=0;i<CONTROL_RECEIPTS+1;i++){
-        control_command_t command=intent(CONTROL_PWM_FREQUENCY);command.args.number=50;
+        control_command_t command=intent(CONTROL_PWM_FREQUENCY);command.args.number=200;
         assert(control_execute(&command,&r)==ESP_OK);
     }
     assert(control_execute(&start_intent,&r)==ESP_ERR_INVALID_STATE);all_stopped();
@@ -256,27 +340,29 @@ int main(void)
     assert(servo_group_set_pwm_frequency(75)==ESP_ERR_INVALID_ARG);
     frequency_readback_mismatch=true;
     assert(servo_group_set_pwm_frequency(200)==ESP_FAIL);
-    assert(timer_frequency==50 && s_state.pwm_frequency_hz==50 && s_state.ready);
+    assert(timer_frequency==200 && s_state.pwm_frequency_hz==200 && s_state.ready);
     frequency_readback_mismatch=false;
     assert(servo_group_set_pwm_frequency(200)==ESP_OK);
     fresh(1);assert(servo_test_command_channel(0,true,1500,0)==ESP_OK);
     assert(duties[s_channels[0]]==(1500U*16384U+2500U)/5000U);
-    assert(servo_group_set_pwm_frequency(50)==ESP_ERR_INVALID_STATE);
+    assert(servo_group_set_pwm_frequency(200)==ESP_ERR_INVALID_STATE);
     servo_test_stop("manual_stop");all_stopped();
     motion_config_t fast=motion_defaults();fresh(1);assert(servo_motion_start(&fast)==ESP_OK);
     fresh(5);tick();assert(s_motion.ticks==1 && s_motion.interval_min_ms==5);
     fresh(5);tick();assert(s_motion.ticks==2 && s_motion.missed_deadlines==0);
     fresh(11);tick();assert(s_motion.ticks==3 && s_motion.missed_deadlines==1 && s_motion.late_intervals==1);
     servo_test_stop("manual_stop");all_stopped();
-    assert(servo_group_set_pwm_frequency(50)==ESP_OK);
+    assert(servo_group_set_pwm_frequency(200)==ESP_OK);
     motion_config_t pool=motion_defaults();pool.stabilize=pool.depth_hold=pool.autonomous=true;
     pool.yaw_rate_dps=2.0f;const float pool_forces[POOL_TRIAL_FORWARD_LEVELS]={.12f,.27f};
     fresh(1);assert(servo_pool_trial_start(3,&pool,pool_forces)==ESP_OK);
     assert(s_motion.config.yaw_rate_dps==0.0f);
     assert(s_pool_trial.forward_force_n[0]==.12f&&s_pool_trial.forward_force_n[1]==.27f);
     pool_trial_cancel(&s_pool_trial.sequence);servo_test_stop("manual_stop");all_stopped();
+    test_depth_outlier_runtime();
+    test_pool_center();
     fresh(1);assert(servo_test_command_channel(0,true,1500,0)==ESP_OK);
-    assert(duties[s_channels[0]]==(1500U*16384U+10000U)/20000U);
+    assert(duties[s_channels[0]]==(1500U*16384U+2500U)/5000U);
     servo_test_stop("manual_stop");all_stopped();
     for(unsigned i=0;i<5;i++)assert(s_group.protection.limit_a[i]==5 && servo_current_guard_hard_limit(&s_group.protection,i)==5);
     for(unsigned i=0;i<5;i++){assert(servo_test_claim_channel(i)==ESP_OK);assert(servo_test_claim_channel((i+1)%5)==ESP_ERR_INVALID_STATE);assert(servo_test_release_channel(i)==ESP_OK);}
@@ -347,7 +433,7 @@ int main(void)
     assert(!s_motion.end_ms && !s_motion.deadline_ms && !s_state.deadline_ms);
     fresh(21);tick();assert(s_motion.ticks==1 && s_motion.interval_min_ms==21);
     fresh(19);tick();assert(s_motion.ticks==2 && s_motion.interval_min_ms==19 && s_motion.interval_max_ms==21);
-    fresh(70);tick();assert(s_motion.ticks==3 && s_motion.missed_deadlines==2 && s_motion.late_intervals==1);
+    fresh(70);tick();assert(s_motion.ticks==3 && s_motion.missed_deadlines==19 && s_motion.late_intervals==3);
     assert(s_motion_next_ms>test_now);tick();assert(s_motion.ticks==3);
     fresh(65000);tick();assert(s_motion.active && s_state.enabled);
     assert(servo_motion_refresh(session+1)==ESP_ERR_INVALID_STATE);

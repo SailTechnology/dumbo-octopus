@@ -43,6 +43,120 @@ static void allocator_checks(void)
     }
 }
 
+static void integral_and_depth_filter_checks(void)
+{
+    float v=unified_integral(.02f,.01f,.05f,.005f,.05f,.12f);
+    assert(v<.02f && v>.017f); /* saturated-positive windup unwinds */
+    v=unified_integral(-.02f,.01f,.05f,.005f,.05f,.12f);
+    assert(fabsf(v+.02f)<1e-6f); /* never crosses to the opposite bias */
+    v=unified_integral(0,-.01f,-.05f,.005f,.05f,.12f);
+    assert(v==0);
+    v=unified_integral(.02f,-.01f,0,.005f,.05f,.12f);
+    assert(fabsf(v-.01f)<1e-6f);
+    v=unified_integral(.119f,.01f,0,.005f,.05f,.12f);
+    assert(fabsf(v-.12f)<1e-6f);
+
+    motion_snapshot_t m={0};m.config=motion_defaults();m.config.controller_id=3;
+    m.depth_target_m=1.0f;m.depth_m=m.depth_raw_m=1.0f;
+    m.depth_sample_ms=m.depth_raw_ms=1000;
+    motion_depth_sample(&m,1.0f,1000,0,true);
+    assert(m.depth_valid&&!m.depth_rejected&&m.depth_rejections==0);
+    motion_depth_sample(&m,1.01f,1020,0,true);
+    assert(m.depth_valid&&!m.depth_rejected&&m.depth_sample_ms==1020&&m.depth_rate_mps>0);
+    motion_depth_sample(&m,-4.258f,1040,0,true);
+    assert(m.depth_rejected&&m.depth_valid&&m.depth_rejections==1);
+    assert(fabsf(m.depth_m-1.01f)<1e-6f&&fabsf(m.depth_raw_m+4.258f)<1e-6f);
+    assert(fabsf(m.depth_error_m-.01f)<1e-6f&&m.depth_rate_mps==0);
+    motion_depth_sample(&m,-4.258f,1040,0,true);
+    assert(m.depth_rejections==1);
+    motion_depth_sample(&m,-4.258f,1270,0,true);
+    assert(m.depth_valid&&m.depth_rejections==2);
+    motion_depth_sample(&m,-4.258f,1271,0,true);
+    assert(!m.depth_valid);
+    motion_depth_sample(&m,NAN,1300,0,true);
+    assert(!m.depth_valid);
+    printf("depth filter raw=%g held=%g rejections=%u\n",m.depth_raw_m,m.depth_m,m.depth_rejections);
+}
+
+static void priority_envelope_and_roll_checks(void)
+{
+    motion_config_t c=motion_defaults();c.controller_id=3;c.stabilize=c.depth_hold=true;
+    c.unified_adaptation=false;c.unified_frequency_max_hz=1.2f;c.unified_attitude_band_deg=15;
+    unified_state_t s={0};unified_reset(&s,&c);
+    const float rpy0[3]={0},rate0[3]={0};
+    for(unsigned n=0;n<200;n++)
+        assert(unified_update(&s,&c,.005f,true,rpy0,rate0,0,true,0,0,0,0));
+    assert(fabsf(s.q[U_B]-40)<.01f&&fabsf(s.q[U_DA])<1e-5f);
+    assert(s.q[U_F]>=.75f&&s.q[U_F]<=1.2001f&&s.q[U_A]>=30&&s.q[U_A]<=60);
+    assert(!(s.flags&U_MODEL_EXTRAPOLATED));
+    assert(s.allocation_evaluations<=80);
+    assert(fabsf(s.wrench[2]-c.unified_net_weight_n)<.005f);
+    printf("R66 hover envelope f=%g A=%g B=%g evals=%u flags=%u\n",
+        s.q[U_F],s.q[U_A],s.q[U_B],s.allocation_evaluations,s.flags);
+
+    float roll20[3]={20,0,0},fast100[3]={100,0,0};
+    assert(unified_update(&s,&c,.005f,true,roll20,fast100,0,true,0,0,0,0));
+    assert(s.roll_braking&&(s.flags&U_ROLL_BRAKING)&&s.roll_arm_speed_mps>.06f);
+    assert(s.roll_stop_deg>0&&s.target[0]<0&&fabsf(s.target[0])<=.0025f);
+    float world_up=s.up[0]*s.wrench[0]+s.up[1]*s.wrench[1]+s.up[2]*s.wrench[2];
+    assert(fabsf(world_up-s.target[2])<.006f);
+    assert(fabsf(s.q[U_B]-40)<.01f&&fabsf(s.q[U_DA])<1e-5f);
+
+    c.forward_force_n=.12f;unified_reset(&s,&c);
+    for(unsigned n=0;n<600;n++)
+        assert(unified_update(&s,&c,.005f,true,rpy0,rate0,0,true,0,0,0,0));
+    assert(s.wrench[0]>.09f&&fabsf(s.wrench[2]-c.unified_net_weight_n)<.006f);
+    assert(fabsf(s.wrench[5])<.0006f&&s.q[U_B]>=39.99f&&s.q[U_B]<=50.01f);
+    assert(!(s.flags&U_FORWARD_RESIDUAL));
+    printf("forward demand 0.12 -> %g N, yaw residual M=%g, B=%g flags=%u\n",
+        s.wrench[0],s.wrench[5],s.q[U_B],s.flags);
+
+    c.forward_force_n=.27f;unified_reset(&s,&c);
+    for(unsigned n=0;n<600;n++)
+        assert(unified_update(&s,&c,.005f,true,rpy0,rate0,0,true,0,0,0,0));
+    assert(s.wrench[0]>.18f&&s.q[U_B]<=50.01f);
+    assert((s.flags&U_FORWARD_RESIDUAL)!=0);
+    printf("forward demand 0.27 -> %g N (B capped %g), residual flag set\n",s.wrench[0],s.q[U_B]);
+
+    /* Attitude is soft: a large roll error must not stop mission output or
+     * make the motion snapshot report a hard saturation by itself. */
+    c.forward_force_n=0;const float roll10=10*MOTION_PI/180;
+    double q[4]={cosf(roll10),sinf(roll10),0,0},gyro[3]={100*MOTION_PI/180,0,0};
+    motion_snapshot_t m;motion_begin(&m,&c,0,1);m.depth_valid=true;m.depth_m=m.depth_target_m=1;
+    for(unsigned n=1;n<=200;n++)assert(motion_advance(&m,n*5,true,q,gyro));
+    assert(m.unified.roll_braking&&!(m.saturated));
+    assert((m.unified.flags&U_ATTITUDE_RESIDUAL)!=0);
+    printf("soft attitude roll=%g rate=%g saturated=%d flags=%u\n",
+        m.body_rpy_deg[0],m.body_rate_dps[0],m.saturated,m.unified.flags);
+}
+
+static void startup_ramp_checks(void)
+{
+    motion_config_t c=motion_defaults();c.controller_id=3;c.stabilize=c.depth_hold=true;
+    c.unified_adaptation=false;c.unified_frequency_max_hz=1.2f;c.unified_attitude_band_deg=15;
+    double q[4]={1,0,0,0},g[3]={0};motion_snapshot_t m;motion_begin(&m,&c,0,1);
+    m.depth_valid=true;m.depth_target_m=m.depth_m=1;m.depth_error_m=0;
+    unsigned previous[5]={1500,1500,1500,1500,1500};
+    float max_pwm_step=0,max_f_step=0,previous_f=NAN,previous_qf=NAN;
+    for(unsigned n=1;n<=200;n++) {
+        assert(motion_advance(&m,n*5,true,q,g));
+        float step=0;for(unsigned i=0;i<5;i++){
+            step=fmaxf(step,fabsf((float)m.output_us[i]-(float)previous[i]));previous[i]=(unsigned)m.output_us[i];
+        }
+        max_pwm_step=fmaxf(max_pwm_step,step);
+        if(n>1)max_f_step=fmaxf(max_f_step,fabsf(m.current_frequency_hz-previous_f));
+        if(!isnan(previous_qf))max_f_step=fmaxf(max_f_step,fabsf(m.unified.q[U_F]-previous_qf));
+        previous_f=m.current_frequency_hz;
+        previous_qf=m.unified.q[U_F];
+        if(n==1)assert(m.ramp<.05f);
+        if(n==160)assert(m.ramp>.99f);
+    }
+    printf("startup ramp max 5ms PWM step=%g us, max f step=%g Hz\n",max_pwm_step,max_f_step);
+    assert(max_pwm_step<350&&max_f_step<.02f);
+    assert(fabsf(m.unified.q[U_B]-40)<.05f&&fabsf(m.unified.q[U_DA])<1e-5f);
+    assert(!(m.unified.flags&U_MODEL_EXTRAPOLATED));
+}
+
 static void live_depth_path(void)
 {
     motion_config_t c=motion_defaults();c.controller_id=3;c.stabilize=c.depth_hold=true;c.unified_adaptation=false;
@@ -59,7 +173,13 @@ static void live_depth_path(void)
     assert(moving);
     float old_target=m.unified.target[2];m.depth_rate_mps=.03f;
     for(unsigned n=25;n<35;n++)assert(motion_advance(&m,1000+20*n,true,quat,gyro));
-    assert(m.unified.target[2]>old_target+.02f);
+    assert(m.unified.target[2]>=old_target);
+    motion_snapshot_t r;motion_begin(&r,&c,3000,2);r.depth_valid=true;
+    r.depth_target_m=1.0f;r.depth_m=1.10f;r.depth_error_m=.10f;
+    for(unsigned n=1;n<=12;n++)assert(motion_advance(&r,3000+20*n,true,quat,gyro));
+    float rate_target=r.unified.target[2];r.depth_rate_mps=.03f;
+    for(unsigned n=13;n<=20;n++)assert(motion_advance(&r,3000+20*n,true,quat,gyro));
+    assert(r.unified.target[2]>rate_target+.02f);
     c.forward_force_n=.20f;m.config=c;
     for(unsigned n=35;n<45;n++)assert(motion_advance(&m,1000+20*n,true,quat,gyro));
     assert(m.unified.target[4]==.20f && m.unified.allocations>4);
@@ -101,22 +221,27 @@ static void depth_attitude_closed_loop(void)
         }
         assert(fabsf(depth-1.0f)<.04f&&fabsf(velocity)<.04f);
 
-        /* Full roll/pitch geometry remains active while the allocator tracks a
-         * level attitude; this is not a planar vertical-only controller. */
+        /* Small roll/pitch stays inside the soft band: passive buoyancy does
+         * the righting, while the fin controller does not chase the attitude. */
         for(unsigned n=0;n<300;n++) {
             float tilted[3]={7*sinf(n*.02f),5*sinf(n*.017f),12*sinf(n*.011f)};
             assert(unified_update(&s,&c,.02f,true,tilted,rate,0,true,depth-1.0f,velocity,0,0));
             peak_tilt_force=fmaxf(peak_tilt_force,fabsf(s.target[0])+fabsf(s.target[1]));
         }
-        assert(peak_tilt_force>.001f);
+        assert(peak_tilt_force<.0005f);
+        /* Outside the soft band a bounded attitude request is still allowed. */
+        float large[3]={30,-25,0};
+        for(unsigned n=0;n<100;n++)assert(unified_update(&s,&c,.02f,true,large,rate,0,true,depth-1.0f,velocity,0,0));
+        float bounded_request=fabsf(s.target[0])+fabsf(s.target[1]);
+        assert(bounded_request>.001f&&bounded_request<.004f);
         printf("depth closed loop z=%g vz=%g tilt demand=%g force-scale=%g net-bias=%g\n",
-            depth,velocity,peak_tilt_force,scale,net_actual-c.unified_net_weight_n);
+            depth,velocity,bounded_request,scale,net_actual-c.unified_net_weight_n);
     }
 }
 
 static void estimator_checks(void)
 {
-    motion_config_t c=motion_defaults();unified_state_t s={0};
+    motion_config_t c=motion_defaults();c.unified_adaptation=true;unified_state_t s={0};
     unified_reset(&s,&c);s.up[2]=1;
     float rate[3]={0};
     /* Correlated force/load with no excitation must not become CG truth. */
@@ -130,8 +255,9 @@ static void estimator_checks(void)
 int main(void)
 {
     setvbuf(stdout,NULL,_IONBF,0);
-    clock_t start=clock();model_and_motion();allocator_checks();live_depth_path();heading_hold_path();
+    clock_t start=clock();model_and_motion();allocator_checks();integral_and_depth_filter_checks();
+    priority_envelope_and_roll_checks();startup_ramp_checks();live_depth_path();heading_hold_path();
     depth_attitude_closed_loop();estimator_checks();
-    printf("PASS unified model, mirrored gait, deterministic physical allocation, live PWM, heading hold, depth closed loop, estimator observability; %.3fs host CPU\n",(double)(clock()-start)/CLOCKS_PER_SEC);
+    printf("PASS unified model, depth outlier filter, saturation-safe integral, R66 envelope, soft-attitude priority, forward allocation, startup ramp, heading hold, depth closed loop, estimator observability; %.3fs host CPU\n",(double)(clock()-start)/CLOCKS_PER_SEC);
     return 0;
 }

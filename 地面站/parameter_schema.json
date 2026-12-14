@@ -719,7 +719,7 @@
     {
       "key": "unified_frequency_max_hz",
       "label": "分配频率上界",
-      "default": 1.5,
+      "default": 1.2,
       "group": "统一控制",
       "unit": "Hz",
       "live": true,
@@ -790,8 +790,8 @@
     },
     {
       "key": "unified_attitude_band_deg",
-      "label": "姿态分配容差",
-      "default": 3,
+      "label": "姿态软阻尼容差",
+      "default": 15,
       "group": "统一控制",
       "unit": "deg",
       "live": true,
@@ -863,7 +863,7 @@
     {
       "key": "unified_adaptation",
       "label": "有效配平与垂向辨识",
-      "default": true,
+      "default": false,
       "group": "统一控制",
       "unit": "",
       "live": true,

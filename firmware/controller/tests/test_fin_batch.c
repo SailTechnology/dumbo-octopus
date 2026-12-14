@@ -59,7 +59,7 @@ static void bload(const char *run,const char *manifest,const uint16_t *data,unsi
     assert(bj.state==B_READY&&b.sealed);
 }
 static void small_batch(unsigned sequence){
-    assert(servo_group_set_pwm_frequency(50)==ESP_OK);fresh(5);tick();reset();
+    assert(servo_group_set_pwm_frequency(200)==ESP_OK);fresh(5);tick();reset();
     uint16_t data[262][5];for(unsigned i=0;i<262;i++)for(unsigned j=0;j<5;j++)data[i][j]=1500;
     data[1][s_motion.config.channel[0]]=1510;
     cJSON *groups=cJSON_CreateArray();
@@ -70,7 +70,7 @@ static void small_batch(unsigned sequence){
         cJSON_AddNumberToObject(g,"period_us",100000);cJSON_AddNumberToObject(g,"activation_us",0);
     }
     char run[33],hash[65];snprintf(run,sizeof run,"%032x",sequence);snprintf(hash,sizeof hash,"%064x",sequence);
-    bload(run,hash,(uint16_t *)data,262,2,20,groups);cJSON_Delete(groups);
+    bload(run,hash,(uint16_t *)data,262,2,5,groups);cJSON_Delete(groups);
 }
 static cJSON *load_json(const char *path){
     FILE *f=fopen(path,"rb");assert(f);fseek(f,0,SEEK_END);long n=ftell(f);rewind(f);
@@ -147,7 +147,7 @@ int main(int argc,char **argv){
     small_batch(118);barm();b_wait_run();
     b_group_t *late_group = &b.groups[b.current];
     assert(late_group->written == 1);
-    fresh(40);tick();
+    fresh(10);tick();
     assert(bj.state == B_RUN && late_group->written == 2 && !b.drops);
     assert(b.frame_us[1] + b.armed_us == (uint64_t)esp_timer_get_time());
     assert(s_group.pulse_us[s_motion.config.channel[0]] == 1510);

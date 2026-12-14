@@ -117,7 +117,7 @@ function updateMotionLive(){
     const independent=motionOwner?.autonomous||config.autonomous;
     const message=!m.fresh?'运动状态未知 · 等待新数据；主板不会因断网自动停机':m.active?`手动结束模式 · 已运行 ${fmt((m.elapsed_ms||0)/1000,1)} s · ${m.saturated?'触及 PWM 硬件边界':'运行中'}`:`PWM ${m.pwm_enabled?'手动输出':'已停止'} · ${motionReason(m.reason)}`;
     const t=m.output_timing;
-    setText('motion-state',message+(m.active&&t?.interval_count?` · 目标 ${fmt(t.target_period_ms??20,0)} ms，更新 ${fmt(t.interval_mean_ms,1)} ms，最大 ${fmt(t.interval_max_ms,0)} ms，错过 ${t.missed_deadlines} 次`:''));setText('motion-mode-tag',m.active?'运行中':'待机');
+    setText('motion-state',message+(m.active&&t?.interval_count?` · 目标 ${fmt(t.target_period_ms??5,0)} ms，更新 ${fmt(t.interval_mean_ms,1)} ms，最大 ${fmt(t.interval_max_ms,0)} ms，错过 ${t.missed_deadlines} 次`:''));setText('motion-mode-tag',m.active?'运行中':'待机');
     $('motion-progress').value=0;
     setText('motion-inertial-state',!m.fresh?'无新数据，惯性状态未知':!config.inertial_assist?'惯性辅助未启用':!m.active?'惯性辅助待启动':!m.inertial_valid?'惯性辅助数据无效，拍动继续；请停止后重新开始':!m.inertial_window_ready?'正在积累 1 秒加速度窗口':`竖直均值 ${fmt(m.mean_az_mps2,3)} m/s² · 惯导速度 ${fmt(m.inertial_vz_mps,3)} m/s · 相对位移 ${fmt(m.inertial_z_m,3)} m · 拍幅修正 ${fmt(m.vertical_correction_us,1)} μs`);
     if(m.fresh&&m.heading_valid)setText('motion-mode-tag',`航向目标 ${fmt(m.target_yaw_deg,1)}° · 误差 ${fmt(m.yaw_error_deg,1)}°`);

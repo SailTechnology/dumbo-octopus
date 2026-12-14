@@ -110,13 +110,17 @@ int main(void)
     req=request("{\"action\":\"stop\"}");assert(control_http_request(&req,"/api/servo",&r)==ESP_OK);all_stopped();
     req=(httpd_req_t){.query="command_id=ffffffffffffffffffffffffffffffff",.status=200};get(&req);assert(strstr(req.response,"unknown"));
     control_get(&snap);
-    snprintf(body,sizeof(body),"{\"operation\":\"pwm.frequency\",\"arguments\":{\"frequency_hz\":100},\"control\":{\"device_id\":\"fixture00001\",\"boot_id\":17,\"async\":true,\"expected_revision\":%u,\"command_id\":\"00000000000000000000000000000002\"}}",snap.revision);
-    req=request(body);assert(post(&req)==ESP_OK && req.status==202);assert(timer_frequency==50);
-    control_service_step();assert(timer_frequency==100 && s_state.pwm_frequency_hz==100);all_stopped();
+    for(unsigned hz=50;hz<=100;hz+=50){
+        snprintf(body,sizeof(body),"{\"operation\":\"pwm.frequency\",\"arguments\":{\"frequency_hz\":%u},\"control\":{\"device_id\":\"fixture00001\",\"boot_id\":17,\"async\":true,\"expected_revision\":%u,\"command_id\":\"00000000000000000000000000000002\"}}",hz,snap.revision);
+        reject(body);assert(timer_frequency==200);all_stopped();
+    }
+    snprintf(body,sizeof(body),"{\"operation\":\"pwm.frequency\",\"arguments\":{\"frequency_hz\":200},\"control\":{\"device_id\":\"fixture00001\",\"boot_id\":17,\"async\":true,\"expected_revision\":%u,\"command_id\":\"00000000000000000000000000000002\"}}",snap.revision);
+    req=request(body);assert(post(&req)==ESP_OK && req.status==202);assert(timer_frequency==200);
+    control_service_step();assert(timer_frequency==200 && s_state.pwm_frequency_hz==200);all_stopped();
     req=(httpd_req_t){.query="command_id=00000000000000000000000000000002",.status=200};
     assert(get(&req)==ESP_OK && req.status==200 && strstr(req.response,"completed"));
     snprintf(body,sizeof(body),"{\"operation\":\"pwm.frequency\",\"arguments\":{\"frequency_hz\":75},\"control\":{\"device_id\":\"fixture00001\",\"boot_id\":17,\"async\":true,\"expected_revision\":%u,\"command_id\":\"00000000000000000000000000000003\"}}",snap.revision);
-    reject(body);assert(timer_frequency==100);
+    reject(body);assert(timer_frequency==200);
     /* A PID overlay uses the same guarded mailbox as manual commands. It must
      * expire on the board even when the station never sends another packet. */
     motion_config_t c=motion_defaults();c.frequency_hz=.75f;c.inertial_assist=false;
@@ -132,6 +136,6 @@ int main(void)
     assert(s_motion.active && s_motion.pool_expired && s_motion.current_frequency_hz==.75f);
     servo_test_stop("fixture");all_stopped();
     assert(lock_depth==0);
-    puts("PASS production HTTP/JSON: async identity and receipt guards, idle PWM carrier change, bounded pool overlay and board-local fallback without network");
+    puts("PASS production HTTP/JSON: async identity and receipt guards, fixed 200Hz carrier with rejected 50/100/75Hz, bounded pool overlay and board-local fallback without network");
     return 0;
 }

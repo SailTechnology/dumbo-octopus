@@ -8,6 +8,7 @@
 #include "motion_http.h"
 #include "imu_mount.h"
 #include "nvs.h"
+#include "servo_pwm_rates.h"
 #include "servo_test.h"
 #include "servo_program_http.h"
 #include "control_http.h"
@@ -67,6 +68,12 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON_AddNumberToObject(o,"allocation_flags",s.unified.flags);
     cJSON_AddNumberToObject(o,"allocation_evaluations",s.unified.allocation_evaluations);
     cJSON_AddNumberToObject(o,"allocation_count",s.unified.allocations);
+    cJSON_AddStringToObject(o,"control_priority","depth_yaw_forward_soft_attitude");
+    cJSON_AddStringToObject(o,"attitude_mode","soft_damping");
+    cJSON_AddBoolToObject(o,"roll_braking",s.unified.roll_braking);
+    cJSON_AddNumberToObject(o,"roll_stop_deg",s.unified.roll_stop_deg);
+    cJSON_AddNumberToObject(o,"roll_arm_speed_mps",s.unified.roll_arm_speed_mps);
+    cJSON_AddNumberToObject(o,"ramp",s.ramp);
     cJSON_AddNumberToObject(o,"depth_integral_force_n",s.unified.depth_integral_force);
     cJSON_AddNumberToObject(o,"yaw_integral_moment_nm",s.unified.yaw_integral_moment);
     cJSON_AddNumberToObject(o,"depth_target_rate_mps",s.depth_target_rate_mps);
@@ -75,9 +82,11 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON_AddBoolToObject(o,"internal_imu_mount_available",true);
     cJSON_AddNumberToObject(o,"boot_id",navigation_board_boot_id());
     cJSON_AddNumberToObject(o,"server_ms",now);
-    static const char *trial_states[]={"idle","waiting_placement","running","complete","failed","cancelled"};
+    static const char *trial_states[]={"idle","waiting_placement","running","complete","failed","cancelled","centering"};
     static const char *trial_stages[]={"none","captured","hold_initial","descend","hold_low","ascend","hold_reference","forward","finished"};
-    cJSON_AddStringToObject(o,"pool_trial_state",trial_states[trial.sequence.state<=POOL_TRIAL_CANCELLED?trial.sequence.state:POOL_TRIAL_FAILED]);
+    cJSON_AddStringToObject(o,"pool_trial_state",trial_states[trial.sequence.state<=POOL_TRIAL_CENTERING?trial.sequence.state:POOL_TRIAL_FAILED]);
+    cJSON_AddNumberToObject(o,"pool_trial_center_remaining_ms",
+        trial.sequence.state==POOL_TRIAL_CENTERING && group.deadline_ms>now?group.deadline_ms-now:0);
     cJSON_AddStringToObject(o,"pool_trial_stage",trial_stages[trial.sequence.stage<=POOL_TRIAL_STAGE_FINISHED?trial.sequence.stage:POOL_TRIAL_STAGE_NONE]);
     cJSON_AddNumberToObject(o,"pool_trial_id",trial.sequence.trial_id);
     cJSON_AddStringToObject(o,"pool_trial_reason",trial.sequence.reason?trial.sequence.reason:"idle");
@@ -120,12 +129,19 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
         cJSON_AddNumberToObject(o,"depth_error_m",s.depth_error_m);
         cJSON_AddNumberToObject(o,"depth_rate_mps",s.depth_rate_mps);
         cJSON_AddNumberToObject(o,"depth_correction_us",s.depth_correction_us);
+        if(isfinite(s.depth_raw_m))cJSON_AddNumberToObject(o,"depth_raw_m",s.depth_raw_m);
+        else cJSON_AddNullToObject(o,"depth_raw_m");
+        cJSON_AddBoolToObject(o,"depth_rejected",s.depth_rejected);
+        cJSON_AddNumberToObject(o,"depth_rejections",s.depth_rejections);
     } else {
         cJSON_AddNullToObject(o,"depth_target_m");
         cJSON_AddNullToObject(o,"depth_m");
         cJSON_AddNullToObject(o,"depth_error_m");
         cJSON_AddNullToObject(o,"depth_rate_mps");
         cJSON_AddNullToObject(o,"depth_correction_us");
+        cJSON_AddNullToObject(o,"depth_raw_m");
+        cJSON_AddBoolToObject(o,"depth_rejected",false);
+        cJSON_AddNumberToObject(o,"depth_rejections",s.depth_rejections);
     }
     cJSON_AddNumberToObject(o,"accel_window_s",1);
     bool inertial_valid=s.active && s.config.stabilize && s.config.inertial_assist &&
@@ -157,7 +173,7 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON_AddNumberToObject(o,"session_id",s.session_id);
     cJSON_AddNumberToObject(o,"ticks",s.ticks);
     cJSON *timing=cJSON_AddObjectToObject(o,"output_timing");
-    unsigned pwm_hz=single.pwm_frequency_hz?single.pwm_frequency_hz:50;
+    unsigned pwm_hz=single.pwm_frequency_hz?single.pwm_frequency_hz:SERVO_PWM_DEFAULT_HZ;
     cJSON_AddNumberToObject(timing,"target_period_ms",1000/pwm_hz);
     cJSON_AddNumberToObject(timing,"interval_count",s.interval_count);
     cJSON_AddNumberToObject(timing,"interval_min_ms",s.interval_min_ms);

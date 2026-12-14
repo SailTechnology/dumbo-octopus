@@ -20,7 +20,7 @@ const out=process.argv[2];
      device_id:'fixture000001',version:'0.9.0-n8r8',url:'http://127.0.0.2',age_ms:fresh?80:3400,rssi_dbm:-54},
      transport:{sample_count:64,success_percent:98.4,mean_rtt_ms:70,control:{protocol:'dumbo_control_v1',commands:phase?[{label:'开始往复',phase,error:phase==='unknown'?'等待主板回执':''}]:[]}},
      channels:base.channels.map(c=>({...c,current_a:.12})),
-     servo_group:{ready:true,enabled:!!session.active||groupActive,test_active:groupActive,pwm_frequency_hz:50,protection:{enabled:true,current_limit_a:[5,5,5,5,5]}},
+     servo_group:{ready:true,enabled:!!session.active||groupActive,test_active:groupActive,pwm_frequency_hz:200,protection:{enabled:true,current_limit_a:[5,5,5,5,5]}},
      capabilities:{...base.capabilities,ptk_read:true,ptk_servos:[0,1,2,3,4],servo_control:true,servo_write:true},servo_live:{...session,telemetry_fresh:fresh}});
    if(req.method()==='POST'){
      if(u.pathname==='/gcs/api/servos/live'){

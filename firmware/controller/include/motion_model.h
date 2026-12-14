@@ -11,7 +11,9 @@
 enum { U_F, U_W, U_BR, U_DW, U_AR, U_EQ, U_RB, U_FB, U_A, U_AP, U_B, U_DA };
 enum { U_MODEL_EXTRAPOLATED=1u, U_ALLOCATION_HELD=2u, U_ATTITUDE_RESIDUAL=4u,
        U_DEPTH_RESIDUAL=8u, U_YAW_RESIDUAL=16u, U_FORWARD_RESIDUAL=32u,
-       U_ESTIMATOR_UNEXCITED=64u, U_PWM_CLIPPED=128u, U_IMU_HELD=256u };
+       U_ESTIMATOR_UNEXCITED=64u, U_PWM_CLIPPED=128u, U_IMU_HELD=256u,
+       U_DEPTH_HELD=512u, U_FORCE_LIMITED=1024u, U_STARTING=2048u,
+       U_ROLL_BRAKING=4096u, U_ROLL_FLOW=8192u };
 static inline float unified_clip(float x,float lo,float hi) { return fminf(hi,fmaxf(lo,x)); }
 static inline void r66_line(const float *k,const float (*v)[3],unsigned n,float x,float out[3])
 {

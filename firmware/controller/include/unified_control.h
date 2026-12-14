@@ -3,6 +3,9 @@
 
 #define UNIFIED_ESTIMATE_COUNT 5
 #define UNIFIED_WINDOW_CAP 128
+#define UNIFIED_ROLL_INERTIA 0.0014217774f
+#define UNIFIED_FIN_ARM_M 0.0887629f
+#define UNIFIED_ALLOCATION_S .10f
 typedef struct {
     /* effective roll/pitch disturbance Nm, forward/vertical force scales,
      * and net downward load N. These are conditional model estimates. */
@@ -13,9 +16,11 @@ typedef struct {
     bool vertical_identifiable,physical_cg_identifiable;
 } unified_estimator_t;
 typedef struct {
-    bool initialized;
+    bool initialized,depth_held,roll_braking;
     float q[UQ_COUNT],angles_deg[4],wrench[6],target[5],residual[5],phase;
+    float goal[UQ_COUNT],range[5],ramp,roll_arm_speed_mps,roll_stop_deg;
     float depth_integral_force,yaw_integral_moment,attitude_integral[2];
+    float filtered_yaw_rate_dps;
     float trim_deg[2],up[3],heading[3],accumulator,last_dt;
     unsigned flags,allocation_evaluations,allocations;
     unified_estimator_t estimator;
@@ -29,7 +34,7 @@ static inline void unified_estimator_reset(unified_estimator_t *e,const motion_c
 }
 static inline void unified_reset(unified_state_t *s,const motion_config_t *c)
 {
-    memset(s,0,sizeof(*s));unified_seed(0,c->unified_frequency_max_hz,s->q);
+    memset(s,0,sizeof(*s));unified_seed(c->unified_frequency_max_hz,s->q);
     unified_estimator_reset(&s->estimator,c);
 }
 static inline bool unified_solve5(float a[5][5],const float b[5],float x[5],float stddev[5])
@@ -95,7 +100,7 @@ static inline void unified_estimator_sample(unified_state_t *s,const motion_conf
          * angular hydrodynamics are covered by its prior/noise, not CG truth. */
         for(unsigned axis=0;axis<2;axis++) {
             float row[5]={0};row[axis]=up[2];row[3]=w[3+axis];
-            float angular=(axis?.0014756201f:.0014217774f)*slope[axis]+
+            float angular=(axis?.0014756201f:UNIFIED_ROLL_INERTIA)*slope[axis]+
                 .001f*e->sum_v[axis]/n-restoring[axis];
             unified_observation(e,row,angular,.002f);
         }
@@ -132,62 +137,147 @@ static inline void unified_axes(const float rpy[3],float up[3],float heading[3])
     heading[0]=cosf(pitch);heading[1]=sinf(roll)*sinf(pitch);heading[2]=cosf(roll)*sinf(pitch);
 }
 
+/* Never turn unmet torque/force into an opposite-sign integral bias. */
+static inline float unified_integral(float value,float increment,float residual,float tolerance,
+                                     float unwinding,float limit)
+{
+    if(fabsf(residual)>tolerance) {
+        if(increment*residual>0)increment=0;
+        if(value*residual>0)value-=copysignf(fminf(fabsf(value),fabsf(residual)*unwinding),value);
+    }
+    return unified_clip(value+increment,-limit,limit);
+}
+
+/* Keep roll soft: damping is useful, but the hull's passive righting moment
+ * dominates fin authority. Use only a bounded moment request and reserve the
+ * reverse request for inertia-limited braking. These are nominal estimates,
+ * not identified underwater inertia or fin-torque data. */
+static inline float unified_roll_demand(unified_state_t *s,const motion_config_t *c,
+                                        float excess,float omega,float integral)
+{
+    float fn=fminf(1.5f,c->unified_frequency_max_hz);
+    float torque=0.0030f*(fn/1.5f)*(fn/1.5f);
+    float stopping=UNIFIED_ROLL_INERTIA*omega*omega/(2*fmaxf(torque,1e-6f));
+    s->roll_stop_deg=stopping*57.29577951f;
+    s->roll_arm_speed_mps=omega*UNIFIED_FIN_ARM_M;
+    s->roll_braking=fabsf(s->roll_arm_speed_mps)>.06f ||
+        (omega*excess>0 && stopping+fabsf(omega)*UNIFIED_ALLOCATION_S>=fabsf(excess));
+    if(s->roll_braking)
+        return -copysignf(torque,omega);
+    return unified_clip(c->unified_attitude_kp*excess-c->unified_attitude_kd*omega+integral,
+                        -torque,torque);
+}
+
 static inline bool unified_update(unified_state_t *s,const motion_config_t *c,float dt,bool imu_valid,
                                     const float rpy[3],const float rate[3],float yaw_error,
                                     bool depth_valid,float depth_error,float depth_rate,
                                     float target_rate,float target_accel)
 {
-    if(!s->initialized){unified_reset(s,c);s->initialized=true;s->accumulator=.10f;}
+    if(!isfinite(dt) || dt<=0 || (depth_valid && (!isfinite(depth_error) ||
+       !isfinite(depth_rate) || !isfinite(target_rate) || !isfinite(target_accel))))return false;
+    if(!s->initialized){
+        bool held=s->depth_held;
+        unified_reset(s,c);s->initialized=true;s->depth_held=held;
+    }
+    if(!imu_valid){s->flags|=U_IMU_HELD;unified_estimator_sample(s,c,dt,rate,depth_rate,false);return true;}
     unified_axes(rpy,s->up,s->heading);
-    unified_estimator_sample(s,c,dt,rate,depth_rate,imu_valid&&depth_valid);
-    s->accumulator+=dt;
-    if(!imu_valid){s->flags|=U_IMU_HELD;return true;}
-    if(s->accumulator>=.10f) {
-        float update_dt=s->accumulator;s->accumulator=0;
-        unified_allocation_problem_t p;memset(&p,0,sizeof p);unified_problem(&p,c);
-        memcpy(p.up,s->up,sizeof p.up);memcpy(p.heading,s->heading,sizeof p.heading);
-        unified_estimator_t *e=&s->estimator;
-        p.scale_z=e->vertical_identifiable?e->theta[3]:1;
-        float buoyancy=c->unified_mass_kg*9.80665f-e->theta[4];
-        float restoring[2]={buoyancy*(-.00001049063f*s->up[2]-.0047925075f*s->up[1])+e->theta[0]*s->up[2],
-                              buoyancy*(.0047925075f*s->up[0]+.00012023486f*s->up[2])+e->theta[1]*s->up[2]};
+    s->filtered_yaw_rate_dps+=dt/(.25f+dt)*(rate[2]-s->filtered_yaw_rate_dps);
+    if(s->depth_held)depth_rate=0;
+    float omega=rate[0]*.01745329252f;
+    s->roll_arm_speed_mps=omega*UNIFIED_FIN_ARM_M;
+    bool rapid=fabsf(s->roll_arm_speed_mps)>.06f;
+    bool adaptive=depth_valid && !s->depth_held && !rapid && s->ramp>=1;
+    unified_estimator_sample(s,c,dt,rate,depth_rate,adaptive);
+    unified_allocation_problem_t p;
+    memcpy(p.up,s->up,sizeof p.up);memcpy(p.heading,s->heading,sizeof p.heading);
+    unified_estimator_t *e=&s->estimator;
+    bool solve=!s->allocations || s->accumulator>=UNIFIED_ALLOCATION_S-1e-6f;
+    if(solve)unified_problem(&p,c);
+    p.mode=c->gait_mode;p.scale_f=1;p.evaluations=0;
+    p.scale_z=e->vertical_identifiable?e->theta[3]:1;
+    if(solve) {
+        float update_dt=fminf(.15f,s->accumulator);s->accumulator=0;
+        if(!s->allocations)memcpy(s->q,p.start,sizeof s->q);
+        float net_load=e->vertical_identifiable?e->theta[4]:c->unified_net_weight_n;
+        float buoyancy=c->unified_mass_kg*9.80665f-net_load;
         /* A posterior is used for trim only when its disturbance uncertainty
          * is small and the force scale is distinguishable from net load. */
         bool trim_valid=e->vertical_identifiable && e->sigma[0]<.002f && e->sigma[1]<.002f;
-        float net_load=e->vertical_identifiable?e->theta[4]:c->unified_net_weight_n;
         float kz=fmaxf(.001f,buoyancy*.0047925075f);
         s->trim_deg[0]=trim_valid?atan2f(e->theta[0],kz)*57.29577951f:0;
         s->trim_deg[1]=trim_valid?atan2f(e->theta[1],kz)*57.29577951f:0;
         float angle_error[2]={remainderf(c->target_roll_deg+s->trim_deg[0]-rpy[0],360)*.01745329252f,
             remainderf(c->target_pitch_deg+s->trim_deg[1]-rpy[1],360)*.01745329252f};
+        float band=c->unified_attitude_band_deg*.01745329252f;
+        float angle_excess[2]={angle_error[0]-unified_clip(angle_error[0],-band,band),
+            angle_error[1]-unified_clip(angle_error[1],-band,band)};
+        float unwind=c->unified_antiwindup*update_dt;
         for(unsigned i=0;i<2;i++) {
-            float integral=s->attitude_integral[i]+c->unified_attitude_ki*angle_error[i]*update_dt;
-            integral-=c->unified_antiwindup*s->residual[i]*update_dt;
-            s->attitude_integral[i]=integral;
-            p.target[i]=c->unified_attitude_kp*angle_error[i]-c->unified_attitude_kd*rate[i]*.01745329252f+
-                integral-restoring[i];
+            if(!rapid && s->ramp>=1)s->attitude_integral[i]=unified_integral(s->attitude_integral[i],
+                c->unified_attitude_ki*angle_excess[i]*update_dt,s->residual[i],p.attitude_tolerance,unwind,.0008f);
         }
+        p.target[0]=unified_roll_demand(s,c,angle_excess[0],omega,s->attitude_integral[0]);
+        float fn=fminf(1.5f,c->unified_frequency_max_hz);
+        float pitch_limit=.0022f*(fn/1.5f)*(fn/1.5f);
+        p.target[1]=unified_clip(c->unified_attitude_kp*angle_excess[1]-
+            c->unified_attitude_kd*rate[1]*.01745329252f+s->attitude_integral[1],
+            -pitch_limit,pitch_limit);
+        unified_local_bounds(&p,s->q);
+        memcpy(s->q,p.start,sizeof s->q);
+        bool limited=false;
         if(depth_valid&&c->depth_hold) {
-            s->depth_integral_force+=c->unified_depth_ki*depth_error*update_dt-
-                c->unified_antiwindup*s->residual[2]*update_dt;
-            p.target[2]=net_load+c->unified_depth_kp*depth_error+
+            float fn=fminf(1.5f,c->unified_frequency_max_hz);
+            float b_limit=fmaxf(p.start[U_B],p.high[U_B]);
+            float limit=.14f*b_limit*b_limit/1600*fn*fn;
+            float base=net_load+c->unified_depth_kp*depth_error+
                 c->unified_depth_kd*(depth_rate-target_rate)-c->unified_mass_kg*target_accel+
-                s->depth_integral_force-c->unified_vertical_drag*depth_rate*fabsf(depth_rate);
+                -c->unified_vertical_drag*depth_rate*fabsf(depth_rate);
+            if(!s->depth_held && s->ramp>=1) {
+                float candidate=unified_integral(s->depth_integral_force,
+                    c->unified_depth_ki*depth_error*update_dt,s->residual[2],.005f,unwind,fminf(limit,.12f));
+                float old_raw=base+s->depth_integral_force,new_raw=base+candidate;
+                bool saturated_same_direction=fabsf(old_raw)>limit &&
+                    fabsf(new_raw)>fabsf(old_raw);
+                if(!saturated_same_direction)
+                    s->depth_integral_force=candidate;
+            }
+            float demand=base+s->depth_integral_force;
+            p.target[2]=unified_clip(demand,-limit,limit);
+            limited=demand!=p.target[2];
         } else p.target[2]=c->unified_net_weight_n;
-        s->yaw_integral_moment+=c->unified_yaw_ki*yaw_error*.01745329252f*update_dt-
-            c->unified_antiwindup*s->residual[3]*update_dt;
-        p.target[3]=c->unified_yaw_kp*yaw_error*.01745329252f+
-            c->unified_yaw_kd*(c->yaw_rate_dps-rate[2])*.01745329252f+s->yaw_integral_moment;
+        bool hover=unified_hover_hold(c);
+        float yaw_rad=yaw_error*.01745329252f;
+        /* The circular error is continuous across the +/-180 degree wrap.
+         * Suppress stroke-frequency gyro ripple in the hover damping term. */
+        float yaw_feedback=hover?sinf(yaw_rad):yaw_rad;
+        float yaw_rate=hover?s->filtered_yaw_rate_dps:rate[2];
+        if(s->ramp>=1)s->yaw_integral_moment=unified_integral(s->yaw_integral_moment,
+            c->unified_yaw_ki*yaw_feedback*update_dt,s->residual[3],.0002f,unwind,.002f);
+        p.target[3]=c->unified_yaw_kp*yaw_feedback+
+            c->unified_yaw_kd*(c->yaw_rate_dps-yaw_rate)*.01745329252f+s->yaw_integral_moment;
         p.target[4]=c->forward_force_n;
         float candidate[UQ_COUNT],w[6],residual[5];
-        unsigned flags=unified_allocate(&p,candidate,w,residual);bool finite=true;
+        unified_allocate(&p,candidate,w,residual);bool finite=true;
         for(unsigned i=0;i<UQ_COUNT;i++)finite=finite&&isfinite(candidate[i]);
         for(unsigned i=0;i<6;i++)finite=finite&&isfinite(w[i]);
-        if(finite){memcpy(s->q,candidate,sizeof candidate);memcpy(s->wrench,w,sizeof w);memcpy(s->residual,residual,sizeof residual);s->flags=flags;}
-        else s->flags|=U_ALLOCATION_HELD;
+        for(unsigned i=0;i<5;i++)finite=finite&&isfinite(p.target[i])&&isfinite(residual[i]);
+        if(!finite)return false;
+        memcpy(s->goal,candidate,sizeof candidate);memcpy(s->range,p.range,sizeof p.range);
+        s->flags=limited?U_FORCE_LIMITED:0;
         memcpy(s->target,p.target,sizeof s->target);s->allocation_evaluations=p.evaluations;++s->allocations;
-        if(!e->vertical_identifiable)s->flags|=U_ESTIMATOR_UNEXCITED;
     }
+    float blend=fminf(1,dt/(UNIFIED_ALLOCATION_S-s->accumulator));
+    for(unsigned i=0;i<UQ_COUNT;i++)s->q[i]+=blend*(s->goal[i]-s->q[i]);
+    s->accumulator+=dt;
+    s->ramp=fminf(1,s->ramp+dt/.75f);
+    memcpy(p.target,s->target,sizeof p.target);memcpy(p.range,s->range,sizeof p.range);
+    p.attitude_tolerance=.0002f;
+    s->flags=(s->flags&U_FORCE_LIMITED)|unified_result(&p,s->q,s->wrench,s->residual);
+    if(!e->vertical_identifiable)s->flags|=U_ESTIMATOR_UNEXCITED;
+    if(s->depth_held)s->flags|=U_DEPTH_HELD;
+    if(s->ramp<1)s->flags|=U_STARTING;
+    if(s->roll_braking)s->flags|=U_ROLL_BRAKING;
+    if(rapid)s->flags|=U_ROLL_FLOW;
     s->phase=fmodf(s->phase+6.28318530718f*s->q[U_F]*dt,6.28318530718f);
     unified_angles(s->q,s->phase,s->angles_deg);s->last_dt=dt;
     for(unsigned i=0;i<4;i++)if(!isfinite(s->angles_deg[i]))return false;

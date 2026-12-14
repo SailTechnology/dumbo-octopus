@@ -19,6 +19,7 @@ static int mbedtls_sha256(const unsigned char *input,size_t len,unsigned char ou
 #endif
 #define FIN_BENCH_HOST_TEST 1
 #define main original_servo_tests
+#define TEST_EXTERNAL_DEPTH_SNAPSHOT
 #include "test_servo_group_runtime.c"
 #undef main
 #include "cJSON.h"
@@ -107,18 +108,18 @@ static cJSON *wave_packet(unsigned seq,const char *action,const char *hash){
     cJSON_AddStringToObject(o,"wave_sha256",hash);return o;
 }
 static void upload_wave(unsigned seq){
-    uint16_t data[2001][5];
-    for(unsigned i=0;i<2001;i++)for(unsigned j=0;j<5;j++)data[i][j]=(uint16_t)(1500+(j==0?lround(20*sin(i*.1)):0));
-    for(unsigned j=0;j<5;j++)data[0][j]=data[2000][j]=1500;
+    uint16_t data[8001][5];
+    for(unsigned i=0;i<8001;i++)for(unsigned j=0;j<5;j++)data[i][j]=(uint16_t)(1500+(j==0?lround(20*sin(i*.025)):0));
+    for(unsigned j=0;j<5;j++)data[0][j]=data[8000][j]=1500;
     unsigned char raw[32];char hash[65];assert(!mbedtls_sha256((unsigned char *)data,sizeof data,raw,0));
     for(unsigned i=0;i<32;i++)sprintf(hash+2*i,"%02x",raw[i]);
-    cJSON *o=wave_packet(seq,"begin",hash);cJSON_AddNumberToObject(o,"dt_ms",20);cJSON_AddNumberToObject(o,"count",2001);
+    cJSON *o=wave_packet(seq,"begin",hash);cJSON_AddNumberToObject(o,"dt_ms",5);cJSON_AddNumberToObject(o,"count",8001);
     replay_alloc_fail=true;assert(!wave_handle(o));replay_alloc_fail=false;assert(wave_handle(o));cJSON_Delete(o);
     /* Duplicate/overlapping chunks are rejected without advancing the cursor. */
     o=wave_packet(seq,"chunk",hash);cJSON_AddNumberToObject(o,"offset",1);cJSON_AddArrayToObject(o,"rows");assert(!wave_handle(o));cJSON_Delete(o);
-    for(unsigned offset=0;offset<2001;offset+=64){
+    for(unsigned offset=0;offset<8001;offset+=64){
         o=wave_packet(seq,"chunk",hash);cJSON_AddNumberToObject(o,"offset",offset);cJSON *rows=cJSON_AddArrayToObject(o,"rows");
-        for(unsigned i=offset;i<offset+64&&i<2001;i++){
+        for(unsigned i=offset;i<offset+64&&i<8001;i++){
             cJSON *row=cJSON_CreateArray();cJSON_AddItemToArray(rows,row);
             for(unsigned j=0;j<5;j++)cJSON_AddItemToArray(row,cJSON_CreateNumber(data[i][j]));
         }
@@ -126,7 +127,7 @@ static void upload_wave(unsigned seq){
     }
     o=wave_packet(seq,"seal",hash);replay.data[5]++;
     assert(!wave_handle(o));assert(!replay.sealed);replay.data[5]--;assert(wave_handle(o));cJSON_Delete(o);
-    assert(replay.sealed&&replay.received==2001&&replay.total==0);
+    assert(replay.sealed&&replay.received==8001&&replay.total==0);
 }
 static void replay_arm(unsigned seq){
     cJSON *o=wave_packet(seq,"arm",replay.hash);motion_config_t cfg=s_motion.config;
@@ -134,24 +135,24 @@ static void replay_arm(unsigned seq){
     cJSON_ReplaceItemInObject(o,"config",parameter_encode(&cfg));assert(handle(o));assert(!handle(o));cJSON_Delete(o);
 }
 static void test_replay(void){
-    upload_wave(20);replay_arm(20);all_stopped();run_ms(30010);assert(t.state==RUN&&replay.total==1);
+    upload_wave(20);replay_arm(20);all_stopped();run_ms(30000);assert(t.state==RUN&&replay.total==1);
     run_ms(500);assert(replay.total>20&&s_group.pulse_us[0]==replay.data[5*replay.last_index]);
     assert(s_motion.config.amplitude_us==0&&s_motion.config.twist_us==0);
-    run_ms(40000);all_stopped();assert(t.state==POSTZERO&&replay.total==2001&&replay.drops==0);
-    for(unsigned i=0;i<2001;i++){
-        assert(replay.trace[i].index==i&&replay.trace[i].us==replay.first_us+i*20000ULL);
+    run_ms(40000);all_stopped();assert(t.state==POSTZERO&&replay.total==8001&&replay.drops==0);
+    for(unsigned i=0;i<8001;i++){
+        assert(replay.trace[i].index==i&&replay.trace[i].us==replay.first_us+i*5000ULL);
         assert(!memcmp(replay.trace[i].pwm,replay.data+5*i,10)&&replay.trace[i].valid_mask==63);
     }
     run_ms(8010);assert(t.state==COMPLETE);httpd_req_t get={.method=HTTP_GET};assert(trace_http(&get)==ESP_OK);
     cJSON *page=cJSON_Parse(http_response);assert(page&&keys_unique(page));
-    assert(number(page,"total")==2001&&cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(page,"columns"))==32);
+    assert(number(page,"total")==8001&&cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(page,"columns"))==32);
     assert(cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(page,"rows"))==64);cJSON_Delete(page);archive(20);
     /* Terminal trace survives archive, but a new upload explicitly replaces it. */
-    assert(replay.total==2001);upload_wave(21);replay_arm(21);servo_test_stop("manual");run_ms(31000);all_stopped();
+    assert(replay.total==8001);upload_wave(21);replay_arm(21);servo_test_stop("manual");run_ms(31000);all_stopped();
     assert(t.state==FAILED&&!replay.total);archive(21);
     upload_wave(22);replay_arm(22);run_ms(30010);fresh(80);tick();all_stopped();
     assert(t.state==FAILED&&replay.drops==1);archive(22);
-    upload_wave(23);replay_arm(23);run_ms(30010);failed_channel=2;run_ms(20);failed_channel=-1;
+    upload_wave(23);replay_arm(23);run_ms(30000);failed_channel=2;run_ms(20);failed_channel=-1;
     all_stopped();assert(t.state==FAILED&&replay.total==1);archive(23);
     upload_wave(24);replay_arm(24);run_ms(30010);fresh(5);test_power.channels[2].current_a=7;tick();all_stopped();
     assert(t.state==FAILED);unsigned n=replay.total;run_ms(1000);assert(replay.total==n);archive(24);reset();

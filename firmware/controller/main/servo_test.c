@@ -147,6 +147,11 @@ void servo_test_get(servo_test_snapshot_t *snapshot)
 /* All LEDC writes are serialized by this module's mutex. */
 static void stop_locked(const char *reason)
 {
+    if(s_pool_trial.sequence.state==POOL_TRIAL_CENTERING) {
+        s_pool_trial.sequence.state=POOL_TRIAL_CANCELLED;
+        s_pool_trial.sequence.reason=reason;
+        s_motion.reason=reason;
+    }
     if (s_pool_trial.sequence.state == POOL_TRIAL_WAIT_PLACEMENT ||
         s_pool_trial.sequence.state == POOL_TRIAL_RUNNING)
         pool_trial_cancel(&s_pool_trial.sequence);
@@ -174,6 +179,32 @@ static void stop_locked(const char *reason)
     s_state.reason = reason;
     s_state.last_error = err;
     fin_bench_stopped_locked(reason,err==ESP_OK);
+}
+
+/* End the gait, keep the guarded LEDC group live until its neutral deadline.
+ * Never enter this path for a stop command or an aborted trial. */
+static void pool_center_locked(void)
+{
+    const motion_config_t *c=&s_motion.config;
+    for(unsigned i=0;i<5;i++) {
+        uint16_t pulse=(uint16_t)lroundf(c->center_us[i]+c->trim_us[i]);
+        esp_err_t err=write_channel(i,pulse);
+        if(err!=ESP_OK) {
+            s_pool_trial.sequence.state=POOL_TRIAL_FAILED;
+            s_pool_trial.sequence.reason="center_driver_error";
+            stop_locked("center_driver_error");s_state.last_error=err;
+            return;
+        }
+        s_motion.output_us[i]=s_group.pulse_us[i]=pulse;
+    }
+    control_invalidate_locked();
+    s_motion.active=false;
+    navigation_motion_stop();
+    s_motion.current_frequency_hz=0;
+    s_state.pulse_us=s_state.target_us=s_group.pulse_us[4];
+    s_pool_trial.sequence.state=POOL_TRIAL_CENTERING;
+    s_pool_trial.sequence.reason=s_state.reason=s_motion.reason="motion_centering";
+    s_state.deadline_ms=(esp_timer_get_time()+999)/1000+POOL_TRIAL_CENTER_MS;
 }
 
 static bool manual_active_locked(void)
@@ -360,7 +391,8 @@ esp_err_t servo_group_command(bool enable, const uint16_t pulses[5], unsigned in
     const uint64_t now = esp_timer_get_time() / 1000;
     xSemaphoreTakeRecursive(s_mutex, portMAX_DELAY);
     esp_err_t err = ESP_OK;
-    if (!s_state.ready || s_state.locked_out || s_motion.active || s_program.active || s_group.test_active || nav.recording || nav.calibrating || nav.accel_calibrating ||
+    if (!s_state.ready || s_state.locked_out || s_motion.active || s_pool_trial.sequence.state==POOL_TRIAL_CENTERING ||
+        s_program.active || s_group.test_active || nav.recording || nav.calibrating || nav.accel_calibrating ||
         (enable && s_state.enabled) || (!enable && !s_group.group_active))
         err = ESP_ERR_INVALID_STATE;
     if (err == ESP_OK && enable && !servo_current_guard_ready(&s_group.protection, samples, now, 31)) {
@@ -520,7 +552,7 @@ esp_err_t servo_motion_start(const motion_config_t *config)
     power_snapshot_t power; power_monitor_get(&power);
     navigation_snapshot_t nav; navigation_get(&nav);
     depth_snapshot_t depth; depth_snapshot(&depth);
-    bool depth_ready=depth.valid && depth.zeroed && depth.age_ms<=MOTION_DEPTH_MAX_MS;
+    bool depth_ready=depth.valid && depth.zeroed && isfinite(depth.depth_m) && depth.age_ms<=MOTION_DEPTH_MAX_MS;
     servo_guard_sample_t samples[5]; guard_samples(&power,samples);
     uint64_t now=esp_timer_get_time()/1000;
     xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
@@ -546,7 +578,8 @@ esp_err_t servo_motion_start(const motion_config_t *config)
                     s_motion.depth_valid=true;
                     s_motion.depth_target_m=s_motion.depth_m=(float)depth.depth_m;
                     s_motion.depth_error_m=0;
-                    s_motion.depth_sample_ms=depth.sample_time_ms;
+                    s_motion.depth_sample_ms=s_motion.depth_raw_ms=depth.sample_time_ms;
+                    s_motion.depth_raw_m=s_motion.depth_m;
                 }
                 if(config->stabilize && config->inertial_assist)
                     s_motion.navigation_epoch=navigation_motion_reset();
@@ -708,7 +741,12 @@ static void servo_task(void *argument)
                 s_state.locked_out = true;
             }
         }
-        if (s_state.enabled && s_state.deadline_ms && now >= s_state.deadline_ms)
+        if(s_pool_trial.sequence.state==POOL_TRIAL_CENTERING && now>=s_state.deadline_ms) {
+            s_pool_trial.sequence.state=POOL_TRIAL_COMPLETE;
+            s_pool_trial.sequence.reason="complete";
+            s_motion.reason="motion_complete";
+            stop_locked("motion_complete");
+        } else if (s_state.enabled && s_state.deadline_ms && now >= s_state.deadline_ms)
             stop_locked(s_motion.active && s_motion.config.autonomous ? "motion_complete" : "connection_timeout");
         if(s_pool_trial.sequence.state==POOL_TRIAL_WAIT_PLACEMENT ||
            s_pool_trial.sequence.state==POOL_TRIAL_RUNNING) {
@@ -748,8 +786,7 @@ static void servo_task(void *argument)
                 s_state.reason=s_pool_trial.sequence.reason;
                 stop_locked(s_pool_trial.sequence.reason);
             } else if(s_pool_trial.sequence.state==POOL_TRIAL_COMPLETE) {
-                s_state.reason="motion_complete";
-                if(s_state.enabled)stop_locked("motion_complete");
+                if(s_state.enabled && s_motion.active && s_pool_motion_started)pool_center_locked();
             }
         }
         if(s_group.test_active && now>=s_group_test_next_ms){
@@ -814,20 +851,8 @@ static void servo_task(void *argument)
             s_motion.inertial_z=(float)nav.motion_z;
             if(s_motion.config.depth_hold) {
                 depth_snapshot_t depth; depth_snapshot(&depth);
-                s_motion.depth_valid=depth.valid && depth.zeroed && depth.age_ms<=MOTION_DEPTH_MAX_MS;
-                if(s_motion.depth_valid) {
-                    float previous_depth=s_motion.depth_m;
-                    s_motion.depth_m=(float)depth.depth_m;
-                    s_motion.depth_error_m=s_motion.depth_m-s_motion.depth_target_m;
-                    if(depth.sample_time_ms>s_motion.depth_sample_ms) {
-                        float sample_dt=(float)(depth.sample_time_ms-s_motion.depth_sample_ms)*.001f;
-                        if(sample_dt>0 && sample_dt<=1.0f) {
-                            float measured_rate=(s_motion.depth_m-previous_depth)/sample_dt;
-                            s_motion.depth_rate_mps=.25f*measured_rate+.75f*s_motion.depth_rate_mps;
-                        }
-                        s_motion.depth_sample_ms=depth.sample_time_ms;
-                    }
-                }
+                motion_depth_sample(&s_motion,depth.depth_m,depth.sample_time_ms,depth.age_ms,
+                                    depth.valid && depth.zeroed);
             }
             if (!motion_advance(&s_motion,now,motion_imu_fresh(&nav,now),nav.attitude_quaternion,nav.gyro_rps)) {
                 stop_locked(s_motion.reason);
@@ -935,6 +960,8 @@ esp_err_t servo_test_start(void)
         .timer_num = LEDC_TIMER_0, .freq_hz = SERVO_PWM_DEFAULT_HZ, .clk_cfg = LEDC_USE_APB_CLK,
     };
     esp_err_t err = ledc_timer_config(&timer);
+    if (err == ESP_OK && ledc_get_freq(LEDC_LOW_SPEED_MODE, LEDC_TIMER_0) != SERVO_PWM_DEFAULT_HZ)
+        err = ESP_FAIL;
     for (unsigned i = 0; i < 5 && err == ESP_OK; ++i) {
         const ledc_channel_config_t channel = {
             .gpio_num = s_pins[i], .speed_mode = LEDC_LOW_SPEED_MODE,
