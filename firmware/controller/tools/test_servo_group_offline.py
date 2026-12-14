@@ -21,7 +21,7 @@ env = dict(os.environ)
 env['PATH'] = str(args.cc.parent)+os.pathsep+env.get('PATH','')
 exe = out/'test_servo_group.exe'
 subprocess.run([str(args.cc),'-std=c11','-O2','-Wall','-Wextra','-Werror','-Wno-unused-variable',
-    '-I',str(stubs),'-I',str(root/'include'),str(root/'tests/test_servo_group_runtime.c'),'-o',str(exe)],
+    '-I',str(stubs),'-I',str(root/'include'),str(root/'tests/test_servo_group_runtime.c'),'-lm','-o',str(exe)],
     check=True,env=env)
 completed = subprocess.run([str(exe)],check=True,env=env,capture_output=True,text=True)
 (out/'result.json').write_text(json.dumps({'passed':True,'evidence':'host_fault_injection_not_physical_stall',

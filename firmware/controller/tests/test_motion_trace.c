@@ -4,7 +4,9 @@ int main(void)
 {
     puts("[");
     for(unsigned scenario=0;scenario<12;scenario++) {
-        motion_config_t c=motion_defaults();
+        /* This trace qualifies the legacy/browser generator only. Unified
+         * allocation has its own C and closed-loop tests. */
+        motion_config_t c=motion_defaults();c.controller_id=0;
         if(scenario>0)c.stabilize=true;
         if(scenario==2){c.amplitude_us=80;c.twist_us=60;c.bias_us=40;c.slew_us_s=60;c.center_us[0]=1550;}
         if(scenario==3){c.channel[0]=4;c.channel[1]=3;c.channel[2]=1;c.channel[3]=0;c.direction[1]=-1;c.frequency_hz=1.3f;}
@@ -20,7 +22,8 @@ int main(void)
         double q[4]={cos(a)*cos(b),sin(a)*cos(b),cos(a)*sin(b),-sin(a)*sin(b)};
         double gyro[3]={MOTION_PI/180,2*MOTION_PI/180,-3*MOTION_PI/180};
         motion_snapshot_t s;motion_begin(&s,&c,0,1);
-        if(scenario)puts(",");puts("[");
+        if(scenario)puts(",");
+        puts("[");
         for(unsigned k=1;k<=200;k++) {
             if(scenario==4) {
                 if(k==21)motion_set_frequency(&s,1.5f);

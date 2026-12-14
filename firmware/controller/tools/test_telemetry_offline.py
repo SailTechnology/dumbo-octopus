@@ -15,7 +15,7 @@ for name in ('esp_err.h','esp_http_server.h','driver/gpio.h','driver/ledc.h','es
 env=dict(os.environ,PATH=str(a.cc.parent)+os.pathsep+os.environ.get('PATH',''))
 exe=out/'telemetry.exe'
 subprocess.run([str(a.cc),'-std=c11','-O2','-Wall','-Wextra','-Werror','-Wno-unused-variable',
-    '-I',str(sdk),'-I',str(root/'include'),str(root/'tests/test_telemetry_runtime.c'),'-o',str(exe)],check=True,env=env)
+    '-I',str(sdk),'-I',str(root/'include'),str(root/'tests/test_telemetry_runtime.c'),'-lm','-o',str(exe)],check=True,env=env)
 run=subprocess.run([str(exe)],check=True,env=env,capture_output=True,text=True)
 wire=run.stdout.strip();data=json.loads(wire)
 sys.path.insert(0,str(root.parents[1]/'地面站'))

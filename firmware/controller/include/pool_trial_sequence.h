@@ -6,7 +6,7 @@
 
 typedef enum {
     POOL_TRIAL_IDLE,
-    POOL_TRIAL_WAIT_STABLE,
+    POOL_TRIAL_WAIT_PLACEMENT,
     POOL_TRIAL_RUNNING,
     POOL_TRIAL_COMPLETE,
     POOL_TRIAL_FAILED,
@@ -32,9 +32,6 @@ typedef struct {
     uint64_t armed_us;
     uint64_t stage_start_us;
     uint64_t last_update_us;
-    uint64_t stable_start_us;
-    float stable_min_m;
-    float stable_max_m;
     float reference_m;
     float target_m;
     float goal_m;
@@ -46,13 +43,12 @@ typedef struct {
     const char *reason;
 } pool_trial_sequence_t;
 
-#define POOL_TRIAL_STABLE_S 2.0f
-#define POOL_TRIAL_STABLE_RANGE_M 0.012f
+#define POOL_TRIAL_PLACEMENT_WAIT_S 20.0f
 #define POOL_TRIAL_ARM_TIMEOUT_US 180000000ULL
 #define POOL_TRIAL_DEFAULT_HOLD_S 40.0f
 #define POOL_TRIAL_DEPTH_HOLD_S 10.0f
 #define POOL_TRIAL_FORWARD_S 40.0f
-#define POOL_TRIAL_FREQUENCY_LEVELS 2u
+#define POOL_TRIAL_FORWARD_LEVELS 2u
 #define POOL_TRIAL_FORWARD_LEVEL_DURATION_US 20000000ULL
 #define POOL_TRIAL_DEFAULT_TRAVEL_M 0.30f
 #define POOL_TRIAL_CALIBRATION_TRAVEL_M 0.05f
@@ -73,7 +69,7 @@ static inline float pool_trial_travel_m(const pool_trial_sequence_t *s)
     return s->trial_id == 4 ? POOL_TRIAL_CALIBRATION_TRAVEL_M : s->travel_m;
 }
 
-static inline unsigned pool_trial_frequency_level(uint64_t elapsed_us)
+static inline unsigned pool_trial_forward_level(uint64_t elapsed_us)
 {
     return elapsed_us < POOL_TRIAL_FORWARD_LEVEL_DURATION_US ? 0u : 1u;
 }
@@ -94,31 +90,29 @@ static inline bool pool_trial_begin(pool_trial_sequence_t *s, uint8_t trial_id,
         speed_mps < 0.005f || speed_mps > 0.05f || accel_mps2 < 0.002f || accel_mps2 > 0.04f)
         return false;
     *s = (pool_trial_sequence_t){
-        .state = POOL_TRIAL_WAIT_STABLE,
+        .state = POOL_TRIAL_WAIT_PLACEMENT,
         .trial_id = trial_id,
         .armed_us = now_us,
         .last_update_us = now_us,
-        .stable_min_m = INFINITY,
-        .stable_max_m = -INFINITY,
         .hold_s = hold_s,
         .travel_m = travel_m,
         .speed_mps = speed_mps,
         .accel_mps2 = accel_mps2,
-        .reason = "waiting_for_stable_depth"
+        .reason = "waiting_for_placement"
     };
     return true;
 }
 
 static inline void pool_trial_fail(pool_trial_sequence_t *s, const char *reason)
 {
-    if (!s || (s->state != POOL_TRIAL_WAIT_STABLE && s->state != POOL_TRIAL_RUNNING)) return;
+    if (!s || (s->state != POOL_TRIAL_WAIT_PLACEMENT && s->state != POOL_TRIAL_RUNNING)) return;
     s->state = POOL_TRIAL_FAILED;
     s->reason = reason ? reason : "trial_failed";
 }
 
 static inline void pool_trial_cancel(pool_trial_sequence_t *s)
 {
-    if (!s || (s->state != POOL_TRIAL_WAIT_STABLE && s->state != POOL_TRIAL_RUNNING)) return;
+    if (!s || (s->state != POOL_TRIAL_WAIT_PLACEMENT && s->state != POOL_TRIAL_RUNNING)) return;
     s->state = POOL_TRIAL_CANCELLED;
     s->reason = "manual_stop";
 }
@@ -176,40 +170,36 @@ static inline pool_trial_state_t pool_trial_update(pool_trial_sequence_t *s,
 {
     if (!s || !target_out) return POOL_TRIAL_FAILED;
     *target_out = s->target_m;
-    if (s->state != POOL_TRIAL_WAIT_STABLE && s->state != POOL_TRIAL_RUNNING) return s->state;
-    if (!depth_valid || !isfinite(depth_m)) {
-        pool_trial_fail(s, "depth_invalid");
-        return s->state;
-    }
+    if (s->state != POOL_TRIAL_WAIT_PLACEMENT && s->state != POOL_TRIAL_RUNNING) return s->state;
     if (now_us < s->last_update_us) {
         pool_trial_fail(s, "board_clock_reversed");
         return s->state;
     }
-    if (s->state == POOL_TRIAL_WAIT_STABLE) {
-        if (now_us - s->armed_us > POOL_TRIAL_ARM_TIMEOUT_US) {
-            pool_trial_fail(s, "stable_depth_timeout");
+    if (s->state == POOL_TRIAL_WAIT_PLACEMENT) {
+        uint64_t wait_us=(uint64_t)(POOL_TRIAL_PLACEMENT_WAIT_S*1000000.0f);
+        if (now_us - s->armed_us < wait_us) {
+            *target_out=0.0f;
             return s->state;
         }
-        if (!s->stable_start_us) {
-            s->stable_start_us = now_us;
-            s->stable_min_m = s->stable_max_m = depth_m;
-        } else {
-            if (depth_m < s->stable_min_m) s->stable_min_m = depth_m;
-            if (depth_m > s->stable_max_m) s->stable_max_m = depth_m;
-            if (s->stable_max_m - s->stable_min_m > POOL_TRIAL_STABLE_RANGE_M) {
-                s->stable_start_us = now_us;
-                s->stable_min_m = s->stable_max_m = depth_m;
-            }
+        if (now_us - s->armed_us > POOL_TRIAL_ARM_TIMEOUT_US) {
+            pool_trial_fail(s, "placement_timeout");
+            return s->state;
         }
-        if (now_us - s->stable_start_us >= (uint64_t)(POOL_TRIAL_STABLE_S * 1000000.0f)) {
-            s->reference_m = depth_m;
-            s->state = POOL_TRIAL_RUNNING;
-            s->reason = "running";
-            pool_trial_set_stage(s, s->trial_id == 1 ? POOL_TRIAL_STAGE_HOLD_HIGH :
-                                     (s->trial_id == 2 || s->trial_id == 4) ? POOL_TRIAL_STAGE_HOLD_INITIAL :
-                                     POOL_TRIAL_STAGE_FORWARD, now_us, s->reference_m);
+        if (!depth_valid || !isfinite(depth_m)) {
+            pool_trial_fail(s, "depth_invalid_after_placement");
+            return s->state;
         }
+        s->reference_m = depth_m;
+        s->state = POOL_TRIAL_RUNNING;
+        s->reason = "running";
+        pool_trial_set_stage(s, s->trial_id == 1 ? POOL_TRIAL_STAGE_HOLD_HIGH :
+                                 (s->trial_id == 2 || s->trial_id == 4) ? POOL_TRIAL_STAGE_HOLD_INITIAL :
+                                 POOL_TRIAL_STAGE_FORWARD, now_us, s->reference_m);
         *target_out = s->reference_m;
+        return s->state;
+    }
+    if (!depth_valid || !isfinite(depth_m)) {
+        pool_trial_fail(s, "depth_invalid");
         return s->state;
     }
 

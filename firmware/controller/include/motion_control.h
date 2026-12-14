@@ -1,7 +1,6 @@
 #pragma once
-/* Bounded bicopter-style allocation + phase-locked fin generator.
- * Units are PWM us, seconds and degrees. This is a commissioning controller,
- * not a calibrated force model or a depth/position controller. */
+/* Live control owner. Controller 3 uses force-domain feedback and the archived
+ * R66 gait. Controllers 0..2 preserve the legacy PWM-domain commissioning path. */
 #include <stdbool.h>
 #include <stdint.h>
 #include <math.h>
@@ -11,13 +10,13 @@
 #define MOTION_LEASE_MS 800u
 #define MOTION_IMU_MAX_MS 150u
 #define MOTION_DEPTH_MAX_MS 250u
-#define MOTION_DEPTH_CORRECTION_LIMIT_US 10.0f
 #define MOTION_PULSE_MIN 0
 #define MOTION_PULSE_MAX 4096
 
 #include "parameter_types.h"
 #include "control_algorithms.h"
 #include "motion_generator.h"
+#include "unified_control.h"
 /* Portable WP4 entry points are compiled with firmware, but are not selected
  * by the live servo owner or the legacy HTTP/parameter APIs in this offline task. */
 #include "wp4_control.h"
@@ -37,6 +36,7 @@ typedef struct {
     bool pool_expired;
     int parameter_load_error;
     controller_state_t controller;
+    unified_state_t unified;
     float phase_rad, current_frequency_hz, ramp, body_rpy_deg[3], body_rate_dps[3], correction_us[3];
     float logical_us[4], output_us[5];
     bool heading_valid;
@@ -46,6 +46,7 @@ typedef struct {
     float mean_az, inertial_vz, inertial_z, vertical_correction_us;
     float depth_target_m, depth_m, depth_error_m, depth_rate_mps;
     float depth_integral_m_s, depth_correction_us;
+    float depth_target_rate_mps, depth_target_accel_mps2;
     uint64_t depth_sample_ms;
 } motion_snapshot_t;
 
@@ -157,6 +158,7 @@ static inline bool motion_set_frequency(motion_snapshot_t *s, float target_hz)
 {
     if(!s->active || !isfinite(target_hz) || target_hz<=0)return false;
     motion_pool_cancel(s);
+    if(s->config.controller_id==3)s->config.unified_frequency_max_hz=target_hz;
     s->config.frequency_hz=target_hz;return true;
 }
 
@@ -180,6 +182,22 @@ static inline bool motion_advance(motion_snapshot_t *s, uint64_t now,
     const motion_config_t *c=&s->config;
     const float dt=(now-s->updated_ms)*.001f;
     if(s->pool_sample_ms && (!s->imu_valid || s->saturated || !motion_pool_live(s,now)))motion_pool_cancel(s);
+    if(c->stabilize && c->controller_id==3) {
+        if(!captured && s->imu_valid)s->target_yaw_deg=motion_wrap_deg(s->target_yaw_deg+c->yaw_rate_dps*dt);
+        s->yaw_error_deg=motion_wrap_deg(s->target_yaw_deg-s->body_rpy_deg[2]);
+        if(!unified_update(&s->unified,c,dt,s->imu_valid,s->body_rpy_deg,s->body_rate_dps,s->yaw_error_deg,
+             s->depth_valid,s->depth_error_m,s->depth_rate_mps,s->depth_target_rate_mps,s->depth_target_accel_mps2)) {
+            s->reason="motion_numeric_fault";return false;
+        }
+        s->current_frequency_hz=s->unified.q[U_F];s->phase_rad=s->unified.phase;s->ramp=1;
+        s->saturated=(s->unified.flags&(U_ATTITUDE_RESIDUAL|U_DEPTH_RESIDUAL|U_YAW_RESIDUAL|U_FORWARD_RESIDUAL))!=0;
+        s->vertical_correction_us=s->depth_correction_us=0;
+        for(unsigned i=0;i<3;i++)s->correction_us[i]=0;
+        for(unsigned i=0;i<4;i++) {
+            float degrees=i%2?c->flap_total_deg*.5f:90;
+            s->logical_us[i]=s->unified.angles_deg[i]*c->pwm_half_span_us[i]/degrees;
+        }
+    } else {
     s->current_frequency_hz=motion_pool_live(s,now)?s->pool_hz:c->frequency_hz;
     const float cycles=s->current_frequency_hz*dt;
     s->phase_rad=fmodf(s->phase_rad+2*MOTION_PI*cycles,2*MOTION_PI);
@@ -212,19 +230,22 @@ static inline bool motion_advance(motion_snapshot_t *s, uint64_t now,
     if(c->stabilize && c->depth_hold && s->depth_valid) {
         float candidate_integral=motion_clip(s->depth_integral_m_s+s->depth_error_m*dt,-1.0f,1.0f);
         float rate_term=c->depth_kd_us_per_mps*s->depth_rate_mps;
-        float candidate_correction=-c->depth_kp_us_per_m*s->depth_error_m-rate_term-
+        /* Depth is positive downward and increasing common stroke increases
+         * upward fin force. Positive depth error therefore demands more
+         * stroke, not less. Rate remains damping for that upward force. */
+        float candidate_correction=c->depth_kp_us_per_m*s->depth_error_m+rate_term+
             c->depth_ki_us_per_m_s*candidate_integral;
         bool saturation_worsens=was_saturated &&
             fabsf(candidate_correction)>fabsf(previous_depth_correction);
         if(!saturation_worsens)s->depth_integral_m_s=candidate_integral;
-        s->depth_correction_us=motion_clip(-c->depth_kp_us_per_m*s->depth_error_m-rate_term-
-            c->depth_ki_us_per_m_s*s->depth_integral_m_s,-MOTION_DEPTH_CORRECTION_LIMIT_US,
-            MOTION_DEPTH_CORRECTION_LIMIT_US);
+        s->depth_correction_us=c->depth_kp_us_per_m*s->depth_error_m+rate_term+
+            c->depth_ki_us_per_m_s*s->depth_integral_m_s;
     }
     float amplitude=c->amplitude_us+s->vertical_correction_us+s->depth_correction_us;
     if(!isfinite(amplitude)) { s->reason="motion_numeric_fault";return false; }
     if(c->stabilize && c->inertial_assist && amplitude<0) { amplitude=0;s->saturated=true; }
     generator_mix(c,s->phase_rad,amplitude,s->correction_us,s->logical_us);
+    }
     for(unsigned i=0;i<4;i++) {
         if (!isfinite(s->logical_us[i])) { s->reason="motion_numeric_fault"; return false; }
         unsigned ch=c->channel[i];
@@ -233,6 +254,7 @@ static inline bool motion_advance(motion_snapshot_t *s, uint64_t now,
         float span=fminf(c->pwm_half_span_us[i],fminf(center-c->min_us[ch],c->max_us[ch]-center));
         float bounded=motion_clip(requested,center-span,center+span);
         s->saturated |= bounded!=requested;
+        if(c->controller_id==3 && bounded!=requested)s->unified.flags|=U_PWM_CLIPPED;
         s->output_us[ch]=bounded;
     }
     s->updated_ms=now; ++s->ticks; return true;

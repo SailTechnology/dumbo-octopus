@@ -52,7 +52,7 @@ int main(void){
     motion_begin(&s,&c,0,2);
     assert(!motion_advance(&s,1000,true,q,g));
     assert(strcmp(s.reason,"motion_numeric_fault")==0);
-    c=motion_defaults();c.stabilize=true;c.kp_roll=FLT_MAX;c.target_roll_deg=FLT_MAX;
+    c=motion_defaults();c.controller_id=0;c.stabilize=true;c.kp_roll=FLT_MAX;c.target_roll_deg=FLT_MAX;
     motion_begin(&s,&c,0,3);
     assert(!motion_advance(&s,20,true,q,g));
     assert(strcmp(s.reason,"motion_numeric_fault")==0);

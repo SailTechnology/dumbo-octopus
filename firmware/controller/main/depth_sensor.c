@@ -325,6 +325,12 @@ static esp_err_t read_sample(depth_config_t config, uint32_t frame_generation) {
     temperature_centi_c = result.temperature_centi_c;
     sample_us = completed_us;
     have_sample = true;
+    /* The robot is initialized at the water surface. Freeze the first valid
+     * pressure once; later samples are relative depth only. */
+    if (!zeroed) {
+      surface_pa = (uint32_t)result.pressure_pa;
+      zeroed = true;
+    }
     recorded_us = completed_us;
     recorded_seq = ++sample_count;
     if (!rate_start_us || completed_us - rate_start_us >= 1000000) {

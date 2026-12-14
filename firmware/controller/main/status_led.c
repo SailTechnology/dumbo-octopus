@@ -259,8 +259,8 @@ static void status_task(void *argument)
             .saturated=motion.active && now<limited_until_ms,.phase_rad=motion.phase_rad,
             .remaining_ms=motion.end_ms>now?motion.end_ms-now:0,.stop_reason=servo.reason};
         status_indicator_t movement=movement_indicator(&movement_status,now,BOARD_STATUS_LED_MAX_BRIGHTNESS);
-        if(pool_trial.sequence.state==POOL_TRIAL_WAIT_STABLE && !fault && !movement_status.ota) {
-            movement=(status_indicator_t){{0,BOARD_STATUS_LED_MAX_BRIGHTNESS,BOARD_STATUS_LED_MAX_BRIGHTNESS},"pool_trial_wait_stable"};
+        if(pool_trial.sequence.state==POOL_TRIAL_WAIT_PLACEMENT && !fault && !movement_status.ota) {
+            movement=(status_indicator_t){{0,BOARD_STATUS_LED_MAX_BRIGHTNESS,BOARD_STATUS_LED_MAX_BRIGHTNESS},"pool_trial_wait_placement"};
         }
         uint64_t remaining=0;
         const char *capture_stop=group.low_battery?"battery_low":group.shutdown_requested?"power_shutdown":

@@ -25,10 +25,12 @@ def export(app):
     header=fetch(app,limit=1);boot=header['boot_id'];frames=[]
     frames.append(dict(type='header',kind='dumbo_board_movement_log',schema=1,device_id=app.device_id,boot_id=boot,
                        storage=header['storage'],clock_synced=header['clock_synced'],utc_offset_ms=header.get('utc_offset_ms'),
-                       window_s=header.get('window_s',0),sample_hz=header.get('sample_hz',1)))
+                       window_s=header.get('window_s',0),sample_hz=header.get('sample_hz',1),
+                       model_reference_id=header.get('model_reference_id'),model_reference_sha256=header.get('model_reference_sha256'),
+                       geometry_inventory_sha256=header.get('geometry_inventory_sha256'),motion_source_sha256=header.get('motion_source_sha256')))
     for kind in ('events','samples'):
         after=0;end=0
-        for _ in range(120):
+        for _ in range(400):
             page=fetch(app,kind,after,end)
             if page['boot_id']!=boot:raise RuntimeError('导出时主板重启，请重新读取')
             if page.get('gap'):raise RuntimeError('导出期间旧日志被覆盖，请重新导出')

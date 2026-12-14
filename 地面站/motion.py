@@ -177,16 +177,18 @@ class MotionLink:
                     raise ValueError('池试编号必须为 1、2、3 或 4')
                 if not config['stabilize'] or not config['depth_hold'] or not config['autonomous']:
                     raise ValueError('池试要求启用姿态稳定、深度保持和板载自主运行')
-                if abs(config['depth_kp_us_per_m']) < 1e-3:
+                if config['controller_id']!=3 and abs(config['depth_kp_us_per_m']) < 1e-3:
                     raise ValueError('池试需要非零深度比例增益；当前配置无法跟踪上下目标或抑制前进时的深度漂移')
+                config['yaw_rate_dps']=0.0
+                payload['config']['yaw_rate_dps']=0.0
                 payload['trial_id']=trial_id
                 if trial_id==3:
-                    freqs=body.get('forward_frequencies_hz')
-                    if (not isinstance(freqs,list) or len(freqs)!=2 or
-                        any(type(v) not in (int,float) or not math.isfinite(v) or not .1<=v<=2 for v in freqs) or
-                        not freqs[0]<freqs[1]):
-                        raise ValueError('前进频率必须是递增的两个有效挡位')
-                    payload['forward_frequencies_hz']=freqs
+                    forces=body.get('forward_force_demands_n')
+                    if (not isinstance(forces,list) or len(forces)!=2 or
+                        any(type(v) not in (int,float) or not math.isfinite(v) or not 0<=v<=10 for v in forces) or
+                        not forces[0]<forces[1]):
+                        raise ValueError('前进推力必须是递增的两个有效需求')
+                    payload['forward_force_demands_n']=forces
         elif action in ('heartbeat', 'set_frequency'):
             if any(type(body.get(k)) is not int or not 0 < body[k] <= 0xffffffff for k in ('boot_id', 'session_id')):
                 raise ValueError('运动会话标识无效')
@@ -227,7 +229,7 @@ class MotionLink:
         if action in ('start','pool_trial_start'):
             self.save(config)
             a.workspace.event('板载池试启动命令已完成' if action=='pool_trial_start' else '板载运动启动命令已完成',
-                              detail='等待深度稳定后自动执行；任务在主板上运行')
+                              detail='20 s 放置后捕获深度并执行；任务在主板上运行')
         elif action == 'stop':
             a.workspace.event('发生器与全部 PWM 已停止')
         elif action == 'set_frequency':

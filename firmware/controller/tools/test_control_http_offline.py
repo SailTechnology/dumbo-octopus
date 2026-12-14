@@ -16,6 +16,6 @@ env=dict(os.environ);env['PATH']=str(a.cc.parent)+os.pathsep+env.get('PATH','')
 exe=out/'test_control_http.exe'
 subprocess.run([str(a.cc),'-std=c11','-O2','-Wall','-Wextra','-Werror','-Wno-unused-variable',
     '-I',str(stubs),'-I',str(root/'include'),'-I',str(a.cjson.parent),
-    str(root/'tests/test_control_http_runtime.c'),str(a.cjson),'-o',str(exe)],check=True,env=env)
+    str(root/'tests/test_control_http_runtime.c'),str(a.cjson),'-lm','-o',str(exe)],check=True,env=env)
 result=subprocess.run([str(exe)],check=True,env=env,capture_output=True,text=True)
 (out/'control_http.log').write_text(result.stdout,encoding='utf-8');print(result.stdout.strip())

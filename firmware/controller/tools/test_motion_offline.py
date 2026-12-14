@@ -18,7 +18,7 @@ stable=out/'test_motion_stability.exe'
 subprocess.run([str(args.cc.with_name('g++.exe')),'-std=c++20','-O2','-Wall','-Wextra','-Werror',
                 '-I',str(root/'include'),str(root/'tests/test_motion_stability.cpp'),'-o',str(stable)],check=True,env=env)
 outputs['stability']=subprocess.run([str(stable)],check=True,env=env,capture_output=True,text=True).stdout
-for name in ('test_control_algorithms', 'test_motion_frequency', 'test_motion_trace'):
+for name in ('test_control_algorithms', 'test_unified_control', 'test_motion_frequency', 'test_motion_trace'):
     exe = out/(name+'.exe')
     subprocess.run([str(args.cc), '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
                     '-I', str(root/'include'), str(root/'tests'/(name+'.c')), '-o', str(exe)],
@@ -31,7 +31,7 @@ trace = out/'motion_trace.json'
 trace.write_text(outputs['test_motion_trace'], encoding='utf-8')
 parity = subprocess.run(['node', str(root.parents[1]/'地面站/test_motion_math.cjs'), str(trace)],
                         check=True, capture_output=True, text=True, encoding='utf-8', env=env)
-report = dict(passed=True, hardware_io=False, analytic=outputs['test_motion_frequency'].strip(),
+report = dict(passed=True, hardware_io=False, unified=outputs['test_unified_control'].strip(), analytic=outputs['test_motion_frequency'].strip(),
               stability=outputs['stability'].strip(),parity=json.loads(parity.stdout))
 (out/'result.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
 print(json.dumps(report))

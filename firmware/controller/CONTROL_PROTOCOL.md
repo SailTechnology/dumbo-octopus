@@ -1,4 +1,4 @@
-# 统一控制 v1（固件 1.0.0-n8r8 / 地面站 1.0.0）
+# 统一控制 v1.2（固件 1.2.0-unified-n8r8 / 地面站 1.2.0-unified）
 
 当前状态：离线源码、生产 C 故障注入、回环 HTTP、页面测试及目标编译。没有烧录，没有实机通信、舵机抖动或供电复位验收。
 
@@ -14,7 +14,7 @@
 - `POST /api/control`：`operation`、`arguments` 和 `control` 信封。
 - `GET /api/control?command_id=<32位小写十六进制>`：查询该命令结果。
 
-0.9.2-n8r8 追加 `motion.pool_frequency`：只在既有手动运动会话上叠加临时拍频，参数为 `session_id`、`parameter_revision`、`sample_ms`（本次启动的融合状态 esp_timer 毫秒）及 `frequency_hz`。与通用控制信封修订号分别校验；不覆盖配置、不写 NVS、不启动 PWM。能力由 `GET /api/motion` 的 `pool_frequency_available` 回读；`pool_frequency_active`、`pool_sample_ms` 和 `pool_target_hz` 校验实际受理的覆盖量。失去新样本满 1 s 或本轮达 60 s 即回到原手动拍频，结束或故障后不自动重新授权；普通运动仍是手动停止。后续 1.1.5-bench2-n8r8 试验构建增加深度计反馈的目标深度捕获和有界共同扑幅 PI-D 修正，`depth_hold_available` 由 `GET /api/motion` 的传感器与会话字段给出，修正限幅为 ±10 μs。深度增益默认全零，地面站首次启动 5 cm 双向校验时可使用临时 `Kp=50 μs/m、Ki=Kd=0`；这只是限幅下的辨向起点，水池确认符号前不能把它当作已校准定深参数。校验通过后再依次执行 40 s 定深、30 cm 上下移动和直线前进两档：1.0 Hz 与 1.5 Hz 各 20 s。详见[明日去腕版池试流程](../../docs/experiments/2026-12-14-pool-trial/README.md)。
+`1.2.0-unified-n8r8` 的池试输入为 `trial_id`、完整 `config` 和前进组的两个 `forward_force_demands_n`。固件强制池试 `yaw_rate_dps=0`；运动启动瞬间以当前 IMU 相对航向作为锁定目标。深度、roll/pitch、偏航和前向推力通过同一分配器映射为频率与 A/B 步态参数。遥测提供 `gait_parameters`、`target_wrench`、`predicted_wrench`、`allocation_residual`、`adaptive_parameters` 和航向状态。模型来自 R66 历史数据及几何力矩推算，并非完整六轴实测；详见[池试流程](../../docs/experiments/2026-12-14-pool-trial/README.md)。
 
 信封必须包含 `device_id`、`boot_id`、`expected_revision`、`command_id`。示例仅说明协议，不自动发送：
 

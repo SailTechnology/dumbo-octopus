@@ -89,6 +89,6 @@ class ParameterTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.service.command(self.body('draft',config=c))
         self.assertEqual(self.app.motion.draft,defaults())
     def test_schema_rejects_nan_unknown_and_wrong_array(self):
-        for k,v in [('rate_i',[0,float('nan'),0]),('controller_id',3),('min_us',[0]),('direction',[1,0,1,1]),('unknown',1)]:
+        for k,v in [('rate_i',[0,float('nan'),0]),('controller_id',4),('min_us',[0]),('direction',[1,0,1,1]),('unknown',1)]:
             c=defaults();c[k]=v
             with self.assertRaises(ValueError):validate(c)

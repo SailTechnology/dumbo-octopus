@@ -40,15 +40,42 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     bool pose_valid=nav.sensor_ready && nav.samples && nav.driver_error==ESP_OK &&
         !nav.calibrating && !nav.accel_calibrating && now>=nav.updated_ms && now-nav.updated_ms<=MOTION_IMU_MAX_MS &&
         motion_body(&s.config,nav.attitude_quaternion,nav.gyro_rps,rpy,rate);
+    uint64_t wait_ms=(uint64_t)(POOL_TRIAL_PLACEMENT_WAIT_S*1000.0f);
+    uint64_t armed_ms=trial.sequence.armed_us/1000;
+    uint64_t wait_remaining_ms=trial.sequence.state==POOL_TRIAL_WAIT_PLACEMENT && now>armed_ms ?
+        (now-armed_ms<wait_ms?wait_ms-(now-armed_ms):0) : 0;
     cJSON *o=cJSON_CreateObject();
     cJSON_AddStringToObject(o,"device_id",id);
     cJSON_AddStringToObject(o,"protocol","dumbo_motion_v1");
-    cJSON_AddStringToObject(o,"waveform",s.config.waveform_id?"asymmetric_triangle_v1":"sine_quadrature_v1");
+    cJSON_AddStringToObject(o,"waveform",s.config.controller_id==3?"r66_archive_combined_v1":s.config.waveform_id?"asymmetric_triangle_v1":"sine_quadrature_v1");
+    cJSON_AddBoolToObject(o,"unified_active",s.active && s.config.stabilize && s.config.controller_id==3);
+    cJSON_AddStringToObject(o,"model_reference_id",R66_REFERENCE_ID);
+    cJSON_AddStringToObject(o,"model_reference_sha256",R66_REFERENCE_SHA256);
+    cJSON_AddStringToObject(o,"geometry_inventory_sha256",R66_GEOMETRY_SHA256);
+    cJSON_AddStringToObject(o,"motion_source_sha256",R66_MOTION_SHA256);
+    floats(o,"gait_parameters",s.unified.q,UQ_COUNT);
+    floats(o,"gait_angles_deg",s.unified.angles_deg,4);
+    floats(o,"target_wrench",s.unified.target,5);
+    floats(o,"predicted_wrench",s.unified.wrench,6);
+    floats(o,"allocation_residual",s.unified.residual,5);
+    floats(o,"adaptive_parameters",s.unified.estimator.theta,5);
+    floats(o,"adaptive_stddev",s.unified.estimator.sigma,5);
+    floats(o,"adaptive_trim_deg",s.unified.trim_deg,2);
+    cJSON_AddBoolToObject(o,"vertical_scale_identifiable",s.unified.estimator.vertical_identifiable);
+    cJSON_AddBoolToObject(o,"physical_cg_identifiable",false);
+    cJSON_AddBoolToObject(o,"forward_velocity_closed_loop",false);
+    cJSON_AddNumberToObject(o,"allocation_flags",s.unified.flags);
+    cJSON_AddNumberToObject(o,"allocation_evaluations",s.unified.allocation_evaluations);
+    cJSON_AddNumberToObject(o,"allocation_count",s.unified.allocations);
+    cJSON_AddNumberToObject(o,"depth_integral_force_n",s.unified.depth_integral_force);
+    cJSON_AddNumberToObject(o,"yaw_integral_moment_nm",s.unified.yaw_integral_moment);
+    cJSON_AddNumberToObject(o,"depth_target_rate_mps",s.depth_target_rate_mps);
+    cJSON_AddNumberToObject(o,"depth_target_accel_mps2",s.depth_target_accel_mps2);
     cJSON_AddNumberToObject(o,"http_stack_min_free_bytes",uxTaskGetStackHighWaterMark(NULL));
     cJSON_AddBoolToObject(o,"internal_imu_mount_available",true);
     cJSON_AddNumberToObject(o,"boot_id",navigation_board_boot_id());
     cJSON_AddNumberToObject(o,"server_ms",now);
-    static const char *trial_states[]={"idle","waiting_stable_depth","running","complete","failed","cancelled"};
+    static const char *trial_states[]={"idle","waiting_placement","running","complete","failed","cancelled"};
     static const char *trial_stages[]={"none","captured","hold_initial","descend","hold_low","ascend","hold_reference","forward","finished"};
     cJSON_AddStringToObject(o,"pool_trial_state",trial_states[trial.sequence.state<=POOL_TRIAL_CANCELLED?trial.sequence.state:POOL_TRIAL_FAILED]);
     cJSON_AddStringToObject(o,"pool_trial_stage",trial_stages[trial.sequence.stage<=POOL_TRIAL_STAGE_FINISHED?trial.sequence.stage:POOL_TRIAL_STAGE_NONE]);
@@ -57,7 +84,8 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON_AddBoolToObject(o,"pool_trial_depth_control_enabled",trial.depth_control_enabled);
     cJSON_AddNumberToObject(o,"pool_trial_reference_m",trial.sequence.reference_m);
     cJSON_AddNumberToObject(o,"pool_trial_target_m",trial.sequence.target_m);
-    floats(o,"pool_trial_forward_frequencies_hz",trial.forward_frequency_hz,POOL_TRIAL_FREQUENCY_LEVELS);
+    cJSON_AddNumberToObject(o,"pool_trial_wait_remaining_ms",wait_remaining_ms);
+    floats(o,"pool_trial_forward_force_demands_n",trial.forward_force_n,POOL_TRIAL_FORWARD_LEVELS);
     cJSON_AddItemToObject(o,"servo_program",servo_program_json());
     cJSON_AddItemToObject(o,"control",control_status_json());
     if(receipt)cJSON_AddItemToObject(o,"receipt",control_receipt_json(receipt));

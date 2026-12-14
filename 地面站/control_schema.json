@@ -108,7 +108,7 @@
       "parameters": [
         "trial_id",
         "config",
-        "forward_frequencies_hz"
+        "forward_force_demands_n"
       ]
     },
     {

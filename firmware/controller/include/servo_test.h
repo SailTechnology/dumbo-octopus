@@ -52,7 +52,7 @@ typedef struct {
 
 typedef struct {
     pool_trial_sequence_t sequence;
-    float forward_frequency_hz[POOL_TRIAL_FREQUENCY_LEVELS];
+    float forward_force_n[POOL_TRIAL_FORWARD_LEVELS];
     bool depth_control_enabled;
 } servo_pool_trial_snapshot_t;
 
@@ -82,7 +82,7 @@ esp_err_t servo_group_set_pwm_frequency(unsigned int hz);
 void servo_motion_get(motion_snapshot_t *snapshot);
 esp_err_t servo_motion_start(const motion_config_t *config);
 esp_err_t servo_pool_trial_start(uint8_t trial_id, const motion_config_t *config,
-                                 const float forward_frequency_hz[POOL_TRIAL_FREQUENCY_LEVELS]);
+                                 const float forward_force_n[POOL_TRIAL_FORWARD_LEVELS]);
 void servo_pool_trial_get(servo_pool_trial_snapshot_t *snapshot);
 esp_err_t servo_motion_refresh(uint32_t session_id);
 esp_err_t servo_motion_set_frequency(uint32_t session_id, float target_hz);

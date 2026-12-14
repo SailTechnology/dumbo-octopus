@@ -6,10 +6,10 @@
 
 static void test_pool_trial_sequence(void)
 {
-    assert(pool_trial_frequency_level(0)==0);
-    assert(pool_trial_frequency_level(19999999ULL)==0);
-    assert(pool_trial_frequency_level(20000000ULL)==1);
-    assert(pool_trial_frequency_level(39999999ULL)==1);
+    assert(pool_trial_forward_level(0)==0);
+    assert(pool_trial_forward_level(19999999ULL)==0);
+    assert(pool_trial_forward_level(20000000ULL)==1);
+    assert(pool_trial_forward_level(39999999ULL)==1);
     assert(fabsf(pool_trial_depth_limit_m(1)-.10f)<1e-6f);
     assert(fabsf(pool_trial_depth_limit_m(2)-.40f)<1e-6f);
     assert(fabsf(pool_trial_depth_limit_m(3)-.10f)<1e-6f);
@@ -22,9 +22,9 @@ static void test_pool_trial_sequence(void)
     float target=0.0f;
     uint64_t t=1000000;
     assert(pool_trial_begin(&p,2,t,1.0f,.30f,.03f,.015f));
-    for(unsigned i=0;i<100;i++) {
+    for(unsigned i=0;i<999;i++) {
         t+=20000;
-        assert(pool_trial_update(&p,t,true,2.0f,&target)==POOL_TRIAL_WAIT_STABLE);
+        assert(pool_trial_update(&p,t,true,2.0f,&target)==POOL_TRIAL_WAIT_PLACEMENT);
     }
     assert(pool_trial_update(&p,t+20000,true,2.0f,&target)==POOL_TRIAL_RUNNING);
     t+=20000;
@@ -124,16 +124,17 @@ int main(void) {
     c=motion_defaults();c.waveform_id=1;c.stroke_fraction=.2f;
     for(unsigned k=0;k<10000;k++)assert(fabsf(generator_wave(&c,k*.01f))<=1.00001f);
     c.stroke_fraction=0;assert(!motion_config_valid(&c));
-    c=motion_defaults();c.stabilize=true;c.depth_hold=true;c.depth_kp_us_per_m=100;
+    c=motion_defaults();c.controller_id=0;c.stabilize=true;c.depth_hold=true;
+    c.depth_kp_us_per_m=100;c.depth_ki_us_per_m_s=0;c.depth_kd_us_per_mps=0;
     motion_begin(&m,&c,0,2);m.depth_valid=true;m.depth_target_m=1.0f;m.depth_m=1.2f;m.depth_error_m=.2f;
-    assert(motion_advance(&m,20,true,q,g));assert(fabsf(m.depth_correction_us+10)<1e-4f);
+    assert(motion_advance(&m,20,true,q,g));assert(fabsf(m.depth_correction_us-20)<1e-4f);
     c.depth_kp_us_per_m=-100;motion_begin(&m,&c,0,3);m.depth_valid=true;m.depth_error_m=.2f;
-    assert(motion_advance(&m,20,true,q,g));assert(fabsf(m.depth_correction_us-10)<1e-4f);
+    assert(motion_advance(&m,20,true,q,g));assert(fabsf(m.depth_correction_us+20)<1e-4f);
     c.depth_kp_us_per_m=0;c.depth_kd_us_per_mps=100;motion_begin(&m,&c,0,7);m.depth_valid=true;m.depth_rate_mps=.2f;
-    assert(motion_advance(&m,20,true,q,g));assert(fabsf(m.depth_correction_us+10)<1e-4f);
+    assert(motion_advance(&m,20,true,q,g));assert(fabsf(m.depth_correction_us-20)<1e-4f);
     c.depth_kd_us_per_mps=0;
     c.depth_kp_us_per_m=1000;motion_begin(&m,&c,0,4);m.depth_valid=true;m.depth_error_m=.2f;
-    assert(motion_advance(&m,20,true,q,g));assert(fabsf(m.depth_correction_us+10.0f)<1e-4f);
+    assert(motion_advance(&m,20,true,q,g));assert(fabsf(m.depth_correction_us-200.0f)<1e-4f);
     c.depth_kp_us_per_m=0;c.depth_ki_us_per_m_s=20;
     for(unsigned i=0;i<4;i++){c.min_us[i]=c.center_us[i];c.max_us[i]=c.center_us[i];}
     motion_begin(&m,&c,0,5);m.depth_valid=true;m.depth_error_m=.2f;

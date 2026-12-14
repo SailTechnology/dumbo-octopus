@@ -1,8 +1,10 @@
 /* Production JSON/HTTP/dispatcher/service, fake sockets and hardware, real cJSON. */
 #include <stdlib.h>
+#define depth_snapshot test_servo_depth_snapshot
 #define main core_runtime_main
 #include "test_servo_group_runtime.c"
 #undef main
+#undef depth_snapshot
 #include "cJSON.h"
 typedef struct {size_t content_len,at;const char *body,*query;int status;char response[8192];} httpd_req_t;
 typedef struct {const char *uri;int method;esp_err_t (*handler)(httpd_req_t *);} httpd_uri_t;
@@ -59,17 +61,17 @@ int main(void)
     assert(trial_args);
     cJSON_AddNumberToObject(trial_args,"trial_id",3);
     cJSON_AddItemToObject(trial_args,"config",parameter_encode(&trial_config));
-    cJSON *trial_frequencies=cJSON_AddArrayToObject(trial_args,"forward_frequencies_hz");
-    cJSON_AddItemToArray(trial_frequencies,cJSON_CreateNumber(1.0));
-    cJSON_AddItemToArray(trial_frequencies,cJSON_CreateNumber(1.5));
+    cJSON *trial_forces=cJSON_AddArrayToObject(trial_args,"forward_force_demands_n");
+    cJSON_AddItemToArray(trial_forces,cJSON_CreateNumber(0.12));
+    cJSON_AddItemToArray(trial_forces,cJSON_CreateNumber(0.27));
     assert(decode("/api/motion","pool_trial_start",trial_args,&trial_command));
-    assert(trial_command.args.pool_trial.frequency_hz[0]==1.0f);
-    assert(trial_command.args.pool_trial.frequency_hz[1]==1.5f);
-    cJSON_AddItemToArray(trial_frequencies,cJSON_CreateNumber(1.8));
+    assert(fabsf(trial_command.args.pool_trial.forward_force_n[0]-.12f)<1e-6f);
+    assert(fabsf(trial_command.args.pool_trial.forward_force_n[1]-.27f)<1e-6f);
+    cJSON_AddItemToArray(trial_forces,cJSON_CreateNumber(.4));
     assert(!decode("/api/motion","pool_trial_start",trial_args,&trial_command));
-    cJSON_DeleteItemFromArray(trial_frequencies,2);
-    cJSON_ReplaceItemInArray(trial_frequencies,0,cJSON_CreateNumber(1.5));
-    cJSON_ReplaceItemInArray(trial_frequencies,1,cJSON_CreateNumber(1.0));
+    cJSON_DeleteItemFromArray(trial_forces,2);
+    cJSON_ReplaceItemInArray(trial_forces,0,cJSON_CreateNumber(.27));
+    cJSON_ReplaceItemInArray(trial_forces,1,cJSON_CreateNumber(.12));
     assert(!decode("/api/motion","pool_trial_start",trial_args,&trial_command));
     cJSON_Delete(trial_args);
 

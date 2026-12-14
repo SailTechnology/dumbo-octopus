@@ -37,6 +37,7 @@ typedef struct {int gpio_num,speed_mode,channel,timer_sel,intr_type,duty,hpoint;
 #include "power_monitor.h"
 #include "navigation.h"
 #include "boot_health.h"
+#include "depth_sensor.h"
 static esp_err_t test_store_error=ESP_OK;
 esp_err_t parameter_store_load(motion_config_t *c) {(void)c;return ESP_FAIL;}
 esp_err_t parameter_store_save(const motion_config_t *c) {(void)c;return test_store_error;}
@@ -59,6 +60,10 @@ void navigation_get(navigation_snapshot_t *s) {*s=test_nav;}
 uint32_t navigation_motion_reset(void) { return 123; }
 void navigation_motion_stop(void) {}
 void power_monitor_get(power_snapshot_t *s) {*s=test_power;}
+void depth_snapshot(depth_snapshot_t *s) {
+    memset(s,0,sizeof(*s));s->valid=true;s->zeroed=true;s->age_ms=0;s->depth_m=0;
+}
+esp_err_t depth_zero(void) {return ESP_OK;}
 esp_err_t ledc_set_duty(int mode,int channel,unsigned duty)
 { (void)mode; if(channel==failed_channel)return ESP_FAIL;duties[channel]=duty;return ESP_OK; }
 esp_err_t ledc_update_duty(int mode,int channel) {(void)mode;(void)channel;return ESP_OK;}
@@ -264,6 +269,12 @@ int main(void)
     fresh(11);tick();assert(s_motion.ticks==3 && s_motion.missed_deadlines==1 && s_motion.late_intervals==1);
     servo_test_stop("manual_stop");all_stopped();
     assert(servo_group_set_pwm_frequency(50)==ESP_OK);
+    motion_config_t pool=motion_defaults();pool.stabilize=pool.depth_hold=pool.autonomous=true;
+    pool.yaw_rate_dps=2.0f;const float pool_forces[POOL_TRIAL_FORWARD_LEVELS]={.12f,.27f};
+    fresh(1);assert(servo_pool_trial_start(3,&pool,pool_forces)==ESP_OK);
+    assert(s_motion.config.yaw_rate_dps==0.0f);
+    assert(s_pool_trial.forward_force_n[0]==.12f&&s_pool_trial.forward_force_n[1]==.27f);
+    pool_trial_cancel(&s_pool_trial.sequence);servo_test_stop("manual_stop");all_stopped();
     fresh(1);assert(servo_test_command_channel(0,true,1500,0)==ESP_OK);
     assert(duties[s_channels[0]]==(1500U*16384U+10000U)/20000U);
     servo_test_stop("manual_stop");all_stopped();
@@ -348,7 +359,7 @@ int main(void)
     servo_test_stop("manual_stop");all_stopped();
     assert(servo_motion_refresh(session)==ESP_ERR_INVALID_STATE);
     assert(servo_motion_set_frequency(session,.5f)==ESP_ERR_INVALID_STATE);
-    c.stabilize=true;test_nav.sensor_ready=true;test_nav.samples=10;test_nav.updated_ms=test_now;
+    c.controller_id=0;c.stabilize=true;test_nav.sensor_ready=true;test_nav.samples=10;test_nav.updated_ms=test_now;
     test_nav.attitude_quaternion[0]=cos(25*MOTION_PI/180);test_nav.attitude_quaternion[1]=sin(25*MOTION_PI/180);
     fresh(1);assert(servo_motion_start(&c)==ESP_OK);
     fresh(20);test_nav.updated_ms=test_now;tick();assert(s_motion.active && fabsf(s_motion.correction_us[0])>20);
@@ -381,7 +392,7 @@ int main(void)
     fresh(1);test_power.midpoint_v=3.8f;
     assert(servo_motion_start(&c)==ESP_OK);tick();assert(s_state.enabled && s_group.low_battery);
     servo_test_stop("manual_stop");all_stopped();
-    fresh(1);test_nav.updated_ms=test_now;c=motion_defaults();c.stabilize=true;c.inertial_assist=true;
+    fresh(1);test_nav.updated_ms=test_now;c=motion_defaults();c.controller_id=0;c.stabilize=true;c.inertial_assist=true;
     assert(servo_motion_start(&c)==ESP_OK);assert(s_motion.navigation_epoch==123);
     test_nav.motion_ins_valid=true;test_nav.motion_window_ready=true;
     test_nav.motion_mean_az=1;test_nav.motion_vz=.5;test_nav.motion_z=.2;

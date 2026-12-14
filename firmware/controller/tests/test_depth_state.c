@@ -250,6 +250,10 @@ int main(void) {
   c.timeout_ms = 1000;
   c.rate_hz = 50;
   assert(depth_configure(&c) == ESP_OK);
+  /* Re-arm the boot-only automatic zero before exercising the worker. */
+  zeroed = false;
+  surface_pa = 0;
+  have_sample = false;
   stop_after = 3001;
   if (!setjmp(stop_worker))
     worker(NULL);
@@ -257,6 +261,7 @@ int main(void) {
   depth_snapshot(&s);
   assert(s.valid && s.sample_count == 3001 && pairs == pressure_reads);
   assert(s.pressure_pa == 110002 && s.temperature_centi_c == 2000 && !s.i2c_errors);
+  assert(s.zeroed && s.surface_pa == (uint32_t)s.pressure_pa);
   assert(s.sample_time_ms == (uint64_t)last_pair_us / 1000);
   assert(s.sample_time_us == (uint64_t)last_pair_us);
   assert(s.measured_rate_hz > 49.9 && s.measured_rate_hz < 50.1);

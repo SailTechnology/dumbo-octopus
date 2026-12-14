@@ -26,7 +26,7 @@ function paramFilter(){
  const q=($('param-search')?.value||'').toLowerCase();
  const common=['frequency_hz','amplitude_us','twist_us','bias_us','waveform_id','stroke_fraction'];
  for(const row of document.querySelectorAll('#parameter-rows tr')){
-  const inGroup=paramGroup==='all'||(paramGroup==='common'?common.includes(row.dataset.key):paramGroup==='output'?['舵机输出','输出映射'].includes(row.dataset.group):['控制','传统 PD','级联 PID','惯性辅助'].includes(row.dataset.group));
+  const inGroup=paramGroup==='all'||(paramGroup==='common'?common.includes(row.dataset.key):paramGroup==='output'?['舵机输出','输出映射'].includes(row.dataset.group):['控制','传统 PD','级联 PID','惯性辅助','统一控制','模型先验','深度保持'].includes(row.dataset.group));
   row.hidden=q?!row.dataset.search.includes(q):!inGroup;
  }
  for(const b of document.querySelectorAll('[data-param-group]'))b.classList.toggle('active',b.dataset.paramGroup===paramGroup);

@@ -4,6 +4,7 @@
   const wrap=x=>x-360*Math.round(x/360);
   const clip=(x,lo,hi)=>Math.min(hi,Math.max(lo,x));
   if(typeof module!=='undefined'){require('./parameter-defaults.js');root.ControlAlgorithms=require('./control-algorithms.js');}
+  if(typeof module!=='undefined')root.UnifiedMotion=require('./unified-motion.js');
   const defaults=()=>structuredClone(root.ParameterDefaults);
 
   function rotation(rpy){const [a,b,d]=rpy.map(v=>v*Math.PI/180),ca=Math.cos(a),sa=Math.sin(a),cb=Math.cos(b),sb=Math.sin(b),cd=Math.cos(d),sd=Math.sin(d);return [[cd*cb,cd*sb*sa-sd*ca,cd*sb*ca+sd*sa],[sd*cb,sd*sb*sa+cd*ca,sd*sb*ca-cd*sa],[-sb,cb*sa,cb*ca]];}
@@ -33,5 +34,6 @@
     const spare=[0,1,2,3,4].find(i=>!c.channel.includes(i));
     a.W=Number.isFinite(pulses?.[spare])?(pulses[spare]-c.center_us[spare]-(c.trim_us?.[spare]||0))/usPerDeg:0;return a;
   }
-  const value={defaults,rotation,begin,advance,setFrequency,angles,clip};root.MotionMath=value;if(typeof module!=='undefined')module.exports=value;
+  const unifiedAngles=(q,phase)=>root.UnifiedMotion.angles(q,phase);
+  const value={defaults,rotation,begin,advance,setFrequency,angles,unifiedAngles,clip};root.MotionMath=value;if(typeof module!=='undefined')module.exports=value;
 })(typeof window==='undefined'?globalThis:window);

@@ -54,6 +54,24 @@ typedef struct {
     float d_filter_hz;
     uint16_t pwm_half_span_us[4];
     float flap_total_deg;
+    uint8_t gait_mode;
+    float forward_force_n;
+    float unified_frequency_max_hz;
+    float unified_depth_kp;
+    float unified_depth_ki;
+    float unified_depth_kd;
+    float unified_attitude_kp;
+    float unified_attitude_ki;
+    float unified_attitude_band_deg;
+    float unified_attitude_kd;
+    float unified_yaw_kp;
+    float unified_yaw_ki;
+    float unified_yaw_kd;
+    float unified_antiwindup;
+    bool unified_adaptation;
+    float unified_mass_kg;
+    float unified_net_weight_n;
+    float unified_vertical_drag;
     float mount_deg[3]; /* Internal installation, excluded from trial parameters. */
 } motion_config_t;
 static inline motion_config_t parameter_defaults(void) {
@@ -62,9 +80,9 @@ static inline motion_config_t parameter_defaults(void) {
         .autonomous=false,
         .inertial_assist=false,
         .depth_hold=false,
-        .depth_kp_us_per_m=0,
-        .depth_ki_us_per_m_s=0,
-        .depth_kd_us_per_mps=0,
+        .depth_kp_us_per_m=1000,
+        .depth_ki_us_per_m_s=100,
+        .depth_kd_us_per_mps=300,
         .frequency_hz=0.5,
         .amplitude_us=20,
         .twist_us=10,
@@ -88,7 +106,7 @@ static inline motion_config_t parameter_defaults(void) {
         .channel={0,1,2,3},
         .direction={1,1,1,1},
         .center_us={1500,1500,1500,1500,1500},
-        .controller_id=0,
+        .controller_id=3,
         .waveform_id=0,
         .stroke_fraction=0.5,
         .phase_deg={0,0,0,0},
@@ -108,13 +126,31 @@ static inline motion_config_t parameter_defaults(void) {
         .d_filter_hz=20,
         .pwm_half_span_us={1000,1000,1000,1000},
         .flap_total_deg=120,
+        .gait_mode=1,
+        .forward_force_n=0,
+        .unified_frequency_max_hz=1.5,
+        .unified_depth_kp=0.8,
+        .unified_depth_ki=0.04,
+        .unified_depth_kd=1.3,
+        .unified_attitude_kp=0.012,
+        .unified_attitude_ki=0.0005,
+        .unified_attitude_band_deg=3,
+        .unified_attitude_kd=0.006,
+        .unified_yaw_kp=0.004,
+        .unified_yaw_ki=0.0004,
+        .unified_yaw_kd=0.004,
+        .unified_antiwindup=0.5,
+        .unified_adaptation=true,
+        .unified_mass_kg=0.8343455,
+        .unified_net_weight_n=0.06864655,
+        .unified_vertical_drag=2.4,
         .mount_deg={0,0,0},
     }; return c;
 }
 static inline bool parameter_ranges_valid(const motion_config_t *c) {
-    if(!isfinite((double)c->depth_kp_us_per_m) || (double)c->depth_kp_us_per_m < -300 || (double)c->depth_kp_us_per_m > 300) return false;
-    if(!isfinite((double)c->depth_ki_us_per_m_s) || (double)c->depth_ki_us_per_m_s < -100 || (double)c->depth_ki_us_per_m_s > 100) return false;
-    if(!isfinite((double)c->depth_kd_us_per_mps) || (double)c->depth_kd_us_per_mps < -300 || (double)c->depth_kd_us_per_mps > 300) return false;
+    if(!isfinite((double)c->depth_kp_us_per_m) || (double)c->depth_kp_us_per_m < -5000 || (double)c->depth_kp_us_per_m > 5000) return false;
+    if(!isfinite((double)c->depth_ki_us_per_m_s) || (double)c->depth_ki_us_per_m_s < -1000 || (double)c->depth_ki_us_per_m_s > 1000) return false;
+    if(!isfinite((double)c->depth_kd_us_per_mps) || (double)c->depth_kd_us_per_mps < -5000 || (double)c->depth_kd_us_per_mps > 5000) return false;
     if(!isfinite((double)c->frequency_hz) || (double)c->frequency_hz < 1e-06 || (double)c->frequency_hz > 3e+38) return false;
     if(!isfinite((double)c->amplitude_us) || (double)c->amplitude_us < -3e+38 || (double)c->amplitude_us > 3e+38) return false;
     if(!isfinite((double)c->twist_us) || (double)c->twist_us < -3e+38 || (double)c->twist_us > 3e+38) return false;
@@ -148,7 +184,7 @@ static inline bool parameter_ranges_valid(const motion_config_t *c) {
     if(!isfinite((double)c->center_us[2]) || (double)c->center_us[2] < 0 || (double)c->center_us[2] > 4096) return false;
     if(!isfinite((double)c->center_us[3]) || (double)c->center_us[3] < 0 || (double)c->center_us[3] > 4096) return false;
     if(!isfinite((double)c->center_us[4]) || (double)c->center_us[4] < 0 || (double)c->center_us[4] > 4096) return false;
-    if(!isfinite((double)c->controller_id) || (double)c->controller_id < 0 || (double)c->controller_id > 2) return false;
+    if(!isfinite((double)c->controller_id) || (double)c->controller_id < 0 || (double)c->controller_id > 3) return false;
     if(!isfinite((double)c->waveform_id) || (double)c->waveform_id < 0 || (double)c->waveform_id > 1) return false;
     if(!isfinite((double)c->stroke_fraction) || (double)c->stroke_fraction < 0.01 || (double)c->stroke_fraction > 0.99) return false;
     if(!isfinite((double)c->phase_deg[0]) || (double)c->phase_deg[0] < -3e+38 || (double)c->phase_deg[0] > 3e+38) return false;
@@ -203,6 +239,23 @@ static inline bool parameter_ranges_valid(const motion_config_t *c) {
     if(!isfinite((double)c->pwm_half_span_us[2]) || (double)c->pwm_half_span_us[2] < 1 || (double)c->pwm_half_span_us[2] > 2048) return false;
     if(!isfinite((double)c->pwm_half_span_us[3]) || (double)c->pwm_half_span_us[3] < 1 || (double)c->pwm_half_span_us[3] > 2048) return false;
     if(!isfinite((double)c->flap_total_deg) || (double)c->flap_total_deg < 1 || (double)c->flap_total_deg > 360) return false;
+    if(!isfinite((double)c->gait_mode) || (double)c->gait_mode < 0 || (double)c->gait_mode > 1) return false;
+    if(!isfinite((double)c->forward_force_n) || (double)c->forward_force_n < -10 || (double)c->forward_force_n > 10) return false;
+    if(!isfinite((double)c->unified_frequency_max_hz) || (double)c->unified_frequency_max_hz < 0.05 || (double)c->unified_frequency_max_hz > 10) return false;
+    if(!isfinite((double)c->unified_depth_kp) || (double)c->unified_depth_kp < 0 || (double)c->unified_depth_kp > 100) return false;
+    if(!isfinite((double)c->unified_depth_ki) || (double)c->unified_depth_ki < 0 || (double)c->unified_depth_ki > 100) return false;
+    if(!isfinite((double)c->unified_depth_kd) || (double)c->unified_depth_kd < 0 || (double)c->unified_depth_kd > 100) return false;
+    if(!isfinite((double)c->unified_attitude_kp) || (double)c->unified_attitude_kp < 0 || (double)c->unified_attitude_kp > 10) return false;
+    if(!isfinite((double)c->unified_attitude_ki) || (double)c->unified_attitude_ki < 0 || (double)c->unified_attitude_ki > 10) return false;
+    if(!isfinite((double)c->unified_attitude_band_deg) || (double)c->unified_attitude_band_deg < 0 || (double)c->unified_attitude_band_deg > 90) return false;
+    if(!isfinite((double)c->unified_attitude_kd) || (double)c->unified_attitude_kd < 0 || (double)c->unified_attitude_kd > 10) return false;
+    if(!isfinite((double)c->unified_yaw_kp) || (double)c->unified_yaw_kp < 0 || (double)c->unified_yaw_kp > 10) return false;
+    if(!isfinite((double)c->unified_yaw_ki) || (double)c->unified_yaw_ki < 0 || (double)c->unified_yaw_ki > 10) return false;
+    if(!isfinite((double)c->unified_yaw_kd) || (double)c->unified_yaw_kd < 0 || (double)c->unified_yaw_kd > 10) return false;
+    if(!isfinite((double)c->unified_antiwindup) || (double)c->unified_antiwindup < 0 || (double)c->unified_antiwindup > 20) return false;
+    if(!isfinite((double)c->unified_mass_kg) || (double)c->unified_mass_kg < 0.01 || (double)c->unified_mass_kg > 20) return false;
+    if(!isfinite((double)c->unified_net_weight_n) || (double)c->unified_net_weight_n < -10 || (double)c->unified_net_weight_n > 10) return false;
+    if(!isfinite((double)c->unified_vertical_drag) || (double)c->unified_vertical_drag < 0 || (double)c->unified_vertical_drag > 100) return false;
     return true;
 }
 static inline bool parameter_live_compatible(const motion_config_t *a,const motion_config_t *b) {
@@ -249,6 +302,8 @@ static inline bool parameter_live_compatible(const motion_config_t *a,const moti
     if(a->pwm_half_span_us[2] != b->pwm_half_span_us[2]) return false;
     if(a->pwm_half_span_us[3] != b->pwm_half_span_us[3]) return false;
     if(a->flap_total_deg != b->flap_total_deg) return false;
+    if(a->gait_mode != b->gait_mode) return false;
+    if(a->unified_mass_kg != b->unified_mass_kg) return false;
     return true;
 }
 static inline bool parameter_equal(const motion_config_t *a,const motion_config_t *b) {
@@ -347,5 +402,23 @@ static inline bool parameter_equal(const motion_config_t *a,const motion_config_
     if(a->pwm_half_span_us[2] != b->pwm_half_span_us[2]) return false;
     if(a->pwm_half_span_us[3] != b->pwm_half_span_us[3]) return false;
     if(a->flap_total_deg != b->flap_total_deg) return false;
+    if(a->gait_mode != b->gait_mode) return false;
+    if(a->forward_force_n != b->forward_force_n) return false;
+    if(a->unified_frequency_max_hz != b->unified_frequency_max_hz) return false;
+    if(a->unified_depth_kp != b->unified_depth_kp) return false;
+    if(a->unified_depth_ki != b->unified_depth_ki) return false;
+    if(a->unified_depth_kd != b->unified_depth_kd) return false;
+    if(a->unified_attitude_kp != b->unified_attitude_kp) return false;
+    if(a->unified_attitude_ki != b->unified_attitude_ki) return false;
+    if(a->unified_attitude_band_deg != b->unified_attitude_band_deg) return false;
+    if(a->unified_attitude_kd != b->unified_attitude_kd) return false;
+    if(a->unified_yaw_kp != b->unified_yaw_kp) return false;
+    if(a->unified_yaw_ki != b->unified_yaw_ki) return false;
+    if(a->unified_yaw_kd != b->unified_yaw_kd) return false;
+    if(a->unified_antiwindup != b->unified_antiwindup) return false;
+    if(a->unified_adaptation != b->unified_adaptation) return false;
+    if(a->unified_mass_kg != b->unified_mass_kg) return false;
+    if(a->unified_net_weight_n != b->unified_net_weight_n) return false;
+    if(a->unified_vertical_drag != b->unified_vertical_drag) return false;
     return true;
 }

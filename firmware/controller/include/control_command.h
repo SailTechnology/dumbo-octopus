@@ -27,7 +27,7 @@ typedef struct {
         struct {uint32_t servo,revision; double seconds,seconds_down,hold_a,hold_b; servo_program_config_t config;} sweep;
         struct {uint32_t session,revision; double value,value_down,hold_a,hold_b;} update;
         struct {uint32_t session,revision; uint64_t sample_ms; double hz;} pool;
-        struct {uint8_t trial_id; motion_config_t config; float frequency_hz[POOL_TRIAL_FREQUENCY_LEVELS];} pool_trial;
+        struct {uint8_t trial_id; motion_config_t config; float forward_force_n[POOL_TRIAL_FORWARD_LEVELS];} pool_trial;
         struct {motion_config_t config; uint32_t revision; bool save_nvs;} parameters;
         struct {float limits[5]; uint32_t hold_ms;} guard;
         float mount[3];

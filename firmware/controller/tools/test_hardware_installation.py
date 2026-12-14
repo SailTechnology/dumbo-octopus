@@ -33,7 +33,7 @@ def main():
     }
     for name, sources in cases.items():
         executable = out / ("test_hardware_installation_" + name + (".exe" if os.name == "nt" else ""))
-        command = common + [str(p) for p in sources] + [str(cjson / "cJSON.c"), "-o", str(executable)]
+        command = common + [str(p) for p in sources] + [str(cjson / "cJSON.c"), "-lm", "-o", str(executable)]
         subprocess.run(command, check=True, env=env)
         subprocess.run([str(executable)], check=True, env=env)
 

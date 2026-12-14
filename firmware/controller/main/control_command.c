@@ -39,7 +39,7 @@ static esp_err_t apply(const control_command_t *c)
         c->args.update.value,c->args.update.value_down,c->args.update.hold_a,c->args.update.hold_b);
     case CONTROL_MOTION_START:return servo_motion_start(&c->args.parameters.config);
     case CONTROL_POOL_TRIAL_START:return servo_pool_trial_start(c->args.pool_trial.trial_id,
-        &c->args.pool_trial.config,c->args.pool_trial.frequency_hz);
+        &c->args.pool_trial.config,c->args.pool_trial.forward_force_n);
     case CONTROL_POOL_TRIAL_STOP:servo_test_stop("pool_trial_manual_stop");return ESP_OK;
     case CONTROL_MOTION_FREQUENCY:return servo_motion_set_frequency(c->args.update.session,(float)c->args.update.value);
     case CONTROL_POOL_FREQUENCY:return servo_pool_frequency(c->args.pool.session,c->args.pool.revision,c->args.pool.sample_ms,(float)c->args.pool.hz);

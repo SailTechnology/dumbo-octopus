@@ -1,5 +1,6 @@
 import {api,bind,esc,notify,pretty} from '../api.js';
 import {store,subscribe,symmetricPwm,fresh} from '../store.js';
+import '../unified-motion.js';
 import '../motion-math.js';
 import {mountDepth} from '../components/depth.js';
 
@@ -50,12 +51,12 @@ function drawHorizon(canvas, state) {
 }
 export async function mount(root){
  root.innerHTML=`<h1>运动与步态</h1><div class="grid"><div><div id="depth"></div><section class="card"><h2>实时姿态与输出</h2><div id="attitude" class="metric">等待遥测</div><canvas id="horizon" width="460" height="150"></canvas><details><summary>本地三维模型</summary><button id="model-open">加载本地三维模型</button><canvas id="model" width="460" height="320"></canvas><p id="model-status">按需加载，不影响实时监测。</p></details><p id="gyro"></p><div class="scroll"><table><thead><tr><th>通道</th><th>角色</th><th>PWM μs</th><th>指令角</th><th>电流 A</th></tr></thead><tbody id="outputs"></tbody></table></div><canvas id="trend" width="460" height="100"></canvas><p class="small">曲线为最近 30 秒接收的遥测，角度为指令或观测值，不代表舵机角度反馈。</p></section></div><div><section class="card"><h2>双鳍步态控制</h2><div class="actions"><button id="start" class="primary">▶ 启动实机运动</button><button id="stop">■ 停止运动</button><button id="apply">实时应用参数</button><button id="save">应用并保存到主板 NVS</button><button id="read">读取主板</button></div><p id="parameter-status" class="notice">正在读取参数草稿…</p><div class="actions"><select id="profile"><option value="">选择方案</option></select><input id="profile-name" placeholder="方案名称"><button id="profile-save">保存方案</button><button id="export">导出 JSON</button><label>导入 JSON<input type="file" id="import" accept="application/json"></label></div><div class="actions"><button id="freq-minus">拍频 −0.05 Hz</button><input id="freq-range" aria-label="拍频滑块" type="range" min="0.05" max="5" step="0.05" value="0.5"><button id="freq-plus">拍频 +0.05 Hz</button></div><p><a href="#installation">通道、中位、方向与行程在永久安装参数表中设置</a>；动作方案只修改本次动作。</p><div id="parameters"></div><div class="actions"><label>轴序号 0～3<input type="number" id="axis" min="0" max="3" value="0"></label><button id="alignment">从舵机内部读回换算</button></div><p id="alignment-status"></p></section></div></div>`;
- root.querySelector('#parameter-status').insertAdjacentHTML('afterend','<section class="card"><h2>板载池试序列</h2><div class="actions"><button id="pool-trial-4">① 深度方向校验 5 cm</button><button id="pool-trial-1">② 定深 40 s</button><button id="pool-trial-2">③ 上下移动 30 cm</button><button id="pool-trial-3">④ 直线前进 2 档</button><button id="pool-trial-stop">停止池试</button></div><p id="pool-trial-status" class="notice">先做 5 cm 双向方向确认，再做定深、上下移动和直线前进。前进组中档 1.0 Hz 20 s，高档 1.5 Hz 20 s；高档是本轮测试上限，不代表已验证机械极限。</p><div class="actions"><label>中档 Hz<input id="trial-freq-1" type="number" min="0.1" max="2" step="0.05" value="1.0"></label><label>高档 Hz<input id="trial-freq-2" type="number" min="0.1" max="2" step="0.05" value="1.5"></label></div></section>');
+ root.querySelector('#parameter-status').insertAdjacentHTML('afterend','<section class="card"><h2>板载池试序列</h2><div class="actions"><button id="pool-trial-4">① 深度方向校验 5 cm</button><button id="pool-trial-1">② 定深 40 s</button><button id="pool-trial-2">③ 上下移动 30 cm</button><button id="pool-trial-3">④ 直线前进 2 档</button><button id="pool-trial-stop">停止池试</button></div><p id="pool-trial-status" class="notice">启动后指示灯变色，20 s 内把机器人放入水中；到时以当前深度作为定深参考，以当前 IMU 航向作为锁定目标并开始运动。前进组中档推力 0.12 N 20 s，高档推力 0.27 N 20 s；实际拍频和 A/B 行程由统一分配器决定。</p><div class="actions"><label>中档推力 / N<input id="trial-force-1" type="number" min="0" max="10" step="0.01" value="0.12"></label><label>高档推力 / N<input id="trial-force-2" type="number" min="0" max="10" step="0.01" value="0.27"></label></div></section>');
  const disposeDepth=mountDepth(root.querySelector('#depth'));
- root.querySelector('#depth').insertAdjacentHTML('afterend',`<section class="card"><h2>深度保持遥测</h2><p id="depth-hold-status" class="notice">等待深度传感器</p><div class="metrics"><div class="metric"><span>目标深度</span><strong id="depth-target">—</strong></div><div class="metric"><span>当前深度</span><strong id="depth-current">—</strong></div><div class="metric"><span>误差 / 垂向速率</span><strong id="depth-error-rate">—</strong></div><div class="metric"><span>共同扑幅修正</span><strong id="depth-correction">—</strong></div></div><p class="small">正负方向和有效增益须在去腕版水池小幅辨识；前进以步态频率挡位控制，不代表前向速度闭环。</p></section>`);
- root.querySelector('#freq-minus').textContent='频率 −0.05 Hz';
- root.querySelector('#freq-plus').textContent='频率 +0.05 Hz';
- root.querySelector('#freq-range').setAttribute('aria-label','步态频率挡位');
+root.querySelector('#depth').insertAdjacentHTML('afterend',`<section class="card"><h2>统一控制遥测</h2><p id="depth-hold-status" class="notice">等待深度传感器</p><div class="metrics"><div class="metric"><span>目标深度</span><strong id="depth-target">—</strong></div><div class="metric"><span>当前深度</span><strong id="depth-current">—</strong></div><div class="metric"><span>误差 / 垂向速率</span><strong id="depth-error-rate">—</strong></div><div class="metric"><span>目标 / 预测垂向力</span><strong id="vertical-force">—</strong></div><div class="metric"><span>实际拍频</span><strong id="unified-frequency">—</strong></div><div class="metric"><span>A / B 行程</span><strong id="unified-amplitudes">—</strong></div><div class="metric"><span>前向推力 / 残差</span><strong id="forward-allocation">—</strong></div><div class="metric"><span>航向保持</span><strong id="heading-lock">—</strong></div></div><p class="small">定深、升降、偏航和前进共用一次多变量分配；深度或前进需求不会分别改写步态。池试启动时自动锁定 IMU 当前航向。</p></section>`);
+ root.querySelector('#freq-minus').textContent='频率上界 −0.05 Hz';
+ root.querySelector('#freq-plus').textContent='频率上界 +0.05 Hz';
+ root.querySelector('#freq-range').setAttribute('aria-label','统一分配频率上界');
  let view=null,history=[],dirty=false,model=null,readIdentity=null,reading=false;
  const capture=()=>{if(!view)throw Error('尚未读取参数草稿');
 const c=structuredClone(view.draft);
@@ -68,8 +69,14 @@ return c;
 };
  const binding=()=>({draft_revision:view.draft_revision,device_id:view.board?.device_id,boot_id:view.board?.boot_id,parameter_revision:view.board?.parameter_revision});
  function render(config=view.draft){const schema=view.schema?.parameters||[];
+const ioKeys=['channel','direction','center_us','trim_us','min_us','max_us','pwm_half_span_us','flap_total_deg'];
+const unified=Number(config.controller_id)===3;
+const essential=['stabilize','autonomous','depth_hold','controller_id'];
+const unifiedGroup=p=>essential.includes(p.key)||['统一控制','模型先验'].includes(p.group);
+const ioGroup=p=>ioKeys.includes(p.key)||p.group==='输出映射';
 const core=['frequency_hz','amplitude_us','twist_us','bias_us','yaw_rate_dps','waveform_id','stroke_fraction'];
-const groups=[['核心步态',p=>core.includes(p.key)],['姿态自稳与闭环',p=>!core.includes(p.key)&&!['channel','direction','center_us','trim_us','min_us','max_us','pwm_half_span_us','flap_total_deg'].includes(p.key)],['通道映射与中位',p=>['channel','direction','center_us','trim_us','min_us','max_us','pwm_half_span_us','flap_total_deg'].includes(p.key)]];
+const groups=unified?[['统一控制与模型先验',unifiedGroup],['输出映射与有效行程',ioGroup],['旧步态参数（统一模式不读取）',p=>!unifiedGroup(p)&&!ioGroup(p)]]:
+  [['核心步态',p=>core.includes(p.key)],['姿态自稳与闭环',p=>!core.includes(p.key)&&!ioKeys.includes(p.key)],['通道映射与中位',p=>ioKeys.includes(p.key)]];
 root.querySelector('#parameters').innerHTML=groups.map(([name,filter],g)=>`<details ${g===0?'open':''}><summary>${name}</summary><div class="scroll"><table><tbody>${schema.filter(p=>!p.hidden&&!(view.installation_fields||[]).includes(p.key)&&filter(p)).flatMap(p=>(Array.isArray(config[p.key])?config[p.key].map((_,i)=>i):[null]).map(i=>{let v=i===null?config[p.key]:config[p.key][i],attr=`data-key="${esc(p.key)}" data-index="${i??''}"`;
 return `<tr><td>${esc(p.label)} ${i===null?'':i} <small>${esc(p.unit||'')}</small></td><td>${p.type==='bool'?`<input type="checkbox" ${attr} ${v?'checked':''}>`:p.choices?`<select ${attr}>${Object.entries(p.choices).map(([k,n])=>`<option value="${esc(k)}" ${Number(k)===v?'selected':''}>${esc(n)}</option>`).join('')}</select>`:`<input type="number" step="any" ${attr} value="${esc(v)}">`}</td></tr>`;
 })).join('')}</tbody></table></div></details>`).join('');
@@ -91,13 +98,13 @@ await import('/assets/cad-viewer.js');
 model=window.mountCad('model',{});
 root.querySelector('#model-status').textContent=model?'三维模型已启动':'模型未能启动';
 });
- function setFrequency(n){const input=root.querySelector('[data-key=frequency_hz]');
-if(!input)throw Error('尚未加载拍频参数');
+  function setFrequency(n){const input=root.querySelector('[data-key=unified_frequency_max_hz]')||root.querySelector('[data-key=frequency_hz]');
+ if(!input)throw Error('尚未加载频率上界参数');
 input.value=String(Math.max(0.05,Math.min(5,Math.round(n*100)/100)));
 root.querySelector('#freq-range').value=input.value;
 input.dispatchEvent(new Event('input',{bubbles:true}));
-} bind(root,'freq-minus',async()=>setFrequency(Number(root.querySelector('[data-key=frequency_hz]')?.value)-0.05));
-bind(root,'freq-plus',async()=>setFrequency(Number(root.querySelector('[data-key=frequency_hz]')?.value)+0.05));
+ } bind(root,'freq-minus',async()=>setFrequency(Number((root.querySelector('[data-key=unified_frequency_max_hz]')||root.querySelector('[data-key=frequency_hz]'))?.value)-0.05));
+ bind(root,'freq-plus',async()=>setFrequency(Number((root.querySelector('[data-key=unified_frequency_max_hz]')||root.querySelector('[data-key=frequency_hz]'))?.value)+0.05));
 root.querySelector('#freq-range').oninput=e=>{try{setFrequency(Number(e.target.value));
 }catch(err){notify(err.message,true);
 }};
@@ -122,14 +129,10 @@ notify('运动启动请求已完成');
 bind(root,'stop',async()=>{await api('/gcs/api/motion',{action:'stop'});
 notify('停止请求已完成');
 });
-const startPoolTrial=async trial_id=>{const config=capture();config.stabilize=true;config.autonomous=true;config.depth_hold=true;
- if(trial_id===4&&Math.abs(config.depth_kp_us_per_m)<1e-3&&Math.abs(config.depth_ki_us_per_m_s)<1e-3&&Math.abs(config.depth_kd_us_per_mps)<1e-3){
-  config.depth_kp_us_per_m=50;view.draft.depth_kp_us_per_m=50;
-  const gain=root.querySelector('[data-key="depth_kp_us_per_m"]');if(gain)gain.value='50';dirty=true;
- }
+ const startPoolTrial=async trial_id=>{const config=capture();config.stabilize=true;config.autonomous=true;config.depth_hold=true;config.controller_id=3;config.forward_force_n=0;config.yaw_rate_dps=0;
  const body={action:'pool_trial_start',boot_id:view.board?.boot_id,trial_id,config};
- if(trial_id===3)body.forward_frequencies_hz=[1,2].map(i=>Number(root.querySelector(`#trial-freq-${i}`).value));
- await api('/gcs/api/motion',body);notify(trial_id===4&&Math.abs(capture().depth_kp_us_per_m-50)<1e-3?'深度方向校验已布置，临时使用 Kp=50 μs/m、±10 μs 修正限幅':'池试已在主板上布置，等待深度稳定');
+  if(trial_id===3)body.forward_force_demands_n=[1,2].map(i=>Number(root.querySelector(`#trial-force-${i}`).value));
+ await api('/gcs/api/motion',body);notify('池试已布置；20 s 后按放入时深度开始');
 };
 for(const id of [1,2,3,4])bind(root,`pool-trial-${id}`,async()=>startPoolTrial(id));
 bind(root,'pool-trial-stop',async()=>{await api('/gcs/api/motion',{action:'pool_trial_stop'});notify('池试停止命令已完成');});
@@ -157,7 +160,7 @@ notify('已导入草稿，尚未应用');
  root.querySelector('#alignment').textContent='前往安装参数表';
  root.querySelector('#alignment').onclick=()=>{location.hash='installation';};
  let timer;
-root.addEventListener('input',e=>{if(e.target.dataset.key==='frequency_hz'&&store.state.motion?.active){clearTimeout(timer);
+root.addEventListener('input',e=>{if(['frequency_hz','unified_frequency_max_hz'].includes(e.target.dataset.key)&&store.state.motion?.active){clearTimeout(timer);
 timer=setTimeout(async()=>{try{const m=store.state.motion;
 await api('/gcs/api/motion',{action:'set_frequency',boot_id:m.boot_id,session_id:m.session_id,frequency_hz:Number(e.target.value)});
 }catch(err){notify(err.message,true);
@@ -178,15 +181,21 @@ const depthValid=m.depth_sensor_valid===true&&Number.isFinite(m.depth_sensor_m);
 const trialState=m.pool_trial_state||'idle',trialStage=m.pool_trial_stage||'none';
 root.querySelector('#pool-trial-status').textContent=trialState==='idle'
  ? '待机。池试参数使用当前运动草稿。'
- : `试验 ${m.pool_trial_id} · ${trialState} / ${trialStage} · ${m.pool_trial_reason||''} · 参考 ${Number(m.pool_trial_reference_m||0).toFixed(3)} m · 目标 ${Number(m.pool_trial_target_m||0).toFixed(3)} m · ${m.pool_trial_depth_control_enabled?'深度修正已启用':'深度修正为零，仅记录深度'}`;
+ : `试验 ${m.pool_trial_id} · ${trialState} / ${trialStage} · ${m.pool_trial_reason||''}${trialState==='waiting_placement'?` · 剩余 ${Math.max(0,Math.ceil(Number(m.pool_trial_wait_remaining_ms||0)/1000))} s`:''} · 参考 ${Number(m.pool_trial_reference_m||0).toFixed(3)} m · 目标 ${Number(m.pool_trial_target_m||0).toFixed(3)} m · ${m.pool_trial_depth_control_enabled?'深度修正已启用':'深度修正为零，仅记录深度'}`;
 const holdActive=m.depth_hold_active===true;
 root.querySelector('#depth-hold-status').textContent=holdActive
-  ? (Number(view?.board?.config?.depth_kp_us_per_m||0)===0&&Number(view?.board?.config?.depth_ki_us_per_m_s||0)===0&&Number(view?.board?.config?.depth_kd_us_per_mps||0)===0?'已捕获目标，当前为监视模式（增益为零）':'深度闭环运行')
+  ? (Number(view?.board?.config?.controller_id)===3?'统一深度闭环、姿态分配与航向保持运行':'深度闭环运行')
   : depthValid?'深度传感器有效；启动后捕获当前深度':'深度传感器未归零、无效或数据过期';
 root.querySelector('#depth-target').textContent=Number.isFinite(m.depth_target_m)?`${m.depth_target_m.toFixed(3)} m`:'—';
 root.querySelector('#depth-current').textContent=depthValid?`${(Number.isFinite(m.depth_m)?m.depth_m:m.depth_sensor_m).toFixed(3)} m`:'—';
 root.querySelector('#depth-error-rate').textContent=Number.isFinite(m.depth_error_m)&&Number.isFinite(m.depth_rate_mps)?`${m.depth_error_m.toFixed(3)} m / ${m.depth_rate_mps.toFixed(3)} m/s`:'—';
-root.querySelector('#depth-correction').textContent=Number.isFinite(m.depth_correction_us)?`${m.depth_correction_us.toFixed(1)} μs`:'—';
+const targetWrench=m.target_wrench||[],predictedWrench=m.predicted_wrench||[],gait=m.gait_parameters||[],residual=m.allocation_residual||[];
+root.querySelector('#vertical-force').textContent=Number.isFinite(targetWrench[2])&&Number.isFinite(predictedWrench[2])?`${targetWrench[2].toFixed(4)} / ${predictedWrench[2].toFixed(4)} N`:'—';
+root.querySelector('#unified-frequency').textContent=Number.isFinite(m.current_frequency_hz)?`${m.current_frequency_hz.toFixed(3)} Hz`:'—';
+root.querySelector('#unified-amplitudes').textContent=Number.isFinite(gait[8])&&Number.isFinite(gait[10])?`${gait[8].toFixed(1)}° / ${gait[10].toFixed(1)}°`:'—';
+root.querySelector('#forward-allocation').textContent=Number.isFinite(targetWrench[4])&&Number.isFinite(residual[4])?`${targetWrench[4].toFixed(3)} N / ${residual[4].toFixed(3)} N`:'—';
+root.querySelector('#heading-lock').textContent=m.heading_valid===true&&Number.isFinite(m.target_yaw_deg)?`锁定 ${m.target_yaw_deg.toFixed(1)}° · 误差 ${Number(m.yaw_error_deg||0).toFixed(1)}°`:'等待有效 IMU 航向';
+if(Number(m.allocation_flags)>0)root.querySelector('#depth-hold-status').textContent+=` · 分配原因位 0x${Number(m.allocation_flags).toString(16)}`;
 root.querySelector('#attitude').textContent=['Roll','Pitch','Yaw'].map((n,i)=>`${n} ${Number.isFinite(r[i])?r[i].toFixed(1)+'°':'—'}`).join('   ');
 root.querySelector('#gyro').textContent=`角速度 ${Array.isArray(t.gyro)?t.gyro.map(v=>(v*180/Math.PI).toFixed(1)).join(' / '):'—'} °/s · IMU 温度 ${t.temperature_c??'—'} °C`;
 const board = view?.board, config = board?.config, motion = s.motion || {};

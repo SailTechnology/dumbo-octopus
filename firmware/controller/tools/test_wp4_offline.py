@@ -24,7 +24,7 @@ run([sys.executable,root/'tools/generate_wp4_tables.py','--check'])
 reference=project/'仿真对比/WaterLily_多工况优化_20261110/offline_control/fin_gait_v2.h'
 assert reference.read_bytes()==(root/'include/fin_gait_v2.h').read_bytes(), 'Trajectory reference diverged'
 exe=out/'test_wp4.exe'
-run([a.cc,'-std=c11','-O2','-Wall','-Wextra','-Werror','-I',root/'include',root/'tests/test_wp4_control.c','-o',exe])
+run([a.cc,'-std=c11','-O2','-Wall','-Wextra','-Werror','-I',root/'include',root/'tests/test_wp4_control.c','-lm','-o',exe])
 result=run([exe,out/'replay.jsonl'],capture_output=True,text=True)
 data=json.loads(result.stdout)
 frames=[json.loads(line) for line in (out/'replay.jsonl').read_text().splitlines()]

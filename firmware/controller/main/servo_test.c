@@ -147,7 +147,7 @@ void servo_test_get(servo_test_snapshot_t *snapshot)
 /* All LEDC writes are serialized by this module's mutex. */
 static void stop_locked(const char *reason)
 {
-    if (s_pool_trial.sequence.state == POOL_TRIAL_WAIT_STABLE ||
+    if (s_pool_trial.sequence.state == POOL_TRIAL_WAIT_PLACEMENT ||
         s_pool_trial.sequence.state == POOL_TRIAL_RUNNING)
         pool_trial_cancel(&s_pool_trial.sequence);
     s_pool_motion_started=false;
@@ -577,18 +577,18 @@ esp_err_t servo_motion_start(const motion_config_t *config)
 }
 
 esp_err_t servo_pool_trial_start(uint8_t trial_id, const motion_config_t *config,
-                                 const float forward_frequency_hz[POOL_TRIAL_FREQUENCY_LEVELS])
+                                 const float forward_force_n[POOL_TRIAL_FORWARD_LEVELS])
 {
     if (!config || !config->stabilize || !config->depth_hold || !config->autonomous ||
-        !motion_config_valid(config) || (trial_id==3 && !forward_frequency_hz))
+        !motion_config_valid(config) || (trial_id==3 && !forward_force_n))
         return ESP_ERR_INVALID_ARG;
-    if (!pool_trial_depth_gains_valid(config->depth_kp_us_per_m,
+    if (config->controller_id!=3 && !pool_trial_depth_gains_valid(config->depth_kp_us_per_m,
                                       config->depth_ki_us_per_m_s,
                                       config->depth_kd_us_per_mps))
         return ESP_ERR_INVALID_ARG;
-    for(unsigned i=0;i<POOL_TRIAL_FREQUENCY_LEVELS && trial_id==3;i++)
-        if(!isfinite(forward_frequency_hz[i]) || forward_frequency_hz[i]<.1f ||
-           forward_frequency_hz[i]>2.0f || (i && forward_frequency_hz[i]<=forward_frequency_hz[i-1]))
+    for(unsigned i=0;i<POOL_TRIAL_FORWARD_LEVELS && trial_id==3;i++)
+        if(!isfinite(forward_force_n[i]) || forward_force_n[i]<0.0f ||
+           forward_force_n[i]>10.0f || (i && forward_force_n[i]<=forward_force_n[i-1]))
             return ESP_ERR_INVALID_ARG;
     if(!s_mutex)return ESP_ERR_INVALID_STATE;
     xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
@@ -600,15 +600,22 @@ esp_err_t servo_pool_trial_start(uint8_t trial_id, const motion_config_t *config
              trial_id==1?POOL_TRIAL_DEFAULT_HOLD_S:POOL_TRIAL_FORWARD_S,
              POOL_TRIAL_DEFAULT_TRAVEL_M,POOL_TRIAL_DEFAULT_SPEED_MPS,
              POOL_TRIAL_DEFAULT_ACCEL_MPS2)) {
-            s_pool_trial.sequence.reason="waiting_for_stable_depth";
-            s_pool_trial.depth_control_enabled=(config->depth_kp_us_per_m!=0 ||
-                config->depth_ki_us_per_m_s!=0 || config->depth_kd_us_per_mps!=0);
-            for(unsigned i=0;i<POOL_TRIAL_FREQUENCY_LEVELS;i++)s_pool_trial.forward_frequency_hz[i]=
-                forward_frequency_hz?forward_frequency_hz[i]:config->frequency_hz;
+            s_pool_trial.sequence.reason="waiting_for_placement";
+            s_pool_trial.depth_control_enabled=config->controller_id==3 ?
+                (config->unified_depth_kp!=0 || config->unified_depth_ki!=0 ||
+                 config->unified_depth_kd!=0) :
+                (config->depth_kp_us_per_m!=0 || config->depth_ki_us_per_m_s!=0 ||
+                 config->depth_kd_us_per_mps!=0);
+            for(unsigned i=0;i<POOL_TRIAL_FORWARD_LEVELS;i++)s_pool_trial.forward_force_n[i]=
+                forward_force_n?forward_force_n[i]:0.0f;
             s_motion.config=*config;
+            s_motion.config.controller_id=3;
+            s_motion.config.forward_force_n=0;
+            /* Pool trials always capture and hold the initial IMU heading. */
+            s_motion.config.yaw_rate_dps=0.0f;
             s_motion.active=false;
             s_pool_motion_started=false;
-            s_state.reason="pool_trial_wait_stable";
+            s_state.reason="pool_trial_wait_placement";
             s_state.last_error=ESP_OK;
             err=ESP_OK;
         }
@@ -703,21 +710,19 @@ static void servo_task(void *argument)
         }
         if (s_state.enabled && s_state.deadline_ms && now >= s_state.deadline_ms)
             stop_locked(s_motion.active && s_motion.config.autonomous ? "motion_complete" : "connection_timeout");
-        if(s_pool_trial.sequence.state==POOL_TRIAL_WAIT_STABLE ||
+        if(s_pool_trial.sequence.state==POOL_TRIAL_WAIT_PLACEMENT ||
            s_pool_trial.sequence.state==POOL_TRIAL_RUNNING) {
             depth_snapshot_t trial_depth; depth_snapshot(&trial_depth);
             bool valid_depth=trial_depth.valid && trial_depth.zeroed &&
                 trial_depth.age_ms<=MOTION_DEPTH_MAX_MS;
-            if(!motion_imu_fresh(&nav,now))pool_trial_fail(&s_pool_trial.sequence,"imu_invalid");
-            float trial_rpy[3],trial_rate[3];
-            if(motion_imu_fresh(&nav,now) &&
-               motion_body(&s_motion.config,nav.attitude_quaternion,nav.gyro_rps,trial_rpy,trial_rate) &&
-               (fabsf(trial_rpy[0])>POOL_TRIAL_TILT_LIMIT_DEG ||
-                fabsf(trial_rpy[1])>POOL_TRIAL_TILT_LIMIT_DEG))
-                pool_trial_fail(&s_pool_trial.sequence,"tilt_safety_limit");
+            if(s_pool_trial.sequence.state==POOL_TRIAL_RUNNING && !motion_imu_fresh(&nav,now))
+                pool_trial_fail(&s_pool_trial.sequence,"imu_invalid");
             float target=s_pool_trial.sequence.target_m;
+            uint64_t reference_now_us=esp_timer_get_time();
+            float reference_dt=(reference_now_us-s_pool_trial.sequence.last_update_us)*1e-6f;
+            float previous_reference_rate=s_pool_trial.sequence.velocity_mps;
             pool_trial_state_t trial_state=pool_trial_update(&s_pool_trial.sequence,
-                esp_timer_get_time(),valid_depth,(float)trial_depth.depth_m,&target);
+                reference_now_us,valid_depth,(float)trial_depth.depth_m,&target);
             if(trial_state==POOL_TRIAL_RUNNING && !s_pool_motion_started) {
                 motion_config_t trial_config=s_motion.config;
                 if(servo_motion_start(&trial_config)==ESP_OK) {
@@ -727,16 +732,16 @@ static void servo_task(void *argument)
             }
             if(trial_state==POOL_TRIAL_RUNNING && s_pool_motion_started && s_motion.active) {
                 s_motion.depth_target_m=target;
-                if(fabsf((float)trial_depth.depth_m-s_pool_trial.sequence.reference_m)>
-                   pool_trial_depth_limit_m(s_pool_trial.sequence.trial_id))
-                    pool_trial_fail(&s_pool_trial.sequence,"depth_safety_limit");
+                s_motion.depth_target_rate_mps=s_pool_trial.sequence.velocity_mps;
+                s_motion.depth_target_accel_mps2=reference_dt>0?
+                    (s_motion.depth_target_rate_mps-previous_reference_rate)/reference_dt:0;
                 if(s_pool_trial.sequence.trial_id==3 &&
                    s_pool_trial.sequence.stage==POOL_TRIAL_STAGE_FORWARD) {
                     uint64_t elapsed=esp_timer_get_time()-s_pool_trial.sequence.stage_start_us;
-                    unsigned level=pool_trial_frequency_level(elapsed);
-                    if(fabsf(s_motion.config.frequency_hz-s_pool_trial.forward_frequency_hz[level])>1e-4f &&
-                       !motion_set_frequency(&s_motion,s_pool_trial.forward_frequency_hz[level]))
-                        pool_trial_fail(&s_pool_trial.sequence,"frequency_update_failed");
+                    unsigned level=pool_trial_forward_level(elapsed);
+                    /* Frequency remains a shared allocator variable; the test
+                     * levels specify the requested heading force directly. */
+                    s_motion.config.forward_force_n=s_pool_trial.forward_force_n[level];
                 }
             }
             if(s_pool_trial.sequence.state==POOL_TRIAL_FAILED) {

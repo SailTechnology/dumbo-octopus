@@ -29,7 +29,7 @@ def main():
         command = [str(args.cc), "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
                    "-Wno-unused-parameter", "-Wno-unused-variable", "-I", str(stubs),
                    "-I", str(source / "include"), str(source / "tests" / ("test_status_led_" + name + ".c")),
-                   "-o", str(executable)]
+                   "-lm", "-o", str(executable)]
         subprocess.run(command, env=environment, check=True)
         result = subprocess.run([str(executable)], env=environment, check=True, capture_output=True, text=True)
         results[name] = result.stdout.strip()

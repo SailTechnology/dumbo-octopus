@@ -28,7 +28,7 @@ int main() {
     n.update(a,g,bias,.00125);assert(!n.valid); // Requires explicit new start.
     n.reset(q,bias,9.80665,a,g);near(n.ins.position[2],0);near(n.ins.velocity[2],0);
     // Heading error must restore after a push even after angular velocity is zero.
-    motion_config_t c=motion_defaults();c.stabilize=true;
+    motion_config_t c=motion_defaults();c.controller_id=0;c.stabilize=true;
     motion_snapshot_t s;motion_begin(&s,&c,0,1);
     yaw_q(179,q);assert(motion_advance(&s,0,true,q,g));near(s.target_yaw_deg,179,1e-3);
     yaw_q(-179,q);assert(motion_advance(&s,20,true,q,g));near(s.yaw_error_deg,-2,1e-3);

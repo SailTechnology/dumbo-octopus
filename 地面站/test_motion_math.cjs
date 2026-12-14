@@ -3,7 +3,7 @@ const M=require('./web/motion-math.js');
 const trace=JSON.parse(fs.readFileSync(process.argv[2],'utf8').replace(/^\uFEFF/,''));
 let maxError=0,maxPhaseError=0,maxFrequencyError=0;
 for(let scenario=0;scenario<12;scenario++){
-  const c=M.defaults();if(scenario>0)c.stabilize=true;
+  const c=M.defaults();c.controller_id=0;if(scenario>0)c.stabilize=true;
   if(scenario===2)Object.assign(c,{amplitude_us:80,twist_us:60,bias_us:40,slew_us_s:60,center_us:[1550,1500,1500,1500,1500]});
   if(scenario===3){c.channel=[4,3,1,0];c.direction[1]=-1;c.frequency_hz=1.3;}
   if(scenario===5){c.frequency_hz=1.3;c.frequency_slew_hz_s=1;}
@@ -43,3 +43,11 @@ const state=M.begin(cfg);let low=Infinity,high=-Infinity;
 for(let k=0;k<100;k++){M.advance(state,.02);low=Math.min(low,state.output_us[0]);high=Math.max(high,state.output_us[0]);}
 assert.equal(low,1600);assert.equal(high,1800);
 const range=require('./web/servo-range.js');assert.deepEqual(range.symmetric({min_angle:100,neutral:1000,max_angle:2200}),{min_angle:100,neutral:1000,max_angle:1900});
+
+// Unified R66 kinematic preview: mirrored A/B strokes at zero and quarter-cycle.
+const q=M.defaults();const unifiedQ=[.87,0,0,0,0,0,0,0,45,-30,40,0];
+const zero=M.unifiedAngles(unifiedQ,0),quarter=M.unifiedAngles(unifiedQ,Math.PI/2);
+assert.ok(Math.abs(zero[0]-45*Math.cos(-30*Math.PI/180))<1e-9);assert.ok(Math.abs(zero[2]+zero[0])<1e-9);
+assert.ok(Math.abs(zero[1])<1e-9&&Math.abs(zero[3])<1e-9);
+assert.ok(Math.abs(quarter[0]-22.5)<1e-9&&Math.abs(quarter[2]+22.5)<1e-9);
+assert.ok(Math.abs(quarter[1]-40)<1e-9&&Math.abs(quarter[3]+40)<1e-9);
