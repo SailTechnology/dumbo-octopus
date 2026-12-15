@@ -1,0 +1,32 @@
+{
+  "link": {
+    "connected": true,
+    "state": "已连接",
+    "url": "http://172.20.10.11",
+    "device_id": "ac276ed30abc",
+    "version": "1.2.1-hold120-n8r8",
+    "rssi_dbm": -81,
+    "age_ms": 66.68862502556294,
+    "error": ""
+  },
+  "boot_id": 2735028463,
+  "pool_trial_default_hold_s": 120,
+  "active": false,
+  "pwm_enabled": false,
+  "parameters_saved": true,
+  "power": {
+    "pack_v": 8.312,
+    "total_current_a": 0.124,
+    "fresh": true,
+    "calibrated": false,
+    "cell_v": [
+      4.095,
+      4.217
+    ]
+  },
+  "log_capacity": 8000,
+  "log_hz": 50,
+  "log_window_s": 160,
+  "clock_synced": true,
+  "sample_retention": "until_overwritten_or_reboot"
+}

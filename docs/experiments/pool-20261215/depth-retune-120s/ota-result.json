@@ -1,0 +1,42 @@
+{
+  "image": "/Users/sail/Documents/ChatGPT/小飞象章鱼/outputs/pool-20261215-hold120/dumbo-octopus-1.2.1-hold120-n8r8.bin",
+  "bytes": 1372160,
+  "sha256": "5dfa10113262c0ad7f4e0f096e390d0c7434db454bff86a0d50cb319a41b2c92",
+  "before": {
+    "device_id": "ac276ed30abc",
+    "version": "1.2.0-unified-n8r8",
+    "app_elf_sha256": "01dcb836ecebcab4d117c00ca52db7cd538ec3254552613c1795ba1fa0ffb36a",
+    "running_partition": "ota_1",
+    "boot_partition": "ota_1",
+    "update_partition": "ota_0",
+    "max_image_bytes": 3145728,
+    "authentication_required": true,
+    "credential_configured": true,
+    "boot_confirmed": true,
+    "image_state": 2,
+    "rollback_enabled": true,
+    "busy": false,
+    "received_bytes": 0,
+    "total_bytes": 0,
+    "last_error": "ESP_OK"
+  },
+  "after": {
+    "device_id": "ac276ed30abc",
+    "version": "1.2.1-hold120-n8r8",
+    "app_elf_sha256": "640aac86549f41d476f3b2d384a075a9bcf5f67cc5ce4c9c1369f697fa7993d8",
+    "running_partition": "ota_0",
+    "boot_partition": "ota_0",
+    "update_partition": "ota_1",
+    "max_image_bytes": 3145728,
+    "authentication_required": true,
+    "credential_configured": true,
+    "boot_confirmed": true,
+    "image_state": 2,
+    "rollback_enabled": true,
+    "busy": false,
+    "received_bytes": 0,
+    "total_bytes": 0,
+    "last_error": "ESP_OK"
+  },
+  "new_slot_boot_verified": true
+}

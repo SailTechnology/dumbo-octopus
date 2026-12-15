@@ -1,0 +1,49 @@
+{
+  "base_commit": "580be7d1c37c208ed55a79f112981e64661f2811",
+  "base_version": "1.2.0-unified-n8r8",
+  "device_id": "ac276ed30abc",
+  "profile": "ESP32-S3 N8R8",
+  "note": "The binaries were built from the base commit plus the listed cumulative working-tree patches. Binaries are kept outside Git; this directory preserves the source diffs and identity hashes.",
+  "versions": [
+    {
+      "version": "1.2.0-unified-n8r8",
+      "source": "commit 580be7d1c37c208ed55a79f112981e64661f2811"
+    },
+    {
+      "version": "1.2.1-hold120-n8r8",
+      "image_bytes": 1372160,
+      "image_sha256": "5dfa10113262c0ad7f4e0f096e390d0c7434db454bff86a0d50cb319a41b2c92",
+      "app_elf_sha256": "640aac86549f41d476f3b2d384a075a9bcf5f67cc5ce4c9c1369f697fa7993d8",
+      "patch": "1.2.1-from-580be7d.patch",
+      "patch_sha256": "8191f3ca28d7f486e0f326f2c1356c29106f96dc4c232ff24a542910bbe42e2c",
+      "boot_partition": "ota_0"
+    },
+    {
+      "version": "1.2.2-hold60-yaw-n8r8",
+      "image_bytes": 1372256,
+      "image_sha256": "9ab410c6d2bce2dee96f548cccb77a29df59c2ab232f1859f211988682412cf3",
+      "app_elf_sha256": "e38e40147f04659447cbdc8780b22f48a43ae64ca3e9df2350851ddb92d6fd4f",
+      "patch": "1.2.2-from-580be7d.patch",
+      "patch_sha256": "5ea7a92dfa8c718394c2ce7a84dd33152f9df20684b83024985b7373784aa739",
+      "boot_partition": "ota_1"
+    },
+    {
+      "version": "1.2.3-hold60-yaw-roll-n8r8",
+      "image_bytes": 1374672,
+      "image_sha256": "239cad86cc5ef1bd40b5a2d5925b94d0c515de5a3b0858c42319448aac34e178",
+      "app_elf_sha256": "8d18a0c6afb9b96d05ff421e986f6db7254329457423dd1491c59238afbe69f0",
+      "patch": "1.2.3-from-580be7d.patch",
+      "patch_sha256": "c8bdf6327d3e19794b89942abdd9470c29bad364c59fd59cda64e7f5e5f22f6d",
+      "boot_partition": "ota_0"
+    },
+    {
+      "version": "1.2.4-forward60-reverse-n8r8",
+      "image_bytes": 1374832,
+      "image_sha256": "000206c6bc33ec9fc73ab10d1d96a1a0bcf1c65de14f2a22629960029a97e99a",
+      "app_elf_sha256": "fb6506398bb34b432cd0918876fec350c30d41412b7584ec1614896fbc7051e7",
+      "patch": "1.2.4-from-580be7d.patch",
+      "patch_sha256": "643e14707cfccbb7372ed62db943dd1a958e902de6db1d23cfaf2d91e5358e1f",
+      "boot_partition": "ota_1"
+    }
+  ]
+}

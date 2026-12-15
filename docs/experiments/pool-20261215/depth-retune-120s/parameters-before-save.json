@@ -1,0 +1,1664 @@
+{
+  "schema": {
+    "schema_version": 1,
+    "parameters": [
+      {
+        "key": "stabilize",
+        "label": "启用控制器",
+        "default": false,
+        "group": "控制",
+        "unit": "",
+        "live": false,
+        "min": 0,
+        "max": 1,
+        "type": "bool",
+        "hidden": false
+      },
+      {
+        "key": "autonomous",
+        "label": "兼容模式",
+        "default": false,
+        "group": "控制",
+        "unit": "",
+        "live": false,
+        "min": 0,
+        "max": 1,
+        "type": "bool",
+        "hidden": true
+      },
+      {
+        "key": "inertial_assist",
+        "label": "惯性辅助（实验）",
+        "default": false,
+        "group": "控制",
+        "unit": "",
+        "live": false,
+        "min": 0,
+        "max": 1,
+        "type": "bool",
+        "hidden": false
+      },
+      {
+        "key": "depth_hold",
+        "label": "深度保持",
+        "default": false,
+        "group": "控制",
+        "unit": "",
+        "live": false,
+        "min": 0,
+        "max": 1,
+        "type": "bool",
+        "hidden": false
+      },
+      {
+        "key": "depth_kp_us_per_m",
+        "label": "深度比例增益",
+        "default": 1000,
+        "group": "深度保持",
+        "unit": "μs/m",
+        "live": true,
+        "min": -5000,
+        "max": 5000,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "depth_ki_us_per_m_s",
+        "label": "深度积分增益",
+        "default": 100,
+        "group": "深度保持",
+        "unit": "μs/(m·s)",
+        "live": true,
+        "min": -1000,
+        "max": 1000,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "depth_kd_us_per_mps",
+        "label": "深度速率阻尼",
+        "default": 300,
+        "group": "深度保持",
+        "unit": "μs/(m/s)",
+        "live": true,
+        "min": -5000,
+        "max": 5000,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "frequency_hz",
+        "label": "拍动频率",
+        "default": 0.5,
+        "group": "动作",
+        "unit": "Hz",
+        "live": true,
+        "min": 1e-06,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "amplitude_us",
+        "label": "共同拍幅",
+        "default": 20,
+        "group": "动作",
+        "unit": "μs",
+        "live": true,
+        "min": -3e+38,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "twist_us",
+        "label": "转盘幅值",
+        "default": 10,
+        "group": "动作",
+        "unit": "μs",
+        "live": true,
+        "min": -3e+38,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "bias_us",
+        "label": "推进偏置",
+        "default": 0,
+        "group": "动作",
+        "unit": "μs",
+        "live": true,
+        "min": -3e+38,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "yaw_rate_dps",
+        "label": "偏航目标角速度",
+        "default": 0,
+        "group": "动作",
+        "unit": "°/s",
+        "live": true,
+        "min": -3e+38,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "kp_roll",
+        "label": "kp_roll",
+        "default": 0.8,
+        "group": "传统 PD",
+        "unit": "",
+        "live": true,
+        "min": -3e+38,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "kd_roll",
+        "label": "kd_roll",
+        "default": 0.25,
+        "group": "传统 PD",
+        "unit": "",
+        "live": true,
+        "min": -3e+38,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "kp_pitch",
+        "label": "kp_pitch",
+        "default": 0.8,
+        "group": "传统 PD",
+        "unit": "",
+        "live": true,
+        "min": -3e+38,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "kd_pitch",
+        "label": "kd_pitch",
+        "default": 0.25,
+        "group": "传统 PD",
+        "unit": "",
+        "live": true,
+        "min": -3e+38,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "kp_yaw",
+        "label": "kp_yaw",
+        "default": 0.8,
+        "group": "传统 PD",
+        "unit": "",
+        "live": true,
+        "min": -3e+38,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "kd_yaw",
+        "label": "kd_yaw",
+        "default": 0.25,
+        "group": "传统 PD",
+        "unit": "",
+        "live": true,
+        "min": -3e+38,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "kz_position",
+        "label": "kz_position",
+        "default": 5,
+        "group": "惯性辅助",
+        "unit": "",
+        "live": true,
+        "min": -3e+38,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "kz_velocity",
+        "label": "kz_velocity",
+        "default": 10,
+        "group": "惯性辅助",
+        "unit": "",
+        "live": true,
+        "min": -3e+38,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "kz_accel",
+        "label": "kz_accel",
+        "default": 10,
+        "group": "惯性辅助",
+        "unit": "",
+        "live": true,
+        "min": -3e+38,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "target_roll_deg",
+        "label": "目标横滚",
+        "default": 0,
+        "group": "控制",
+        "unit": "°",
+        "live": true,
+        "min": -3e+38,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "target_pitch_deg",
+        "label": "目标俯仰",
+        "default": 0,
+        "group": "控制",
+        "unit": "°",
+        "live": true,
+        "min": -3e+38,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "frequency_slew_hz_s",
+        "label": "frequency_slew_hz_s",
+        "default": 0,
+        "group": "兼容",
+        "unit": "",
+        "live": false,
+        "min": -3e+38,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": true
+      },
+      {
+        "key": "slew_us_s",
+        "label": "slew_us_s",
+        "default": 0,
+        "group": "兼容",
+        "unit": "",
+        "live": false,
+        "min": -3e+38,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": true
+      },
+      {
+        "key": "ramp_s",
+        "label": "ramp_s",
+        "default": 0,
+        "group": "兼容",
+        "unit": "",
+        "live": false,
+        "min": -3e+38,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": true
+      },
+      {
+        "key": "duration_s",
+        "label": "duration_s",
+        "default": 0,
+        "group": "兼容",
+        "unit": "",
+        "live": false,
+        "min": -3e+38,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": true
+      },
+      {
+        "key": "channel",
+        "label": "A1/B1/A2/B2 通道",
+        "default": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "group": "输出映射",
+        "unit": "S",
+        "live": false,
+        "min": 0,
+        "max": 4,
+        "type": "uint8_t",
+        "hidden": false
+      },
+      {
+        "key": "direction",
+        "label": "A1/B1/A2/B2 方向",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "group": "输出映射",
+        "unit": "",
+        "live": false,
+        "min": -1,
+        "max": 1,
+        "type": "int8_t",
+        "hidden": false
+      },
+      {
+        "key": "center_us",
+        "label": "S0～S4 PWM 中位",
+        "default": [
+          1500,
+          1500,
+          1500,
+          1500,
+          1500
+        ],
+        "group": "舵机输出",
+        "unit": "μs",
+        "live": false,
+        "min": 0,
+        "max": 4096,
+        "type": "uint16_t",
+        "hidden": false
+      },
+      {
+        "key": "controller_id",
+        "label": "控制算法",
+        "default": 3,
+        "group": "控制",
+        "unit": "",
+        "live": false,
+        "min": 0,
+        "max": 3,
+        "type": "uint8_t",
+        "hidden": false,
+        "choices": {
+          "0": "传统姿态 PD",
+          "1": "角速度 PID",
+          "2": "姿态外环 + 角速度 PID",
+          "3": "统一力控制与组合步态分配"
+        }
+      },
+      {
+        "key": "waveform_id",
+        "label": "动作发生器",
+        "default": 0,
+        "group": "动作",
+        "unit": "",
+        "live": false,
+        "min": 0,
+        "max": 1,
+        "type": "uint8_t",
+        "hidden": false,
+        "choices": {
+          "0": "双正弦（原驱动）",
+          "1": "可调快慢行程三角波"
+        }
+      },
+      {
+        "key": "stroke_fraction",
+        "label": "正向行程占周期比例",
+        "default": 0.5,
+        "group": "动作",
+        "unit": "",
+        "live": true,
+        "min": 0.01,
+        "max": 0.99,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "phase_deg",
+        "label": "A1/B1/A2/B2 相位偏置",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "group": "动作",
+        "unit": "°",
+        "live": true,
+        "min": -3e+38,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "logical_gain",
+        "label": "A1/B1/A2/B2 幅值倍率",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "group": "动作",
+        "unit": "",
+        "live": true,
+        "min": -3e+38,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "trim_us",
+        "label": "S0～S4 整体行程偏移",
+        "default": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "group": "舵机输出",
+        "unit": "μs",
+        "live": false,
+        "min": -4096,
+        "max": 4096,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "min_us",
+        "label": "S0～S4 输出下限",
+        "default": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "group": "舵机输出",
+        "unit": "μs",
+        "live": false,
+        "min": 0,
+        "max": 4096,
+        "type": "uint16_t",
+        "hidden": false
+      },
+      {
+        "key": "max_us",
+        "label": "S0～S4 输出上限",
+        "default": [
+          4096,
+          4096,
+          4096,
+          4096,
+          4096
+        ],
+        "group": "舵机输出",
+        "unit": "μs",
+        "live": false,
+        "min": 0,
+        "max": 4096,
+        "type": "uint16_t",
+        "hidden": false
+      },
+      {
+        "key": "angle_p",
+        "label": "姿态外环 P",
+        "default": [
+          4,
+          4,
+          2
+        ],
+        "group": "级联 PID",
+        "unit": "1/s",
+        "live": true,
+        "min": 0,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "rate_target_dps",
+        "label": "横滚/俯仰/偏航角速度目标",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "group": "级联 PID",
+        "unit": "°/s",
+        "live": true,
+        "min": -3e+38,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "rate_p",
+        "label": "角速度 P",
+        "default": [
+          0.25,
+          0.25,
+          0.25
+        ],
+        "group": "级联 PID",
+        "unit": "μs/(°/s)",
+        "live": true,
+        "min": 0,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "rate_i",
+        "label": "角速度 I",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "group": "级联 PID",
+        "unit": "μs/°",
+        "live": true,
+        "min": 0,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "rate_d",
+        "label": "角速度 D",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "group": "级联 PID",
+        "unit": "μs/(°/s²)",
+        "live": true,
+        "min": 0,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "rate_ff",
+        "label": "角速度前馈",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "group": "级联 PID",
+        "unit": "μs/(°/s)",
+        "live": true,
+        "min": 0,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "rate_imax",
+        "label": "积分项限幅",
+        "default": [
+          100,
+          100,
+          100
+        ],
+        "group": "级联 PID",
+        "unit": "μs",
+        "live": true,
+        "min": 0,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "rate_limit_dps",
+        "label": "角速度目标限幅",
+        "default": 180,
+        "group": "级联 PID",
+        "unit": "°/s",
+        "live": true,
+        "min": 0.001,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "control_limit_us",
+        "label": "控制修正限幅",
+        "default": 300,
+        "group": "级联 PID",
+        "unit": "μs",
+        "live": true,
+        "min": 0.001,
+        "max": 4096,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "d_filter_hz",
+        "label": "D 项低通截止频率",
+        "default": 20,
+        "group": "级联 PID",
+        "unit": "Hz",
+        "live": true,
+        "min": 0.001,
+        "max": 3e+38,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "pwm_half_span_us",
+        "label": "Roll/Flap 正负对称 PWM 半行程",
+        "default": [
+          1000,
+          1000,
+          1000,
+          1000
+        ],
+        "group": "输出映射",
+        "unit": "μs",
+        "live": false,
+        "min": 1,
+        "max": 2048,
+        "type": "uint16_t",
+        "hidden": false
+      },
+      {
+        "key": "flap_total_deg",
+        "label": "Flap 总角行程（左右共用）",
+        "default": 120,
+        "group": "输出映射",
+        "unit": "°",
+        "live": false,
+        "min": 1,
+        "max": 360,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "gait_mode",
+        "label": "腕部模态",
+        "default": 1,
+        "group": "统一控制",
+        "unit": "",
+        "live": false,
+        "min": 0,
+        "max": 1,
+        "type": "uint8_t",
+        "hidden": false,
+        "choices": {
+          "0": "展腕代理",
+          "1": "收腕 / 拆腕"
+        }
+      },
+      {
+        "key": "forward_force_n",
+        "label": "前向推力需求",
+        "default": 0,
+        "group": "统一控制",
+        "unit": "N",
+        "live": true,
+        "min": -10,
+        "max": 10,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "unified_frequency_max_hz",
+        "label": "分配频率上界",
+        "default": 1.2,
+        "group": "统一控制",
+        "unit": "Hz",
+        "live": true,
+        "min": 0.05,
+        "max": 10,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "unified_depth_kp",
+        "label": "深度力 P",
+        "default": 0.8,
+        "group": "统一控制",
+        "unit": "N/m",
+        "live": true,
+        "min": 0,
+        "max": 100,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "unified_depth_ki",
+        "label": "深度力 I",
+        "default": 0.04,
+        "group": "统一控制",
+        "unit": "N/(m s)",
+        "live": true,
+        "min": 0,
+        "max": 100,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "unified_depth_kd",
+        "label": "垂向速度阻尼",
+        "default": 1.3,
+        "group": "统一控制",
+        "unit": "N/(m/s)",
+        "live": true,
+        "min": 0,
+        "max": 100,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "unified_attitude_kp",
+        "label": "姿态力矩 P",
+        "default": 0.012,
+        "group": "统一控制",
+        "unit": "Nm/rad",
+        "live": true,
+        "min": 0,
+        "max": 10,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "unified_attitude_ki",
+        "label": "姿态力矩 I",
+        "default": 0.0005,
+        "group": "统一控制",
+        "unit": "Nm/(rad s)",
+        "live": true,
+        "min": 0,
+        "max": 10,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "unified_attitude_band_deg",
+        "label": "姿态软阻尼容差",
+        "default": 15,
+        "group": "统一控制",
+        "unit": "deg",
+        "live": true,
+        "min": 0,
+        "max": 90,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "unified_attitude_kd",
+        "label": "姿态角速度阻尼",
+        "default": 0.006,
+        "group": "统一控制",
+        "unit": "Nm/(rad/s)",
+        "live": true,
+        "min": 0,
+        "max": 10,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "unified_yaw_kp",
+        "label": "航向力矩 P",
+        "default": 0.004,
+        "group": "统一控制",
+        "unit": "Nm/rad",
+        "live": true,
+        "min": 0,
+        "max": 10,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "unified_yaw_ki",
+        "label": "航向力矩 I",
+        "default": 0.0004,
+        "group": "统一控制",
+        "unit": "Nm/(rad s)",
+        "live": true,
+        "min": 0,
+        "max": 10,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "unified_yaw_kd",
+        "label": "偏航角速度阻尼",
+        "default": 0.004,
+        "group": "统一控制",
+        "unit": "Nm/(rad/s)",
+        "live": true,
+        "min": 0,
+        "max": 10,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "unified_antiwindup",
+        "label": "分配残差反算增益",
+        "default": 0.5,
+        "group": "统一控制",
+        "unit": "1/s",
+        "live": true,
+        "min": 0,
+        "max": 20,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "unified_adaptation",
+        "label": "有效配平与垂向辨识",
+        "default": false,
+        "group": "统一控制",
+        "unit": "",
+        "live": true,
+        "min": 0,
+        "max": 1,
+        "type": "bool",
+        "hidden": false
+      },
+      {
+        "key": "unified_mass_kg",
+        "label": "有效垂向质量先验",
+        "default": 0.8343455,
+        "group": "模型先验",
+        "unit": "kg",
+        "live": false,
+        "min": 0.01,
+        "max": 20,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "unified_net_weight_n",
+        "label": "净向下负载先验",
+        "default": 0.06864655,
+        "group": "模型先验",
+        "unit": "N",
+        "live": true,
+        "min": -10,
+        "max": 10,
+        "type": "float",
+        "hidden": false
+      },
+      {
+        "key": "unified_vertical_drag",
+        "label": "垂向二次阻力先验",
+        "default": 2.4,
+        "group": "模型先验",
+        "unit": "N/(m/s)^2",
+        "live": true,
+        "min": 0,
+        "max": 100,
+        "type": "float",
+        "hidden": false
+      }
+    ]
+  },
+  "draft": {
+    "stabilize": true,
+    "autonomous": true,
+    "inertial_assist": false,
+    "depth_hold": true,
+    "depth_kp_us_per_m": 50,
+    "depth_ki_us_per_m_s": 0,
+    "depth_kd_us_per_mps": 0,
+    "frequency_hz": 0.5,
+    "amplitude_us": 150,
+    "twist_us": 100,
+    "bias_us": 0,
+    "yaw_rate_dps": 0.0,
+    "kp_roll": 0.800000011920929,
+    "kd_roll": 0.25,
+    "kp_pitch": 0.800000011920929,
+    "kd_pitch": 0.25,
+    "kp_yaw": 0.800000011920929,
+    "kd_yaw": 0.25,
+    "kz_position": 5,
+    "kz_velocity": 10,
+    "kz_accel": 10,
+    "target_roll_deg": 0,
+    "target_pitch_deg": 0,
+    "frequency_slew_hz_s": 0,
+    "slew_us_s": 0,
+    "ramp_s": 0,
+    "duration_s": 0,
+    "channel": [
+      1,
+      0,
+      4,
+      3
+    ],
+    "direction": [
+      -1,
+      -1,
+      -1,
+      -1
+    ],
+    "center_us": [
+      1500,
+      1500,
+      0,
+      1500,
+      1500
+    ],
+    "controller_id": 3,
+    "waveform_id": 0,
+    "stroke_fraction": 0.5,
+    "phase_deg": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "logical_gain": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "trim_us": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "min_us": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "max_us": [
+      4096,
+      4096,
+      4096,
+      4096,
+      4096
+    ],
+    "angle_p": [
+      4,
+      4,
+      2
+    ],
+    "rate_target_dps": [
+      0,
+      0,
+      0
+    ],
+    "rate_p": [
+      0.25,
+      0.25,
+      0.25
+    ],
+    "rate_i": [
+      0,
+      0,
+      0
+    ],
+    "rate_d": [
+      0,
+      0,
+      0
+    ],
+    "rate_ff": [
+      0,
+      0,
+      0
+    ],
+    "rate_imax": [
+      100,
+      100,
+      100
+    ],
+    "rate_limit_dps": 180,
+    "control_limit_us": 300,
+    "d_filter_hz": 20,
+    "pwm_half_span_us": [
+      1000,
+      1000,
+      1000,
+      1000
+    ],
+    "flap_total_deg": 120,
+    "gait_mode": 1,
+    "forward_force_n": 0,
+    "unified_frequency_max_hz": 1.2000000476837158,
+    "unified_depth_kp": 0.5,
+    "unified_depth_ki": 0.03,
+    "unified_depth_kd": 1.5,
+    "unified_attitude_kp": 0.012000000104308128,
+    "unified_attitude_ki": 0.0005000000237487257,
+    "unified_attitude_band_deg": 15,
+    "unified_attitude_kd": 0.006000000052154064,
+    "unified_yaw_kp": 0.000699999975040555,
+    "unified_yaw_ki": 0,
+    "unified_yaw_kd": 0.0010000000474974513,
+    "unified_antiwindup": 0.5,
+    "unified_adaptation": false,
+    "unified_mass_kg": 0.834345519542694,
+    "unified_net_weight_n": 0.09,
+    "unified_vertical_drag": 2.4000000953674316
+  },
+  "draft_revision": "660f3ffa8f5ca79c",
+  "profiles": {
+    "池试悬停-归中-02": {
+      "schema_version": 1,
+      "config": {
+        "stabilize": true,
+        "autonomous": true,
+        "inertial_assist": false,
+        "depth_hold": true,
+        "depth_kp_us_per_m": 50,
+        "depth_ki_us_per_m_s": 0,
+        "depth_kd_us_per_mps": 0,
+        "frequency_hz": 0.5,
+        "amplitude_us": 150,
+        "twist_us": 100,
+        "bias_us": 0,
+        "yaw_rate_dps": 0,
+        "kp_roll": 0.800000011920929,
+        "kd_roll": 0.25,
+        "kp_pitch": 0.800000011920929,
+        "kd_pitch": 0.25,
+        "kp_yaw": 0.800000011920929,
+        "kd_yaw": 0.25,
+        "kz_position": 5,
+        "kz_velocity": 10,
+        "kz_accel": 10,
+        "target_roll_deg": 0,
+        "target_pitch_deg": 0,
+        "frequency_slew_hz_s": 0,
+        "slew_us_s": 0,
+        "ramp_s": 0,
+        "duration_s": 0,
+        "channel": [
+          1,
+          0,
+          4,
+          3
+        ],
+        "direction": [
+          -1,
+          -1,
+          -1,
+          -1
+        ],
+        "center_us": [
+          1500,
+          1500,
+          0,
+          1500,
+          1500
+        ],
+        "controller_id": 3,
+        "waveform_id": 0,
+        "stroke_fraction": 0.5,
+        "phase_deg": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "logical_gain": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "trim_us": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "min_us": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "max_us": [
+          4096,
+          4096,
+          4096,
+          4096,
+          4096
+        ],
+        "angle_p": [
+          4,
+          4,
+          2
+        ],
+        "rate_target_dps": [
+          0,
+          0,
+          0
+        ],
+        "rate_p": [
+          0.25,
+          0.25,
+          0.25
+        ],
+        "rate_i": [
+          0,
+          0,
+          0
+        ],
+        "rate_d": [
+          0,
+          0,
+          0
+        ],
+        "rate_ff": [
+          0,
+          0,
+          0
+        ],
+        "rate_imax": [
+          100,
+          100,
+          100
+        ],
+        "rate_limit_dps": 180,
+        "control_limit_us": 300,
+        "d_filter_hz": 20,
+        "pwm_half_span_us": [
+          1000,
+          1000,
+          1000,
+          1000
+        ],
+        "flap_total_deg": 120,
+        "gait_mode": 1,
+        "forward_force_n": 0,
+        "unified_frequency_max_hz": 1.2,
+        "unified_depth_kp": 0.5,
+        "unified_depth_ki": 0.06,
+        "unified_depth_kd": 1.2,
+        "unified_attitude_kp": 0.012000000104308128,
+        "unified_attitude_ki": 0.0005000000237487257,
+        "unified_attitude_band_deg": 15,
+        "unified_attitude_kd": 0.006000000052154064,
+        "unified_yaw_kp": 0.0007,
+        "unified_yaw_ki": 0,
+        "unified_yaw_kd": 0.001,
+        "unified_antiwindup": 0.5,
+        "unified_adaptation": false,
+        "unified_mass_kg": 0.834345519542694,
+        "unified_net_weight_n": 0.12,
+        "unified_vertical_drag": 2.4000000953674316
+      }
+    }
+  },
+  "board": {
+    "device_id": "ac276ed30abc",
+    "protocol": "dumbo_motion_v1",
+    "waveform": "sine_quadrature_v1",
+    "unified_active": false,
+    "model_reference_id": "R66-archive-10mm-bare-unified-20261214",
+    "model_reference_sha256": "af5d8d4fa720836925cc47700e019c70da9ba76bb5df0d720801e4fb9b5b9e17",
+    "geometry_inventory_sha256": "edc66c2326350d4500475dcf49710facbba60712ab67281d3158571fa1ca8d50",
+    "motion_source_sha256": "8d1ca8bc4c0b8886d01cc0d9880ea1bc9137d085fa02e42b7e276484642f0443",
+    "gait_parameters": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "gait_angles_deg": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "target_wrench": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "predicted_wrench": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "allocation_residual": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "adaptive_parameters": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "adaptive_stddev": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "adaptive_trim_deg": [
+      0,
+      0
+    ],
+    "vertical_scale_identifiable": false,
+    "physical_cg_identifiable": false,
+    "forward_velocity_closed_loop": false,
+    "allocation_flags": 0,
+    "allocation_evaluations": 0,
+    "allocation_count": 0,
+    "control_priority": "depth_yaw_forward_soft_attitude",
+    "attitude_mode": "soft_damping",
+    "roll_braking": false,
+    "roll_stop_deg": 0,
+    "roll_arm_speed_mps": 0,
+    "ramp": 0,
+    "depth_integral_force_n": 0,
+    "yaw_integral_moment_nm": 0,
+    "depth_target_rate_mps": 0,
+    "depth_target_accel_mps2": 0,
+    "http_stack_min_free_bytes": 9248,
+    "internal_imu_mount_available": true,
+    "boot_id": 2735028463,
+    "server_ms": 122761,
+    "pool_trial_state": "idle",
+    "pool_trial_default_hold_s": 120,
+    "pool_trial_center_remaining_ms": 0,
+    "pool_trial_stage": "none",
+    "pool_trial_id": 0,
+    "pool_trial_reason": "idle",
+    "pool_trial_depth_control_enabled": false,
+    "pool_trial_reference_m": 0,
+    "pool_trial_target_m": 0,
+    "pool_trial_wait_remaining_ms": 0,
+    "pool_trial_forward_force_demands_n": [
+      0,
+      0
+    ],
+    "servo_program": {
+      "protocol": "dumbo_servo_program_v1",
+      "device_id": "ac276ed30abc",
+      "boot_id": 2735028463,
+      "server_ms": 122766,
+      "revision": 1,
+      "session_id": 0,
+      "active": false,
+      "mode": "sweep",
+      "servo": 0,
+      "reason": "disabled",
+      "execution": "onboard",
+      "link_policy": "manual_stop",
+      "half_period_s": 0,
+      "half_period_up_s": 0,
+      "half_period_down_s": 0,
+      "hold_a_s": 0,
+      "hold_b_s": 0,
+      "holding": false,
+      "position": 0,
+      "pulse_us": 0,
+      "direction": 0,
+      "parameters": {
+        "min_angle": 0,
+        "neutral": 0,
+        "max_angle": 0,
+        "min_pulse_us": 0,
+        "max_pulse_us": 0,
+        "inversion": 0
+      },
+      "timing": {
+        "target_period_ms": 5,
+        "ticks": 0,
+        "interval_min_ms": 0,
+        "interval_max_ms": 0,
+        "interval_mean_ms": 0,
+        "missed_deadlines": 0
+      }
+    },
+    "control": {
+      "protocol": "dumbo_control_v1",
+      "device_id": "ac276ed30abc",
+      "boot_id": 2735028463,
+      "server_ms": 122767,
+      "revision": 2,
+      "mode": "idle",
+      "link_policy": "manual_stop",
+      "ready": true,
+      "pwm_enabled": false,
+      "locked_out": false,
+      "accepted": 0,
+      "rejected": 0,
+      "duplicates": 0,
+      "pending": 0,
+      "queue_capacity": 8,
+      "last_receipt": {
+        "command_id": "",
+        "operation": "stop",
+        "accepted": true,
+        "duplicate": false,
+        "phase": "rejected",
+        "result": "none",
+        "error": "ESP_OK",
+        "applied_revision": 0
+      }
+    },
+    "updated_ms": 0,
+    "ready": true,
+    "active": false,
+    "pwm_enabled": false,
+    "saturated": false,
+    "pose_valid": true,
+    "pool_frequency_available": true,
+    "pool_frequency_active": false,
+    "pool_frequency_expired": false,
+    "pool_sample_ms": 0,
+    "pool_target_hz": 0.5,
+    "angle_feedback_available": false,
+    "variable_frequency_available": true,
+    "five_channel_mapping_available": true,
+    "autonomous_stabilize_available": true,
+    "attitude_targets_available": true,
+    "link_policy": "manual_stop",
+    "heading_hold_available": true,
+    "inertial_assist_available": true,
+    "depth_sensor_valid": true,
+    "depth_sensor_zeroed": true,
+    "depth_sensor_age_ms": 39,
+    "depth_sensor_m": -0.003161120228469372,
+    "depth_hold_active": false,
+    "depth_target_m": null,
+    "depth_m": null,
+    "depth_error_m": null,
+    "depth_rate_mps": null,
+    "depth_correction_us": null,
+    "depth_raw_m": null,
+    "depth_rejected": false,
+    "depth_rejections": 0,
+    "accel_window_s": 1,
+    "inertial_valid": false,
+    "inertial_window_ready": false,
+    "mean_az_mps2": null,
+    "inertial_vz_mps": null,
+    "inertial_z_m": null,
+    "vertical_correction_us": null,
+    "heading_valid": false,
+    "target_yaw_deg": null,
+    "yaw_error_deg": null,
+    "unrestricted_motion_available": true,
+    "lease_required": false,
+    "elapsed_ms": 0,
+    "angle_source": "pwm_command_nominal_kinematics",
+    "reason": "idle",
+    "session_id": 0,
+    "ticks": 0,
+    "output_timing": {
+      "target_period_ms": 5,
+      "interval_count": 0,
+      "interval_min_ms": 0,
+      "interval_max_ms": 0,
+      "interval_mean_ms": 0,
+      "late_intervals": 0,
+      "late_threshold_ms": 8,
+      "missed_deadlines": 0
+    },
+    "lease_ms": 0,
+    "remaining_ms": 0,
+    "lease_remaining_ms": 0,
+    "pose_age_ms": 0,
+    "phase_rad": 0,
+    "current_frequency_hz": 0,
+    "target_frequency_hz": 0.5,
+    "config": {
+      "stabilize": false,
+      "autonomous": false,
+      "inertial_assist": false,
+      "depth_hold": false,
+      "depth_kp_us_per_m": 1000,
+      "depth_ki_us_per_m_s": 100,
+      "depth_kd_us_per_mps": 300,
+      "frequency_hz": 0.5,
+      "amplitude_us": 300,
+      "twist_us": 300,
+      "bias_us": 0,
+      "yaw_rate_dps": 0,
+      "kp_roll": 0.800000011920929,
+      "kd_roll": 0.25,
+      "kp_pitch": 0.800000011920929,
+      "kd_pitch": 0.25,
+      "kp_yaw": 0.800000011920929,
+      "kd_yaw": 0.25,
+      "kz_position": 5,
+      "kz_velocity": 10,
+      "kz_accel": 10,
+      "target_roll_deg": 0,
+      "target_pitch_deg": 0,
+      "frequency_slew_hz_s": 0,
+      "slew_us_s": 0,
+      "ramp_s": 0,
+      "duration_s": 0,
+      "channel": [
+        1,
+        0,
+        4,
+        3
+      ],
+      "direction": [
+        -1,
+        -1,
+        -1,
+        -1
+      ],
+      "center_us": [
+        1500,
+        1500,
+        0,
+        1500,
+        1500
+      ],
+      "controller_id": 0,
+      "waveform_id": 0,
+      "stroke_fraction": 0.5,
+      "phase_deg": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "logical_gain": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "trim_us": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "min_us": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "max_us": [
+        4096,
+        4096,
+        4096,
+        4096,
+        4096
+      ],
+      "angle_p": [
+        4,
+        4,
+        2
+      ],
+      "rate_target_dps": [
+        0,
+        0,
+        0
+      ],
+      "rate_p": [
+        0.25,
+        0.25,
+        0.25
+      ],
+      "rate_i": [
+        0,
+        0,
+        0
+      ],
+      "rate_d": [
+        0,
+        0,
+        0
+      ],
+      "rate_ff": [
+        0,
+        0,
+        0
+      ],
+      "rate_imax": [
+        100,
+        100,
+        100
+      ],
+      "rate_limit_dps": 180,
+      "control_limit_us": 300,
+      "d_filter_hz": 20,
+      "pwm_half_span_us": [
+        1000,
+        1000,
+        1000,
+        1000
+      ],
+      "flap_total_deg": 120,
+      "gait_mode": 1,
+      "forward_force_n": 0,
+      "unified_frequency_max_hz": 1.2000000476837158,
+      "unified_depth_kp": 0.800000011920929,
+      "unified_depth_ki": 0.03999999910593033,
+      "unified_depth_kd": 1.2999999523162842,
+      "unified_attitude_kp": 0.012000000104308128,
+      "unified_attitude_ki": 0.0005000000237487257,
+      "unified_attitude_band_deg": 15,
+      "unified_attitude_kd": 0.006000000052154064,
+      "unified_yaw_kp": 0.004000000189989805,
+      "unified_yaw_ki": 0.00039999998989515,
+      "unified_yaw_kd": 0.004000000189989805,
+      "unified_antiwindup": 0.5,
+      "unified_adaptation": false,
+      "unified_mass_kg": 0.834345519542694,
+      "unified_net_weight_n": 0.06864655017852783,
+      "unified_vertical_drag": 2.4000000953674316
+    },
+    "parameter_schema": 1,
+    "parameter_revision": 1,
+    "parameters_saved": true,
+    "parameter_load_error": "ESP_OK",
+    "rate_target_dps": [
+      0,
+      0,
+      0
+    ],
+    "pid_p": [
+      0,
+      0,
+      0
+    ],
+    "pid_i": [
+      0,
+      0,
+      0
+    ],
+    "pid_d": [
+      0,
+      0,
+      0
+    ],
+    "pid_ff": [
+      0,
+      0,
+      0
+    ],
+    "body_rpy_deg": [
+      -0.23350170254707336,
+      -0.3520774841308594,
+      123.62482452392578
+    ],
+    "body_rate_dps": [
+      0.0786110982298851,
+      -0.14504945278167725,
+      0.057792484760284424
+    ],
+    "logical_us": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "correction_us": [
+      0,
+      0,
+      0
+    ],
+    "pulse_us": [
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "installation_fields": [
+    "channel",
+    "direction",
+    "center_us",
+    "trim_us",
+    "min_us",
+    "max_us",
+    "pwm_half_span_us",
+    "flap_total_deg"
+  ]
+}

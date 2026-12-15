@@ -1,0 +1,259 @@
+diff --git a/firmware/controller/CMakeLists.txt b/firmware/controller/CMakeLists.txt
+index d417b77..5401b5b 100644
+--- a/firmware/controller/CMakeLists.txt
++++ b/firmware/controller/CMakeLists.txt
+@@ -1,8 +1,8 @@
+ cmake_minimum_required(VERSION 3.16)
+-set(PROJECT_VER "1.2.0-unified")
++set(PROJECT_VER "1.2.2-hold60-yaw")
+ if(SDKCONFIG MATCHES "n8r8$")
+     set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.n8r8.defaults")
+-    set(PROJECT_VER "1.2.0-unified-n8r8")
++    set(PROJECT_VER "1.2.2-hold60-yaw-n8r8")
+     add_compile_definitions(BOARD_PROFILE_N8R8=1)
+     if(DUMBO_OTA_RECOVERY_FROM_105)
+         # The misbuilt 1.0.5 receiver rejects the N8R8 version suffix.
+diff --git a/firmware/controller/MOVEMENT_LOG.md b/firmware/controller/MOVEMENT_LOG.md
+index 35b135e..8f3d4ad 100644
+--- a/firmware/controller/MOVEMENT_LOG.md
++++ b/firmware/controller/MOVEMENT_LOG.md
+@@ -1,6 +1,6 @@
+ # 板载轻量运动日志 · 0.8.3
+ 
+-上电完成外围初始化后自动启动，不依赖浏览器或地面站。PSRAM 环形缓存 6000 条运动状态（仅舵机实际输出期间记录，50 Hz，约覆盖最近 120 秒运动时间），停机后样本不会按时间过期，只有后续运动覆盖环形槽位才淘汰最旧样本；最多 512 条操作事件按 30 分钟过期，满容量提前覆盖。断电、复位、OTA 重启会清空，需留存时导出到电脑。
++上电完成外围初始化后自动启动，不依赖浏览器或地面站。PSRAM 环形缓存 8000 条运动状态（仅步态运动输出期间记录，50 Hz，约覆盖最近 160 秒运动时间），可完整容纳本轮 120 秒定深。放置等待和结束后的 2 秒归中不写运动样本，阶段变化由操作事件记录。停机后样本不会按时间过期，只有后续运动覆盖环形槽位才淘汰最旧样本；最多 512 条操作事件按 30 分钟过期，满容量提前覆盖。断电、复位、OTA 重启会清空，需留存时导出到电脑。
+ 
+ 状态包含主板开机毫秒、会话与参数修订、姿态、角速度、原始角速度、IMU 样本年龄与周期、深度原始值/滤波值/样本年龄、深度拒绝计数、锁定航向/航向误差、控制修正、五路 PWM 指令、五路电流、供电电压、相位、频率、启动渐入、目标/预测 wrench、分配残差、横滚制动预测、控制 tick/漏拍计数和 12 维步态参数。无效/过期样本输出 null；停止 PWM 时不再写样本。50 Hz 足以复盘 0.5～1.5 Hz 的运动波形，但仍不是 200 Hz PWM 全采样；`pwm_us` 表示指令脉宽，不是舵机角度反馈。原有高频 IMU 录制继续保留。
+ 
+diff --git a/firmware/controller/include/pool_trial_sequence.h b/firmware/controller/include/pool_trial_sequence.h
+index aee5f62..8ff4f20 100644
+--- a/firmware/controller/include/pool_trial_sequence.h
++++ b/firmware/controller/include/pool_trial_sequence.h
+@@ -47,7 +47,7 @@ typedef struct {
+ #define POOL_TRIAL_PLACEMENT_WAIT_S 20.0f
+ #define POOL_TRIAL_CENTER_MS 2000u
+ #define POOL_TRIAL_ARM_TIMEOUT_US 180000000ULL
+-#define POOL_TRIAL_DEFAULT_HOLD_S 40.0f
++#define POOL_TRIAL_DEFAULT_HOLD_S 60.0f
+ #define POOL_TRIAL_DEPTH_HOLD_S 10.0f
+ #define POOL_TRIAL_FORWARD_S 40.0f
+ #define POOL_TRIAL_FORWARD_LEVELS 2u
+@@ -88,7 +88,7 @@ static inline bool pool_trial_begin(pool_trial_sequence_t *s, uint8_t trial_id,
+ {
+     if (!s || trial_id < 1 || trial_id > 4 || !isfinite(hold_s) ||
+         !isfinite(travel_m) || !isfinite(speed_mps) || !isfinite(accel_mps2) ||
+-        hold_s < 1.0f || hold_s > 60.0f || travel_m < 0.05f || travel_m > 0.50f ||
++        hold_s < 1.0f || hold_s > 120.0f || travel_m < 0.05f || travel_m > 0.50f ||
+         speed_mps < 0.005f || speed_mps > 0.05f || accel_mps2 < 0.002f || accel_mps2 > 0.04f)
+         return false;
+     *s = (pool_trial_sequence_t){
+diff --git a/firmware/controller/include/unified_control.h b/firmware/controller/include/unified_control.h
+index c1ebaae..58a4aea 100644
+--- a/firmware/controller/include/unified_control.h
++++ b/firmware/controller/include/unified_control.h
+@@ -20,7 +20,7 @@ typedef struct {
+     float q[UQ_COUNT],angles_deg[4],wrench[6],target[5],residual[5],phase;
+     float goal[UQ_COUNT],range[5],ramp,roll_arm_speed_mps,roll_stop_deg;
+     float depth_integral_force,yaw_integral_moment,attitude_integral[2];
+-    float filtered_yaw_rate_dps;
++    float filtered_yaw_rate_dps,hover_yaw_feedback;
+     float trim_deg[2],up[3],heading[3],accumulator,last_dt;
+     unsigned flags,allocation_evaluations,allocations;
+     unified_estimator_t estimator;
+@@ -168,6 +168,17 @@ static inline float unified_roll_demand(unified_state_t *s,const motion_config_t
+                         -torque,torque);
+ }
+ 
++static inline float unified_hover_yaw_feedback(unified_state_t *s,float error_deg)
++{
++    float error=remainderf(error_deg,360.0f);
++    /* Keep the chosen turn within five degrees of the antipode. At larger
++     * errors retain full correction instead of sin(error) fading to zero. */
++    if(fabsf(error)>175.0f && error*s->hover_yaw_feedback<0)
++        error=copysignf(fabsf(error),s->hover_yaw_feedback);
++    s->hover_yaw_feedback=sinf(unified_clip(error,-90.0f,90.0f)*.01745329252f);
++    return s->hover_yaw_feedback;
++}
++
+ static inline bool unified_update(unified_state_t *s,const motion_config_t *c,float dt,bool imu_valid,
+                                     const float rpy[3],const float rate[3],float yaw_error,
+                                     bool depth_valid,float depth_error,float depth_rate,
+@@ -247,9 +258,8 @@ static inline bool unified_update(unified_state_t *s,const motion_config_t *c,fl
+         } else p.target[2]=c->unified_net_weight_n;
+         bool hover=unified_hover_hold(c);
+         float yaw_rad=yaw_error*.01745329252f;
+-        /* The circular error is continuous across the +/-180 degree wrap.
+-         * Suppress stroke-frequency gyro ripple in the hover damping term. */
+-        float yaw_feedback=hover?sinf(yaw_rad):yaw_rad;
++        /* Suppress stroke-frequency gyro ripple in the hover damping term. */
++        float yaw_feedback=hover?unified_hover_yaw_feedback(s,yaw_error):yaw_rad;
+         float yaw_rate=hover?s->filtered_yaw_rate_dps:rate[2];
+         if(s->ramp>=1)s->yaw_integral_moment=unified_integral(s->yaw_integral_moment,
+             c->unified_yaw_ki*yaw_feedback*update_dt,s->residual[3],.0002f,unwind,.002f);
+diff --git a/firmware/controller/main/motion_http.c b/firmware/controller/main/motion_http.c
+index 977f911..4c3f7ec 100644
+--- a/firmware/controller/main/motion_http.c
++++ b/firmware/controller/main/motion_http.c
+@@ -85,6 +85,7 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
+     static const char *trial_states[]={"idle","waiting_placement","running","complete","failed","cancelled","centering"};
+     static const char *trial_stages[]={"none","captured","hold_initial","descend","hold_low","ascend","hold_reference","forward","finished"};
+     cJSON_AddStringToObject(o,"pool_trial_state",trial_states[trial.sequence.state<=POOL_TRIAL_CENTERING?trial.sequence.state:POOL_TRIAL_FAILED]);
++    cJSON_AddNumberToObject(o,"pool_trial_default_hold_s",POOL_TRIAL_DEFAULT_HOLD_S);
+     cJSON_AddNumberToObject(o,"pool_trial_center_remaining_ms",
+         trial.sequence.state==POOL_TRIAL_CENTERING && group.deadline_ms>now?group.deadline_ms-now:0);
+     cJSON_AddStringToObject(o,"pool_trial_stage",trial_stages[trial.sequence.stage<=POOL_TRIAL_STAGE_FINISHED?trial.sequence.stage:POOL_TRIAL_STAGE_NONE]);
+diff --git a/firmware/controller/main/movement_log.c b/firmware/controller/main/movement_log.c
+index f9681bf..b6985eb 100644
+--- a/firmware/controller/main/movement_log.c
++++ b/firmware/controller/main/movement_log.c
+@@ -17,7 +17,7 @@
+ #define EVENT_WINDOW_MS 1800000ULL
+ #define SAMPLE_HZ 50u
+ #define SAMPLE_PERIOD_MS (1000u / SAMPLE_HZ)
+-#define SAMPLE_CAP 6000u
++#define SAMPLE_CAP 8000u
+ #define SAMPLE_WINDOW_MS ((uint64_t)SAMPLE_CAP * 1000u / SAMPLE_HZ)
+ #define EVENT_CAP 512u
+ typedef struct {
+@@ -172,7 +172,7 @@ esp_err_t movement_log_start(void) {
+     s_samples=heap_caps_calloc(SAMPLE_CAP,sizeof(*s_samples),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+     s_events=heap_caps_calloc(EVENT_CAP,sizeof(*s_events),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+     if(!s_samples||!s_events){free(s_samples);free(s_events);s_samples=NULL;s_events=NULL;return ESP_ERR_NO_MEM;}
+-    movement_log_event("boot","6000 motion samples until overwritten; 30 min events; cleared on reboot",0);
++    movement_log_event("boot","8000 motion samples until overwritten; 30 min events; cleared on reboot",0);
+     /* Keep 50 Hz sampling off the servo/IMU/depth core. Optical sampling has a
+      * higher priority on this core and keeps precedence. */
+     if(xTaskCreatePinnedToCore(logger_task,"movement_log",8192,NULL,3,NULL,1)!=pdPASS){free(s_samples);free(s_events);s_samples=NULL;s_events=NULL;return ESP_ERR_NO_MEM;}
+diff --git a/firmware/controller/tests/test_control_algorithms.c b/firmware/controller/tests/test_control_algorithms.c
+index 1e8f04c..64504e7 100644
+--- a/firmware/controller/tests/test_control_algorithms.c
++++ b/firmware/controller/tests/test_control_algorithms.c
+@@ -57,8 +57,10 @@ static void test_pool_trial_sequence(void)
+     pool_trial_sequence_t timing={0};
+     assert(pool_trial_begin(&timing,1,1000000,POOL_TRIAL_DEFAULT_HOLD_S,.30f,.03f,.015f));
+     timing.state=POOL_TRIAL_RUNNING;timing.stage=POOL_TRIAL_STAGE_HOLD_HIGH;timing.stage_start_us=2000000;
+-    assert(!pool_trial_hold_done(&timing,41999999));
+-    assert(pool_trial_hold_done(&timing,42000000));
++    uint64_t hold_end=timing.stage_start_us+(uint64_t)(POOL_TRIAL_DEFAULT_HOLD_S*1000000.0f);
++    assert(!pool_trial_hold_done(&timing,hold_end-1));
++    assert(pool_trial_hold_done(&timing,hold_end));
++    assert(!pool_trial_begin(&timing,1,1000000,120.001f,.30f,.03f,.015f));
+     assert(pool_trial_begin(&timing,2,1000000,POOL_TRIAL_DEFAULT_HOLD_S,.30f,.03f,.015f));
+     timing.state=POOL_TRIAL_RUNNING;timing.stage=POOL_TRIAL_STAGE_HOLD_INITIAL;timing.stage_start_us=2000000;
+     assert(!pool_trial_hold_done(&timing,11999999));
+diff --git a/firmware/controller/tests/test_movement_log.c b/firmware/controller/tests/test_movement_log.c
+index 5f7f783..4fb18cb 100644
+--- a/firmware/controller/tests/test_movement_log.c
++++ b/firmware/controller/tests/test_movement_log.c
+@@ -115,7 +115,9 @@ int main(void){
+     assert(cJSON_GetObjectItem(row,"flags")->valuedouble==128);
+     cJSON *meta=read_page("kind=samples&limit=1");
+     assert(cJSON_GetObjectItem(meta,"sample_hz")->valuedouble==50);
+-    assert(cJSON_GetObjectItem(meta,"window_s")->valuedouble==120);
++    assert(cJSON_GetObjectItem(meta,"window_s")->valuedouble==160);
++    assert(cJSON_GetObjectItem(meta,"capacity")->valuedouble==8000);
++    assert(SAMPLE_CAP >= SAMPLE_HZ * (120 + 2));
+     assert(!strcmp(cJSON_GetObjectItem(meta,"sample_retention")->valuestring,"until_overwritten_or_reboot"));
+     assert(strstr(cJSON_GetObjectItem(meta,"storage")->valuestring,"volatile"));
+     assert(!strcmp(cJSON_GetObjectItem(meta,"attitude_mode")->valuestring,"soft_last_priority"));
+diff --git a/firmware/controller/tests/test_servo_group_runtime.c b/firmware/controller/tests/test_servo_group_runtime.c
+index 7cc2e41..005f40e 100644
+--- a/firmware/controller/tests/test_servo_group_runtime.c
++++ b/firmware/controller/tests/test_servo_group_runtime.c
+@@ -117,7 +117,8 @@ static void test_pool_center(void)
+         fresh(1);assert(servo_pool_trial_start(1,&c,NULL)==ESP_OK);
+         fresh(20000);test_depth.sample_time_ms=test_nav.updated_ms=test_now;tick();
+         assert(s_motion.active&&s_pool_trial.sequence.state==POOL_TRIAL_RUNNING);
+-        for(unsigned i=1;i<8000;i++) {
++        unsigned hold_ticks=(unsigned)lroundf(POOL_TRIAL_DEFAULT_HOLD_S*200.0f);
++        for(unsigned i=1;i<hold_ticks;i++) {
+             fresh(5);test_depth.sample_time_ms=test_nav.updated_ms=test_now;tick();
+             assert(s_motion.active&&s_state.enabled);
+         }
+diff --git a/firmware/controller/tests/test_unified_control.c b/firmware/controller/tests/test_unified_control.c
+index 12d3ab6..7b0f617 100644
+--- a/firmware/controller/tests/test_unified_control.c
++++ b/firmware/controller/tests/test_unified_control.c
+@@ -200,6 +200,72 @@ static void heading_hold_path(void)
+         m.target_yaw_deg,m.yaw_error_deg,m.unified.target[3],m.unified.flags);
+ }
+ 
++static void hover_heading_hold_checks(void)
++{
++    motion_config_t c=motion_defaults();c.controller_id=3;c.stabilize=c.depth_hold=true;
++    c.unified_adaptation=false;c.unified_frequency_max_hz=1.5f;
++    c.unified_depth_kp=.8f;c.unified_depth_ki=.03f;c.unified_depth_kd=1.5f;
++    c.unified_net_weight_n=.09f;
++    c.unified_yaw_kp=.0014f;c.unified_yaw_ki=0;c.unified_yaw_kd=.0015f;
++    assert(unified_hover_hold(&c));
++    const float errors[]={-180,-179,-120,-90,-30,0,30,90,120,179,180};
++    for(unsigned i=0;i<sizeof errors/sizeof *errors;i++) {
++        unified_state_t s={0};
++        float feedback=unified_hover_yaw_feedback(&s,errors[i]);
++        assert(fabsf(feedback)<=1 && feedback*errors[i]>=0);
++        if(fabsf(errors[i])>=90)assert(fabsf(feedback)>.999f);
++        if(fabsf(errors[i])<=90)
++            assert(fabsf(feedback-sinf(errors[i]*.01745329252f))<1e-6f);
++    }
++    unified_state_t wrap={0};
++    assert(unified_hover_yaw_feedback(&wrap,179)>.999f);
++    assert(unified_hover_yaw_feedback(&wrap,-179)>.999f);
++    assert(unified_hover_yaw_feedback(&wrap,-174)<-.999f);
++    assert(unified_hover_yaw_feedback(&wrap,179)<-.999f);
++    assert(unified_hover_yaw_feedback(&wrap,174)>.999f);
++    unified_reset(&wrap,&c);assert(wrap.hover_yaw_feedback==0);
++    assert(unified_hover_yaw_feedback(&wrap,-180)<-.999f);
++    assert(unified_hover_yaw_feedback(&wrap,360)==0);
++
++    const float rpy[3]={0},zero_rate[3]={0};
++    for(int sign=-1;sign<=1;sign+=2) {
++        unified_state_t s={0};
++        for(unsigned n=0;n<400;n++)
++            assert(unified_update(&s,&c,.005f,true,rpy,zero_rate,sign*179,true,0,0,0,0));
++        assert(fabsf(s.target[3]-sign*c.unified_yaw_kp)<1e-6f);
++        assert(sign*s.wrench[5]>.0002f);
++        assert(fabsf(s.q[U_B]-40)<.01f && fabsf(s.q[U_DA])<1e-5f);
++        printf("hover heading error=%d target=%g predicted yaw=%g residual=%g\n",
++            sign*179,s.target[3],s.wrench[5],s.residual[3]);
++    }
++    for(int sign=-1;sign<=1;sign+=2) {
++        unified_state_t s={0};float rate[3]={0,0,sign*30};
++        for(unsigned n=0;n<400;n++)
++            assert(unified_update(&s,&c,.005f,true,rpy,rate,0,true,0,0,0,0));
++        assert(sign*s.target[3]<0);
++        assert(fabsf(s.target[3]+sign*c.unified_yaw_kd*30*.01745329252f)<3e-6f);
++    }
++    unified_state_t ripple={0};
++    for(unsigned n=0;n<400;n++) {
++        float rate[3]={0,0,n%2?50:-50};
++        assert(unified_update(&ripple,&c,.005f,true,rpy,rate,0,true,0,0,0,0));
++    }
++    assert(fabsf(ripple.filtered_yaw_rate_dps)<1);
++    assert(fabsf(ripple.target[3])<.00003f);
++
++    /* The real motion path captures heading once and retains it after a turn. */
++    const float start=42*.01745329252f,turned=12*.01745329252f;
++    double q[4]={cosf(start*.5f),0,0,sinf(start*.5f)},gyro[3]={0};
++    motion_snapshot_t m;motion_begin(&m,&c,1000,1);m.depth_valid=true;
++    m.depth_m=m.depth_target_m=1;
++    assert(motion_advance(&m,1005,true,q,gyro));
++    assert(m.heading_valid && fabsf(m.target_yaw_deg-42)<.01f);
++    q[0]=cosf(turned*.5f);q[3]=sinf(turned*.5f);
++    for(unsigned n=2;n<=100;n++)assert(motion_advance(&m,1000+5*n,true,q,gyro));
++    assert(fabsf(m.target_yaw_deg-42)<.01f && fabsf(m.yaw_error_deg-30)<.01f);
++    assert(m.unified.target[3]>.00069f && m.unified.target[3]<.00071f);
++}
++
+ static void depth_attitude_closed_loop(void)
+ {
+     motion_config_t c=motion_defaults();c.stabilize=c.depth_hold=true;c.unified_adaptation=false;
+@@ -257,7 +323,7 @@ int main(void)
+     setvbuf(stdout,NULL,_IONBF,0);
+     clock_t start=clock();model_and_motion();allocator_checks();integral_and_depth_filter_checks();
+     priority_envelope_and_roll_checks();startup_ramp_checks();live_depth_path();heading_hold_path();
+-    depth_attitude_closed_loop();estimator_checks();
+-    printf("PASS unified model, depth outlier filter, saturation-safe integral, R66 envelope, soft-attitude priority, forward allocation, startup ramp, heading hold, depth closed loop, estimator observability; %.3fs host CPU\n",(double)(clock()-start)/CLOCKS_PER_SEC);
++    hover_heading_hold_checks();depth_attitude_closed_loop();estimator_checks();
++    printf("PASS unified model, depth outlier filter, saturation-safe integral, R66 envelope, soft-attitude priority, forward allocation, startup ramp, heading hold, hover yaw direction and damping, antipode hysteresis, depth closed loop, estimator observability; %.3fs host CPU\n",(double)(clock()-start)/CLOCKS_PER_SEC);
+     return 0;
+ }

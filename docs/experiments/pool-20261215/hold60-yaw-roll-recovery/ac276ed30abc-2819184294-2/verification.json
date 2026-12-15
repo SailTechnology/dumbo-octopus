@@ -1,0 +1,12 @@
+{
+  "device": "ac276ed30abc",
+  "boot": 2819184294,
+  "session": 2,
+  "samples": 3000,
+  "first": 194,
+  "last": 3193,
+  "span_ms": 59980,
+  "max_interval_ms": 20,
+  "wrapped": false,
+  "sha256": "c5c205480b86104f8765002c13adae2c10eb864e4f0a523b335e548be5eb3847"
+}

@@ -1,0 +1,128 @@
+diff --git a/firmware/controller/CMakeLists.txt b/firmware/controller/CMakeLists.txt
+index d417b77..953f327 100644
+--- a/firmware/controller/CMakeLists.txt
++++ b/firmware/controller/CMakeLists.txt
+@@ -1,8 +1,8 @@
+ cmake_minimum_required(VERSION 3.16)
+-set(PROJECT_VER "1.2.0-unified")
++set(PROJECT_VER "1.2.1-hold120")
+ if(SDKCONFIG MATCHES "n8r8$")
+     set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.n8r8.defaults")
+-    set(PROJECT_VER "1.2.0-unified-n8r8")
++    set(PROJECT_VER "1.2.1-hold120-n8r8")
+     add_compile_definitions(BOARD_PROFILE_N8R8=1)
+     if(DUMBO_OTA_RECOVERY_FROM_105)
+         # The misbuilt 1.0.5 receiver rejects the N8R8 version suffix.
+diff --git a/firmware/controller/MOVEMENT_LOG.md b/firmware/controller/MOVEMENT_LOG.md
+index 35b135e..8f3d4ad 100644
+--- a/firmware/controller/MOVEMENT_LOG.md
++++ b/firmware/controller/MOVEMENT_LOG.md
+@@ -1,6 +1,6 @@
+ # 板载轻量运动日志 · 0.8.3
+ 
+-上电完成外围初始化后自动启动，不依赖浏览器或地面站。PSRAM 环形缓存 6000 条运动状态（仅舵机实际输出期间记录，50 Hz，约覆盖最近 120 秒运动时间），停机后样本不会按时间过期，只有后续运动覆盖环形槽位才淘汰最旧样本；最多 512 条操作事件按 30 分钟过期，满容量提前覆盖。断电、复位、OTA 重启会清空，需留存时导出到电脑。
++上电完成外围初始化后自动启动，不依赖浏览器或地面站。PSRAM 环形缓存 8000 条运动状态（仅步态运动输出期间记录，50 Hz，约覆盖最近 160 秒运动时间），可完整容纳本轮 120 秒定深。放置等待和结束后的 2 秒归中不写运动样本，阶段变化由操作事件记录。停机后样本不会按时间过期，只有后续运动覆盖环形槽位才淘汰最旧样本；最多 512 条操作事件按 30 分钟过期，满容量提前覆盖。断电、复位、OTA 重启会清空，需留存时导出到电脑。
+ 
+ 状态包含主板开机毫秒、会话与参数修订、姿态、角速度、原始角速度、IMU 样本年龄与周期、深度原始值/滤波值/样本年龄、深度拒绝计数、锁定航向/航向误差、控制修正、五路 PWM 指令、五路电流、供电电压、相位、频率、启动渐入、目标/预测 wrench、分配残差、横滚制动预测、控制 tick/漏拍计数和 12 维步态参数。无效/过期样本输出 null；停止 PWM 时不再写样本。50 Hz 足以复盘 0.5～1.5 Hz 的运动波形，但仍不是 200 Hz PWM 全采样；`pwm_us` 表示指令脉宽，不是舵机角度反馈。原有高频 IMU 录制继续保留。
+ 
+diff --git a/firmware/controller/include/pool_trial_sequence.h b/firmware/controller/include/pool_trial_sequence.h
+index aee5f62..f3d455e 100644
+--- a/firmware/controller/include/pool_trial_sequence.h
++++ b/firmware/controller/include/pool_trial_sequence.h
+@@ -47,7 +47,7 @@ typedef struct {
+ #define POOL_TRIAL_PLACEMENT_WAIT_S 20.0f
+ #define POOL_TRIAL_CENTER_MS 2000u
+ #define POOL_TRIAL_ARM_TIMEOUT_US 180000000ULL
+-#define POOL_TRIAL_DEFAULT_HOLD_S 40.0f
++#define POOL_TRIAL_DEFAULT_HOLD_S 120.0f
+ #define POOL_TRIAL_DEPTH_HOLD_S 10.0f
+ #define POOL_TRIAL_FORWARD_S 40.0f
+ #define POOL_TRIAL_FORWARD_LEVELS 2u
+@@ -88,7 +88,7 @@ static inline bool pool_trial_begin(pool_trial_sequence_t *s, uint8_t trial_id,
+ {
+     if (!s || trial_id < 1 || trial_id > 4 || !isfinite(hold_s) ||
+         !isfinite(travel_m) || !isfinite(speed_mps) || !isfinite(accel_mps2) ||
+-        hold_s < 1.0f || hold_s > 60.0f || travel_m < 0.05f || travel_m > 0.50f ||
++        hold_s < 1.0f || hold_s > 120.0f || travel_m < 0.05f || travel_m > 0.50f ||
+         speed_mps < 0.005f || speed_mps > 0.05f || accel_mps2 < 0.002f || accel_mps2 > 0.04f)
+         return false;
+     *s = (pool_trial_sequence_t){
+diff --git a/firmware/controller/main/motion_http.c b/firmware/controller/main/motion_http.c
+index 977f911..4c3f7ec 100644
+--- a/firmware/controller/main/motion_http.c
++++ b/firmware/controller/main/motion_http.c
+@@ -85,6 +85,7 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
+     static const char *trial_states[]={"idle","waiting_placement","running","complete","failed","cancelled","centering"};
+     static const char *trial_stages[]={"none","captured","hold_initial","descend","hold_low","ascend","hold_reference","forward","finished"};
+     cJSON_AddStringToObject(o,"pool_trial_state",trial_states[trial.sequence.state<=POOL_TRIAL_CENTERING?trial.sequence.state:POOL_TRIAL_FAILED]);
++    cJSON_AddNumberToObject(o,"pool_trial_default_hold_s",POOL_TRIAL_DEFAULT_HOLD_S);
+     cJSON_AddNumberToObject(o,"pool_trial_center_remaining_ms",
+         trial.sequence.state==POOL_TRIAL_CENTERING && group.deadline_ms>now?group.deadline_ms-now:0);
+     cJSON_AddStringToObject(o,"pool_trial_stage",trial_stages[trial.sequence.stage<=POOL_TRIAL_STAGE_FINISHED?trial.sequence.stage:POOL_TRIAL_STAGE_NONE]);
+diff --git a/firmware/controller/main/movement_log.c b/firmware/controller/main/movement_log.c
+index f9681bf..b6985eb 100644
+--- a/firmware/controller/main/movement_log.c
++++ b/firmware/controller/main/movement_log.c
+@@ -17,7 +17,7 @@
+ #define EVENT_WINDOW_MS 1800000ULL
+ #define SAMPLE_HZ 50u
+ #define SAMPLE_PERIOD_MS (1000u / SAMPLE_HZ)
+-#define SAMPLE_CAP 6000u
++#define SAMPLE_CAP 8000u
+ #define SAMPLE_WINDOW_MS ((uint64_t)SAMPLE_CAP * 1000u / SAMPLE_HZ)
+ #define EVENT_CAP 512u
+ typedef struct {
+@@ -172,7 +172,7 @@ esp_err_t movement_log_start(void) {
+     s_samples=heap_caps_calloc(SAMPLE_CAP,sizeof(*s_samples),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+     s_events=heap_caps_calloc(EVENT_CAP,sizeof(*s_events),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+     if(!s_samples||!s_events){free(s_samples);free(s_events);s_samples=NULL;s_events=NULL;return ESP_ERR_NO_MEM;}
+-    movement_log_event("boot","6000 motion samples until overwritten; 30 min events; cleared on reboot",0);
++    movement_log_event("boot","8000 motion samples until overwritten; 30 min events; cleared on reboot",0);
+     /* Keep 50 Hz sampling off the servo/IMU/depth core. Optical sampling has a
+      * higher priority on this core and keeps precedence. */
+     if(xTaskCreatePinnedToCore(logger_task,"movement_log",8192,NULL,3,NULL,1)!=pdPASS){free(s_samples);free(s_events);s_samples=NULL;s_events=NULL;return ESP_ERR_NO_MEM;}
+diff --git a/firmware/controller/tests/test_control_algorithms.c b/firmware/controller/tests/test_control_algorithms.c
+index 1e8f04c..c6b519d 100644
+--- a/firmware/controller/tests/test_control_algorithms.c
++++ b/firmware/controller/tests/test_control_algorithms.c
+@@ -57,8 +57,9 @@ static void test_pool_trial_sequence(void)
+     pool_trial_sequence_t timing={0};
+     assert(pool_trial_begin(&timing,1,1000000,POOL_TRIAL_DEFAULT_HOLD_S,.30f,.03f,.015f));
+     timing.state=POOL_TRIAL_RUNNING;timing.stage=POOL_TRIAL_STAGE_HOLD_HIGH;timing.stage_start_us=2000000;
+-    assert(!pool_trial_hold_done(&timing,41999999));
+-    assert(pool_trial_hold_done(&timing,42000000));
++    assert(!pool_trial_hold_done(&timing,121999999));
++    assert(pool_trial_hold_done(&timing,122000000));
++    assert(!pool_trial_begin(&timing,1,1000000,120.001f,.30f,.03f,.015f));
+     assert(pool_trial_begin(&timing,2,1000000,POOL_TRIAL_DEFAULT_HOLD_S,.30f,.03f,.015f));
+     timing.state=POOL_TRIAL_RUNNING;timing.stage=POOL_TRIAL_STAGE_HOLD_INITIAL;timing.stage_start_us=2000000;
+     assert(!pool_trial_hold_done(&timing,11999999));
+diff --git a/firmware/controller/tests/test_movement_log.c b/firmware/controller/tests/test_movement_log.c
+index 5f7f783..4fb18cb 100644
+--- a/firmware/controller/tests/test_movement_log.c
++++ b/firmware/controller/tests/test_movement_log.c
+@@ -115,7 +115,9 @@ int main(void){
+     assert(cJSON_GetObjectItem(row,"flags")->valuedouble==128);
+     cJSON *meta=read_page("kind=samples&limit=1");
+     assert(cJSON_GetObjectItem(meta,"sample_hz")->valuedouble==50);
+-    assert(cJSON_GetObjectItem(meta,"window_s")->valuedouble==120);
++    assert(cJSON_GetObjectItem(meta,"window_s")->valuedouble==160);
++    assert(cJSON_GetObjectItem(meta,"capacity")->valuedouble==8000);
++    assert(SAMPLE_CAP >= SAMPLE_HZ * (120 + 2));
+     assert(!strcmp(cJSON_GetObjectItem(meta,"sample_retention")->valuestring,"until_overwritten_or_reboot"));
+     assert(strstr(cJSON_GetObjectItem(meta,"storage")->valuestring,"volatile"));
+     assert(!strcmp(cJSON_GetObjectItem(meta,"attitude_mode")->valuestring,"soft_last_priority"));
+diff --git a/firmware/controller/tests/test_servo_group_runtime.c b/firmware/controller/tests/test_servo_group_runtime.c
+index 7cc2e41..005f40e 100644
+--- a/firmware/controller/tests/test_servo_group_runtime.c
++++ b/firmware/controller/tests/test_servo_group_runtime.c
+@@ -117,7 +117,8 @@ static void test_pool_center(void)
+         fresh(1);assert(servo_pool_trial_start(1,&c,NULL)==ESP_OK);
+         fresh(20000);test_depth.sample_time_ms=test_nav.updated_ms=test_now;tick();
+         assert(s_motion.active&&s_pool_trial.sequence.state==POOL_TRIAL_RUNNING);
+-        for(unsigned i=1;i<8000;i++) {
++        unsigned hold_ticks=(unsigned)lroundf(POOL_TRIAL_DEFAULT_HOLD_S*200.0f);
++        for(unsigned i=1;i<hold_ticks;i++) {
+             fresh(5);test_depth.sample_time_ms=test_nav.updated_ms=test_now;tick();
+             assert(s_motion.active&&s_state.enabled);
+         }
