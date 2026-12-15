@@ -94,6 +94,17 @@ class UnifiedTests(unittest.TestCase):
         status,_=self.post('/gcs/api/servos/write',{'servo':4,'parameters':{'neutral':2056},'snapshot_id':r['snapshot_id']})
         self.assertEqual(status,409)
 
+    def test_live_hold_start_keeps_unchanged_snapshot_valid_for_write(self):
+        r=self.read()
+        status,s=self.post('/gcs/api/servos/live',{'servo':4,'action':'start'})
+        self.assertEqual(status,200,s)
+        status,_=self.post('/gcs/api/servos/live',{'servo':4,'action':'stop','id':s['id']})
+        self.assertEqual(status,200)
+        status,w=self.post('/gcs/api/servos/write',{'servo':4,'parameters':{'neutral':2056},'snapshot_id':r['snapshot_id']})
+        self.assertEqual(status,200,w)
+        self.assertTrue(w['verified'])
+        self.assertEqual(w['snapshot']['parameters']['neutral'],2056)
+
     def test_connect_both_has_no_mutation_and_no_second_collector(self):
         with patch.object(app.Monitor,'run'),patch.object(app.Monitor,'run_aux'),patch.object(app.Monitor,'run_codes'),patch('fusion_runtime.FusionRuntime.run'):
             status,r=self.post('/gcs/api/connect',{'source':'live','url':'http://127.0.0.2','device_id':self.device.identity,

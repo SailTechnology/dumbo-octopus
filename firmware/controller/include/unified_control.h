@@ -20,7 +20,7 @@ typedef struct {
     float q[UQ_COUNT],angles_deg[4],wrench[6],target[5],residual[5],phase;
     float goal[UQ_COUNT],range[5],ramp,roll_arm_speed_mps,roll_stop_deg;
     float depth_integral_force,yaw_integral_moment,attitude_integral[2];
-    float filtered_yaw_rate_dps;
+    float filtered_yaw_rate_dps,hover_yaw_feedback;
     float trim_deg[2],up[3],heading[3],accumulator,last_dt;
     unsigned flags,allocation_evaluations,allocations;
     unified_estimator_t estimator;
@@ -168,6 +168,26 @@ static inline float unified_roll_demand(unified_state_t *s,const motion_config_t
                         -torque,torque);
 }
 
+static inline float unified_hover_yaw_feedback(unified_state_t *s,float error_deg)
+{
+    float error=remainderf(error_deg,360.0f);
+    /* Keep the chosen turn within five degrees of the antipode. At larger
+     * errors retain full correction instead of sin(error) fading to zero. */
+    if(fabsf(error)>175.0f && error*s->hover_yaw_feedback<0)
+        error=copysignf(fabsf(error),s->hover_yaw_feedback);
+    s->hover_yaw_feedback=sinf(unified_clip(error,-90.0f,90.0f)*.01745329252f);
+    return s->hover_yaw_feedback;
+}
+
+static inline float unified_heading_rate_dps(const float rpy[3],const float rate[3])
+{
+    const float rad=.01745329252f;
+    /* Euler heading rate includes body pitch rate when rolled. Bound the
+     * denominator where a near-vertical heading becomes ill-conditioned. */
+    return (sinf(rpy[0]*rad)*rate[1]+cosf(rpy[0]*rad)*rate[2])/
+        fmaxf(.25f,cosf(rpy[1]*rad));
+}
+
 static inline bool unified_update(unified_state_t *s,const motion_config_t *c,float dt,bool imu_valid,
                                     const float rpy[3],const float rate[3],float yaw_error,
                                     bool depth_valid,float depth_error,float depth_rate,
@@ -181,7 +201,8 @@ static inline bool unified_update(unified_state_t *s,const motion_config_t *c,fl
     }
     if(!imu_valid){s->flags|=U_IMU_HELD;unified_estimator_sample(s,c,dt,rate,depth_rate,false);return true;}
     unified_axes(rpy,s->up,s->heading);
-    s->filtered_yaw_rate_dps+=dt/(.25f+dt)*(rate[2]-s->filtered_yaw_rate_dps);
+    s->filtered_yaw_rate_dps+=dt/(.25f+dt)*
+        (unified_heading_rate_dps(rpy,rate)-s->filtered_yaw_rate_dps);
     if(s->depth_held)depth_rate=0;
     float omega=rate[0]*.01745329252f;
     s->roll_arm_speed_mps=omega*UNIFIED_FIN_ARM_M;
@@ -247,9 +268,8 @@ static inline bool unified_update(unified_state_t *s,const motion_config_t *c,fl
         } else p.target[2]=c->unified_net_weight_n;
         bool hover=unified_hover_hold(c);
         float yaw_rad=yaw_error*.01745329252f;
-        /* The circular error is continuous across the +/-180 degree wrap.
-         * Suppress stroke-frequency gyro ripple in the hover damping term. */
-        float yaw_feedback=hover?sinf(yaw_rad):yaw_rad;
+        /* Suppress stroke-frequency gyro ripple in the hover damping term. */
+        float yaw_feedback=hover?unified_hover_yaw_feedback(s,yaw_error):yaw_rad;
         float yaw_rate=hover?s->filtered_yaw_rate_dps:rate[2];
         if(s->ramp>=1)s->yaw_integral_moment=unified_integral(s->yaw_integral_moment,
             c->unified_yaw_ki*yaw_feedback*update_dt,s->residual[3],.0002f,unwind,.002f);

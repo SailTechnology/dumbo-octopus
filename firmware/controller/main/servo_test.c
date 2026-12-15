@@ -779,7 +779,7 @@ static void servo_task(void *argument)
                     unsigned level=pool_trial_forward_level(elapsed);
                     /* Frequency remains a shared allocator variable; the test
                      * levels specify the requested heading force directly. */
-                    s_motion.config.forward_force_n=s_pool_trial.forward_force_n[level];
+                    s_motion.config.forward_force_n=pool_trial_forward_model_force(s_pool_trial.forward_force_n[level]);
                 }
             }
             if(s_pool_trial.sequence.state==POOL_TRIAL_FAILED) {

@@ -115,10 +115,15 @@ int main(void){
     assert(cJSON_GetObjectItem(row,"flags")->valuedouble==128);
     cJSON *meta=read_page("kind=samples&limit=1");
     assert(cJSON_GetObjectItem(meta,"sample_hz")->valuedouble==50);
-    assert(cJSON_GetObjectItem(meta,"window_s")->valuedouble==120);
+    assert(cJSON_GetObjectItem(meta,"window_s")->valuedouble==160);
+    assert(cJSON_GetObjectItem(meta,"capacity")->valuedouble==8000);
+    assert(SAMPLE_CAP >= SAMPLE_HZ * (120 + 2));
     assert(!strcmp(cJSON_GetObjectItem(meta,"sample_retention")->valuestring,"until_overwritten_or_reboot"));
     assert(strstr(cJSON_GetObjectItem(meta,"storage")->valuestring,"volatile"));
     assert(!strcmp(cJSON_GetObjectItem(meta,"attitude_mode")->valuestring,"soft_last_priority"));
+    assert(!strcmp(cJSON_GetObjectItem(meta,"yaw_model_id")->valuestring,UNIFIED_YAW_MODEL_ID));
+    assert(cJSON_IsFalse(cJSON_GetObjectItem(meta,"yaw_moment_measured")));
+    assert(cJSON_GetObjectItem(meta,"yaw_roll_bias_limit_deg")->valuedouble==12);
     assert(!strcmp(cJSON_GetObjectItem(meta,"pwm_semantics")->valuestring,"commanded_pulse_us_not_measured_angle"));
     cJSON_Delete(meta);
     cJSON_Delete(o);

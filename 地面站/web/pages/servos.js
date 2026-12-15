@@ -61,20 +61,38 @@ drafts[selected]=structuredClone(r.parameters);
 draw();
 await backups();
 });
- bind(root,'write',async()=>{const r=snapshots[selected],d=drafts[selected];
-if(!r?.valid)throw Error('请先读取当前舵机');
-const changes=Object.fromEntries(Object.entries(d).filter(([k,v])=>v!==r.parameters[k]));
-if(!Object.keys(changes).length)throw Error('没有待写入修改');
-if(!confirm(`确认写入 S${selected} EEPROM？写入前会备份并校验。`))throw Error('已取消写入');
+ bind(root,'write',async()=>{const servo=selected,baseline=snapshots[servo],draft=drafts[servo];
+if(!baseline?.valid)throw Error('请先读取当前舵机');
+if(!draft)throw Error('请先读取当前舵机');
+const edits=Object.entries(draft).filter(([key,value])=>value!==baseline.parameters[key]);
+if(!edits.length)throw Error('没有待写入修改');
+if(!confirm(`确认写入 S${servo} EEPROM？写入前会备份并校验。`))return;
 if(heldSession){await sender.cancelAndDrain();
 await api('/gcs/api/servos/live',{action:'stop',servo:heldSession.servo,id:heldSession.id});
 heldSession=null;
-}const out=await api('/gcs/api/servos/write',{servo:selected,parameters:changes,snapshot_id:r.snapshot_id});
-snapshots[selected]=out.snapshot;
-drafts[selected]=structuredClone(out.snapshot.parameters);
+}
+// 实时保持启动时会重新读取舵机，旧页面快照随之失效；写入前必须重新读回并核对基线。
+const fresh=await api('/gcs/api/servos/read',{servo,action:'block'});
+if(!fresh.valid)throw Error('写入前读取不完整，草稿已保留');
+if(fresh.servo!==servo||fresh.device_id!==baseline.device_id)throw Error('舵机连接已变化，请重新读取后再编辑');
+const changes={};
+for(const [key,value] of edits){
+if(fresh.parameters[key]===value)continue;
+if(fresh.parameters[key]!==baseline.parameters[key]){
+const label=ws.fields?.[key]?.[0]||key;
+throw Error(`${label}已在舵机上更改，请重新读取并核对后再保存`);
+}
+changes[key]=value;
+}
+const needsWrite=Object.keys(changes).length>0;
+const snapshot=needsWrite
+?(await api('/gcs/api/servos/write',{servo,parameters:changes,snapshot_id:fresh.snapshot_id})).snapshot
+:fresh;
+snapshots[servo]=snapshot;
+drafts[servo]=structuredClone(snapshot.parameters);
 draw();
 await backups();
-notify('写入与读回完成');
+notify(needsWrite?'写入与读回完成':'舵机已是目标参数，读回一致');
 });
  bind(root,'restore',async()=>{const name=root.querySelector('#backups').value;
 if(!name)throw Error('请选择备份');

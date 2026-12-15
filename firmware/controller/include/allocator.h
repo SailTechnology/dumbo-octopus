@@ -72,7 +72,7 @@ static inline void unified_problem(unified_allocation_problem_t *p,const motion_
             /* The pool log showed prolonged full differential warp during
              * heading drift. Bound asymmetry and keep the seeded stroke phase. */
             p->low[U_DW]=-.10f;p->high[U_DW]=.10f;
-            p->low[U_EQ]=-4;p->high[U_EQ]=4;
+            p->low[U_EQ]=-UNIFIED_YAW_ROLL_LIMIT_DEG;p->high[U_EQ]=UNIFIED_YAW_ROLL_LIMIT_DEG;
             p->low[U_RB]=-5;p->high[U_RB]=5;
             p->low[U_FB]=-3;p->high[U_FB]=3;
             p->low[U_AP]=-45;p->high[U_AP]=-15;
@@ -114,6 +114,7 @@ static inline unsigned unified_predict(unified_allocation_problem_t *p,const flo
     float z0=w[2];w[0]*=p->scale_f;w[1]*=p->scale_f;w[2]*=p->scale_z;
     w[3]+=(p->scale_z-1)*(-.00001926849f-.074f*q[U_DW])*z0;
     w[4]+=(p->scale_z-1)*.0046673123f*z0;
+    w[5]+=(p->scale_z-1)*unified_roll_yaw_arm(q[U_EQ])*z0;
     y[0]=w[3];y[1]=w[4];y[2]=0;y[3]=w[5];y[4]=0;
     for(unsigned j=0;j<3;j++){y[2]+=p->up[j]*w[j];y[4]+=p->heading[j]*w[j];}
     return flags;

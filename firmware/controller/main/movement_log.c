@@ -17,7 +17,7 @@
 #define EVENT_WINDOW_MS 1800000ULL
 #define SAMPLE_HZ 50u
 #define SAMPLE_PERIOD_MS (1000u / SAMPLE_HZ)
-#define SAMPLE_CAP 6000u
+#define SAMPLE_CAP 8000u
 #define SAMPLE_WINDOW_MS ((uint64_t)SAMPLE_CAP * 1000u / SAMPLE_HZ)
 #define EVENT_CAP 512u
 typedef struct {
@@ -172,7 +172,7 @@ esp_err_t movement_log_start(void) {
     s_samples=heap_caps_calloc(SAMPLE_CAP,sizeof(*s_samples),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     s_events=heap_caps_calloc(EVENT_CAP,sizeof(*s_events),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     if(!s_samples||!s_events){free(s_samples);free(s_events);s_samples=NULL;s_events=NULL;return ESP_ERR_NO_MEM;}
-    movement_log_event("boot","6000 motion samples until overwritten; 30 min events; cleared on reboot",0);
+    movement_log_event("boot","8000 motion samples until overwritten; 30 min events; cleared on reboot",0);
     /* Keep 50 Hz sampling off the servo/IMU/depth core. Optical sampling has a
      * higher priority on this core and keeps precedence. */
     if(xTaskCreatePinnedToCore(logger_task,"movement_log",8192,NULL,3,NULL,1)!=pdPASS){free(s_samples);free(s_events);s_samples=NULL;s_events=NULL;return ESP_ERR_NO_MEM;}
@@ -202,6 +202,9 @@ static esp_err_t log_get(httpd_req_t *req) {
     cJSON_AddStringToObject(o,"pwm_semantics","commanded_pulse_us_not_measured_angle");
     cJSON_AddStringToObject(o,"attitude_mode","soft_last_priority");
     cJSON_AddStringToObject(o,"model_reference_id",R66_REFERENCE_ID);
+    cJSON_AddStringToObject(o,"yaw_model_id",UNIFIED_YAW_MODEL_ID);
+    cJSON_AddBoolToObject(o,"yaw_moment_measured",false);
+    cJSON_AddNumberToObject(o,"yaw_roll_bias_limit_deg",UNIFIED_YAW_ROLL_LIMIT_DEG);
     cJSON_AddStringToObject(o,"model_reference_sha256",R66_REFERENCE_SHA256);
     cJSON_AddStringToObject(o,"motion_source_sha256",R66_MOTION_SHA256);
     cJSON_AddStringToObject(o,"geometry_inventory_sha256",R66_GEOMETRY_SHA256);

@@ -51,6 +51,9 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON_AddStringToObject(o,"waveform",s.config.controller_id==3?"r66_archive_combined_v1":s.config.waveform_id?"asymmetric_triangle_v1":"sine_quadrature_v1");
     cJSON_AddBoolToObject(o,"unified_active",s.active && s.config.stabilize && s.config.controller_id==3);
     cJSON_AddStringToObject(o,"model_reference_id",R66_REFERENCE_ID);
+    cJSON_AddStringToObject(o,"yaw_model_id",UNIFIED_YAW_MODEL_ID);
+    cJSON_AddBoolToObject(o,"yaw_moment_measured",false);
+    cJSON_AddNumberToObject(o,"yaw_roll_bias_limit_deg",UNIFIED_YAW_ROLL_LIMIT_DEG);
     cJSON_AddStringToObject(o,"model_reference_sha256",R66_REFERENCE_SHA256);
     cJSON_AddStringToObject(o,"geometry_inventory_sha256",R66_GEOMETRY_SHA256);
     cJSON_AddStringToObject(o,"motion_source_sha256",R66_MOTION_SHA256);
@@ -85,6 +88,10 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     static const char *trial_states[]={"idle","waiting_placement","running","complete","failed","cancelled","centering"};
     static const char *trial_stages[]={"none","captured","hold_initial","descend","hold_low","ascend","hold_reference","forward","finished"};
     cJSON_AddStringToObject(o,"pool_trial_state",trial_states[trial.sequence.state<=POOL_TRIAL_CENTERING?trial.sequence.state:POOL_TRIAL_FAILED]);
+    cJSON_AddNumberToObject(o,"pool_trial_default_hold_s",POOL_TRIAL_DEFAULT_HOLD_S);
+    cJSON_AddNumberToObject(o,"pool_trial_forward_duration_s",POOL_TRIAL_FORWARD_S);
+    cJSON_AddNumberToObject(o,"pool_trial_forward_level_duration_s",POOL_TRIAL_FORWARD_LEVEL_DURATION_US/1000000.0);
+    cJSON_AddNumberToObject(o,"pool_trial_forward_model_sign",POOL_TRIAL_FORWARD_MODEL_SIGN);
     cJSON_AddNumberToObject(o,"pool_trial_center_remaining_ms",
         trial.sequence.state==POOL_TRIAL_CENTERING && group.deadline_ms>now?group.deadline_ms-now:0);
     cJSON_AddStringToObject(o,"pool_trial_stage",trial_stages[trial.sequence.stage<=POOL_TRIAL_STAGE_FINISHED?trial.sequence.stage:POOL_TRIAL_STAGE_NONE]);

@@ -176,6 +176,12 @@ class BridgeTests(unittest.TestCase):
         with self.assertRaises(BridgeError) as ctx:self.bridge.write({'neutral':2056},s['snapshot_id'])
         self.assertEqual(ctx.exception.code,'snapshot_changed')
         self.assertFalse(any(p=='/api/ptk-write' for p,_ in self.device.calls))
+    def test_unchanged_read_keeps_snapshot_but_external_change_replaces_it(self):
+        first=self.bridge.read();again=self.bridge.read()
+        self.assertEqual(again['snapshot_id'],first['snapshot_id'])
+        self.device.frame=patch_frame(ORIGINAL,{'damping':13})[0]
+        changed=self.bridge.read()
+        self.assertNotEqual(changed['snapshot_id'],first['snapshot_id'])
     def test_unknown_channels_fields_types_and_ranges_rejected(self):
         for bad in (0,3,5,True):
             with self.assertRaises(BridgeError):self.bridge.read(bad)

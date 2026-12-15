@@ -175,7 +175,15 @@ class PtkBridge:
             tx=bytes.fromhex(s['tx_hex']);rx=bytes.fromhex(s['rx_hex'])
             if tx!=codec.BLOCK_READ_REQUEST or rx not in (raw,tx+raw):
                 raise BridgeError('invalid_response','收到回显、残帧或额外数据',p)
-            self.snapshot={'snapshot_id':uuid.uuid4().hex,'time':now(),'source':'live','valid':True,
+            # Keep the reviewed snapshot id while the physical parameter block
+            # is unchanged. Internal reads (for example a live-hold start)
+            # must not invalidate the baseline shown to the operator.
+            previous=self.snapshot
+            same=(isinstance(previous,dict) and previous.get('device_id')==self.device_id and
+                  previous.get('servo')==self.servo and previous.get('gpio')==self.gpio and
+                  canonical(bytes.fromhex(previous['raw_frame']))==canonical(raw))
+            snapshot_id=previous['snapshot_id'] if same else uuid.uuid4().hex
+            self.snapshot={'snapshot_id':snapshot_id,'time':now(),'source':'live','valid':True,
                 'device_id':self.device_id,'servo':self.servo,'gpio':self.gpio,'url':self.url,'version':status.get('version'),
                 'raw_frame':raw.hex(' '),'parameters':codec.decode_block(raw)['parameters'],'response':p}
             return copy.deepcopy(self.snapshot)

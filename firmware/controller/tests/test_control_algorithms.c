@@ -7,9 +7,12 @@
 static void test_pool_trial_sequence(void)
 {
     assert(pool_trial_forward_level(0)==0);
-    assert(pool_trial_forward_level(19999999ULL)==0);
-    assert(pool_trial_forward_level(20000000ULL)==1);
-    assert(pool_trial_forward_level(39999999ULL)==1);
+    assert(pool_trial_forward_level(29999999ULL)==0);
+    assert(pool_trial_forward_level(30000000ULL)==1);
+    assert(pool_trial_forward_level(59999999ULL)==1);
+    assert(fabsf(pool_trial_forward_model_force(.12f)+.12f)<1e-6f);
+    assert(fabsf(pool_trial_forward_model_force(.27f)+.27f)<1e-6f);
+    assert(pool_trial_forward_model_force(0)==0);
     assert(fabsf(pool_trial_depth_limit_m(1)-.10f)<1e-6f);
     assert(fabsf(pool_trial_depth_limit_m(2)-.40f)<1e-6f);
     assert(fabsf(pool_trial_depth_limit_m(3)-.10f)<1e-6f);
@@ -57,16 +60,18 @@ static void test_pool_trial_sequence(void)
     pool_trial_sequence_t timing={0};
     assert(pool_trial_begin(&timing,1,1000000,POOL_TRIAL_DEFAULT_HOLD_S,.30f,.03f,.015f));
     timing.state=POOL_TRIAL_RUNNING;timing.stage=POOL_TRIAL_STAGE_HOLD_HIGH;timing.stage_start_us=2000000;
-    assert(!pool_trial_hold_done(&timing,41999999));
-    assert(pool_trial_hold_done(&timing,42000000));
+    uint64_t hold_end=timing.stage_start_us+(uint64_t)(POOL_TRIAL_DEFAULT_HOLD_S*1000000.0f);
+    assert(!pool_trial_hold_done(&timing,hold_end-1));
+    assert(pool_trial_hold_done(&timing,hold_end));
+    assert(!pool_trial_begin(&timing,1,1000000,120.001f,.30f,.03f,.015f));
     assert(pool_trial_begin(&timing,2,1000000,POOL_TRIAL_DEFAULT_HOLD_S,.30f,.03f,.015f));
     timing.state=POOL_TRIAL_RUNNING;timing.stage=POOL_TRIAL_STAGE_HOLD_INITIAL;timing.stage_start_us=2000000;
     assert(!pool_trial_hold_done(&timing,11999999));
     assert(pool_trial_hold_done(&timing,12000000));
     assert(pool_trial_begin(&timing,3,1000000,POOL_TRIAL_DEFAULT_HOLD_S,.30f,.03f,.015f));
     timing.state=POOL_TRIAL_RUNNING;timing.stage=POOL_TRIAL_STAGE_FORWARD;timing.stage_start_us=2000000;
-    assert(!pool_trial_hold_done(&timing,41999999));
-    assert(pool_trial_hold_done(&timing,42000000));
+    assert(!pool_trial_hold_done(&timing,61999999));
+    assert(pool_trial_hold_done(&timing,62000000));
     assert(pool_trial_begin(&timing,4,1000000,POOL_TRIAL_DEFAULT_HOLD_S,.30f,.03f,.015f));
     timing.state=POOL_TRIAL_RUNNING;timing.stage=POOL_TRIAL_STAGE_HOLD_INITIAL;timing.stage_start_us=2000000;
     assert(!pool_trial_hold_done(&timing,6999999));

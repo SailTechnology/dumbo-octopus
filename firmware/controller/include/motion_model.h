@@ -5,6 +5,9 @@
 #include "r66_model_data.h"
 
 #define UQ_COUNT 12
+#define UNIFIED_YAW_MODEL_ID "r66-dw-proxy-roll-geometry-20261215"
+#define UNIFIED_YAW_ROLL_LIMIT_DEG 12.0f
+#define UNIFIED_YAW_ROLL_ARM_M .0887629f
 /* f, common warp, B retime, differential warp, A retime, equal A bias,
  * mirrored A bias, mirrored B bias, A amplitude, A phase, B amplitude,
  * differential A amplitude. Angles are mechanical degrees. */
@@ -13,8 +16,13 @@ enum { U_MODEL_EXTRAPOLATED=1u, U_ALLOCATION_HELD=2u, U_ATTITUDE_RESIDUAL=4u,
        U_DEPTH_RESIDUAL=8u, U_YAW_RESIDUAL=16u, U_FORWARD_RESIDUAL=32u,
        U_ESTIMATOR_UNEXCITED=64u, U_PWM_CLIPPED=128u, U_IMU_HELD=256u,
        U_DEPTH_HELD=512u, U_FORCE_LIMITED=1024u, U_STARTING=2048u,
-       U_ROLL_BRAKING=4096u, U_ROLL_FLOW=8192u };
+       U_ROLL_BRAKING=4096u, U_ROLL_FLOW=8192u, U_YAW_GEOMETRY_PRIOR=16384u };
 static inline float unified_clip(float x,float lo,float hi) { return fminf(hi,fmaxf(lo,x)); }
+static inline float unified_roll_yaw_arm(float bias_deg)
+{
+    return UNIFIED_YAW_ROLL_ARM_M*tanf(unified_clip(bias_deg,
+        -UNIFIED_YAW_ROLL_LIMIT_DEG,UNIFIED_YAW_ROLL_LIMIT_DEG)*.01745329252f);
+}
 static inline void r66_line(const float *k,const float (*v)[3],unsigned n,float x,float out[3])
 {
     unsigned i=0;
@@ -66,10 +74,13 @@ static inline unsigned unified_model(const float q[UQ_COUNT],unsigned mode,float
     out[3]=arm[1]*out[2]-arm[2]*out[1];
     out[4]=arm[2]*out[0]-arm[0]*out[2]+.25f*q[U_AR]/.15f*fabsf(out[2])*.0345083922f;
     out[5]=arm[0]*out[1]-arm[1]*out[0]+q[U_F]*q[U_F]*q[U_DW]*(mode?.01240503f:.01117935f)*bscale;
+    /* Opposite CAD roll axes turn equal joint bias into opposite fore/aft
+     * thrust. This symmetric force split is an unmeasured pool-test prior. */
+    out[5]+=unified_roll_yaw_arm(q[U_EQ])*out[2];
     /* The left/right force split provides a roll moment through the measured
      * amplitude increment and the CAD 88.76 mm lever arm. */
     out[3]+=.0887629f*.5f*(ar[2]-al[2])*.001f*q[U_F]*q[U_F]*bscale;
-    unsigned flags=0;
+    unsigned flags=U_YAW_GEOMETRY_PRIOR;
     if(q[U_F]<.75f || q[U_F]>1.5f || fabsf(q[U_W])>.45f || fabsf(q[U_DW])>.30f ||
        fabsf(q[U_AR])>.15f || fabsf(q[U_BR])>.15f || fabsf(q[U_EQ])>12 ||
        fabsf(q[U_RB])>15 || fabsf(q[U_FB])>8 || q[U_A]-fabsf(q[U_DA])<30 ||

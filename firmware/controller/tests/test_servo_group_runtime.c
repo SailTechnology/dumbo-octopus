@@ -117,7 +117,8 @@ static void test_pool_center(void)
         fresh(1);assert(servo_pool_trial_start(1,&c,NULL)==ESP_OK);
         fresh(20000);test_depth.sample_time_ms=test_nav.updated_ms=test_now;tick();
         assert(s_motion.active&&s_pool_trial.sequence.state==POOL_TRIAL_RUNNING);
-        for(unsigned i=1;i<8000;i++) {
+        unsigned hold_ticks=(unsigned)lroundf(POOL_TRIAL_DEFAULT_HOLD_S*200.0f);
+        for(unsigned i=1;i<hold_ticks;i++) {
             fresh(5);test_depth.sample_time_ms=test_nav.updated_ms=test_now;tick();
             assert(s_motion.active&&s_state.enabled);
         }
@@ -151,6 +152,36 @@ static void test_pool_center(void)
     puts("PASS pool neutral 2 s, blocked takeover, stop/overcurrent/low-cell/write failure");
 }
 static void start(void) {fresh(1);assert(servo_group_command(true,center,1500)==ESP_OK);}
+
+static void test_pool_forward(void)
+{
+    motion_config_t c=motion_defaults();
+    c.controller_id=3;c.stabilize=c.depth_hold=c.autonomous=true;
+    test_nav.sensor_ready=true;test_nav.samples=1;test_nav.driver_error=ESP_OK;
+    test_nav.attitude_quaternion[0]=1;
+    test_depth_override=true;test_depth.valid=test_depth.zeroed=true;
+    test_depth.depth_m=1;test_depth.age_ms=0;
+    const float forces[2]={.12f,.27f};
+    fresh(1);assert(servo_pool_trial_start(3,&c,forces)==ESP_OK);
+    const unsigned intervals[]={20000,29995,5,29995,5,2000};
+    for(unsigned i=0;i<6;i++) {
+        unsigned step=i==0?20000:5;
+        for(unsigned elapsed=0;elapsed<intervals[i];elapsed+=step) {
+            fresh(step);test_depth.sample_time_ms=test_nav.updated_ms=test_now;tick();
+        }
+        if(i<4) {
+            assert(s_motion.active&&s_pool_trial.sequence.state==POOL_TRIAL_RUNNING);
+            assert(fabsf(s_motion.config.forward_force_n+(i<2?.12f:.27f))<1e-6f);
+            assert(s_motion.config.yaw_rate_dps==0);
+        }else if(i==4) {
+            assert(!s_motion.active&&s_state.enabled&&s_pool_trial.sequence.state==POOL_TRIAL_CENTERING);
+        }else {
+            all_stopped();assert(s_pool_trial.sequence.state==POOL_TRIAL_COMPLETE);
+        }
+    }
+    test_depth_override=false;memset(&test_nav,0,sizeof(test_nav));
+    puts("PASS forward trial 30+30 s, empirical direction, neutral 2 s, PWM stop");
+}
 
 static void test_depth_outlier_runtime(void)
 {
@@ -361,6 +392,7 @@ int main(void)
     pool_trial_cancel(&s_pool_trial.sequence);servo_test_stop("manual_stop");all_stopped();
     test_depth_outlier_runtime();
     test_pool_center();
+    test_pool_forward();
     fresh(1);assert(servo_test_command_channel(0,true,1500,0)==ESP_OK);
     assert(duties[s_channels[0]]==(1500U*16384U+2500U)/5000U);
     servo_test_stop("manual_stop");all_stopped();
