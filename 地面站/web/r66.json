@@ -1,0 +1,220 @@
+{
+  "reference": "geometric_center_v1",
+  "reference_sha256": "bc0776bfa7cc9f8187e1ddb3b5a8b1ba69b5c9920017d4b7ff29164b02f87797",
+  "surface_sha256": "c5c9cdedcc65e2bbf3567c8b71163bfa8c75304b269748635b929299047d1613",
+  "geometry_inventory_sha256": "d2d8f100b31bc9a9defaffcaff4fd83fd51affb8120003a59a506c7238119117",
+  "body_sha256": "7c77225fb701b769b45927859e3183d5e6057c605e366a575ac4302ae0a3680b",
+  "units": "mm",
+  "joints": {
+    "A1": {
+      "origin": [
+        0.0,
+        -33.8,
+        1.7799983
+      ],
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "parent": "base"
+    },
+    "B1": {
+      "origin": [
+        -0.0,
+        -42.9,
+        -15.6200017
+      ],
+      "axis": [
+        -0.0,
+        -0.0,
+        1.0
+      ],
+      "parent": "A1"
+    },
+    "A2": {
+      "origin": [
+        0.0,
+        33.8,
+        1.7799983
+      ],
+      "axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "parent": "base"
+    },
+    "B2": {
+      "origin": [
+        -0.0,
+        42.9,
+        -15.6200017
+      ],
+      "axis": [
+        0.0,
+        -0.0,
+        1.0
+      ],
+      "parent": "A2"
+    }
+  },
+  "tips": [
+    [
+      -0.00018,
+      -125.9,
+      15.00667
+    ],
+    [
+      0.00018,
+      125.9,
+      15.00667
+    ]
+  ],
+  "groups": [
+    {
+      "kind": "hub",
+      "joint": "A1",
+      "offset": 0,
+      "count": 6504
+    },
+    {
+      "kind": "hub",
+      "joint": "B1",
+      "offset": 78048,
+      "count": 2682
+    },
+    {
+      "kind": "hub",
+      "joint": "B1",
+      "offset": 110232,
+      "count": 2604
+    },
+    {
+      "kind": "hub",
+      "joint": "A1",
+      "offset": 141480,
+      "count": 8304
+    },
+    {
+      "kind": "hub",
+      "joint": "B1",
+      "offset": 241128,
+      "count": 3348
+    },
+    {
+      "kind": "hub",
+      "joint": "B2",
+      "offset": 281304,
+      "count": 3348
+    },
+    {
+      "kind": "hub",
+      "joint": "A2",
+      "offset": 321480,
+      "count": 6504
+    },
+    {
+      "kind": "hub",
+      "joint": "A2",
+      "offset": 399528,
+      "count": 8304
+    },
+    {
+      "kind": "hub",
+      "joint": "B2",
+      "offset": 499176,
+      "count": 2682
+    },
+    {
+      "kind": "hub",
+      "joint": "B2",
+      "offset": 531360,
+      "count": 2604
+    },
+    {
+      "kind": "eye",
+      "joint": "base",
+      "offset": 562608,
+      "count": 2928
+    },
+    {
+      "kind": "frame",
+      "joint": "base",
+      "offset": 597744,
+      "count": 4020
+    },
+    {
+      "kind": "shell",
+      "joint": "base",
+      "offset": 645984,
+      "count": 61380
+    },
+    {
+      "kind": "servo",
+      "joint": "A1",
+      "offset": 1382544,
+      "count": 4518
+    },
+    {
+      "kind": "frame",
+      "joint": "base",
+      "offset": 1436760,
+      "count": 44394
+    },
+    {
+      "kind": "eye",
+      "joint": "base",
+      "offset": 1969488,
+      "count": 2928
+    },
+    {
+      "kind": "frame",
+      "joint": "base",
+      "offset": 2004624,
+      "count": 4020
+    },
+    {
+      "kind": "servo",
+      "joint": "A2",
+      "offset": 2052864,
+      "count": 4518
+    },
+    {
+      "kind": "hub",
+      "joint": "B1",
+      "offset": 2107080,
+      "count": 1584
+    },
+    {
+      "kind": "hub",
+      "joint": "B2",
+      "offset": 2126088,
+      "count": 1584
+    },
+    {
+      "kind": "fin",
+      "joint": "B1",
+      "offset": 2145096,
+      "count": 11436
+    },
+    {
+      "kind": "rim",
+      "joint": "B1",
+      "offset": 2282328,
+      "count": 242
+    },
+    {
+      "kind": "fin",
+      "joint": "B2",
+      "offset": 2285232,
+      "count": 11436
+    },
+    {
+      "kind": "rim",
+      "joint": "B2",
+      "offset": 2422464,
+      "count": 242
+    }
+  ]
+}

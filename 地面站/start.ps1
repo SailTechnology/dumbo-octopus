@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param([int]$Port = 8870, [switch]$NoBrowser, [switch]$Console, [switch]$Restart,
-    [ValidateSet('installation','parameters','overview','motion','servos','optical','navigation','logs','monitor','diagnostics','calibrate','beacons','fusion','layout','sensors','mission','simulation','records','settings','engineering')][string]$Page='overview')
+    [ValidateSet('installation','parameters','overview','motion','mapping','servos','optical','navigation','logs','monitor','diagnostics','calibrate','beacons','fusion','layout','sensors','mission','simulation','records','settings','engineering')][string]$Page='overview')
 $ErrorActionPreference = 'Stop'
 $stationRoot = $PSScriptRoot
 if (-not (Test-Path -LiteralPath 'H:\')) { throw 'AI Workshop H: is unavailable.' }

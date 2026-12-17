@@ -8,7 +8,11 @@ import * as logs from './pages/logs.js';
 import * as installation from './pages/installation.js';
 import * as navigation from './pages/navigation.js';
 import * as force from './pages/force.js';
-const pages={motion,servos,optical,navigation,installation,logs,force},main=document.querySelector('#main');
+const mapping={async mount(root){
+  const page=await import('./pages/mapping.js');
+  if(root.isConnected)page.mount(root);
+}};
+const pages={motion,servos,optical,navigation,installation,logs,force,mapping},main=document.querySelector('#main');
 let generation=0;
 const top=mountTopbar(document.querySelector('#top'),navigate);
 async function renew(){try{await api('/gcs/api/view',{page:store.page});

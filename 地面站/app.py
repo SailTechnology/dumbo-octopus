@@ -113,6 +113,8 @@ class Application:
         self.view_page = None
         self.view_expires = 0.0
         self.board_session = None
+        self.mapping_busy = False
+        self.mapping_next = 0.0
         self.threads = []
         self.started = time.monotonic()
         self.optical_data = None if Path(data).resolve() == (ROOT/'data').resolve() else Path(data)/'optical'
@@ -472,6 +474,42 @@ class Application:
             if self.board.get('device_id') != self.device_id or time.monotonic()-self.board_at >= 2.5:
                 raise RuntimeError('主板状态过期或身份改变，请等待重新连接')
             return self.server.monitor.url
+
+    def mapping_snapshot(self):
+        """Read one complete response without merging compact1 or changing control state."""
+        keys = ('device_id', 'boot_id', 'session_id', 'parameter_revision', 'active', 'pwm_enabled')
+        def binding():
+            self.require_live()
+            session = self.board_session
+            current = self.motion.snapshot()
+            if (not session or session.monitor is not self.server.monitor or not current.get('fresh')
+                    or current.get('device_id') != self.device_id or current.get('boot_id') != self.board.get('boot_id')
+                    or any(type(current.get(k)) is not int for k in keys[1:4])
+                    or any(type(current.get(k)) is not bool for k in keys[4:])):
+                raise RuntimeError('等待当前主板的运动遥测')
+            return session, tuple(current[k] for k in keys)
+
+        with self.lock:
+            session, identity = binding()
+            now = time.monotonic()
+            if self.mapping_busy or now < self.mapping_next:
+                raise RuntimeError('正在读取控制器输出')
+            self.mapping_busy, self.mapping_next = True, now + .2
+        try:
+            # Low-priority GET. Never hold the control/transition locks over I/O.
+            data = session.request('/api/motion')
+            with self.lock:
+                latest_ms = self.motion.observed.get('server_ms')
+                if (binding() != (session, identity) or not isinstance(data, dict)
+                        or data.get('protocol') != 'dumbo_motion_v1'
+                        or any(type(data.get(k)) is not type(v) or data[k] != v for k, v in zip(keys, identity))
+                        or type(data.get('server_ms')) is not int or time.monotonic() - now >= 1.5
+                        or type(latest_ms) is not int or data['server_ms'] < latest_ms - 1500):
+                    raise RuntimeError('控制器状态已变化，等待新快照')
+            return data
+        finally:
+            with self.lock:
+                self.mapping_busy = False
 
     def bound_stop_url(self):
         """停止可使用过期遥测，但只能指向当前绑定的主板。"""
@@ -854,6 +892,13 @@ class Handler(OpticalHandler):
                 return self.respond(app.installation.snapshot())
             if parsed.path == '/gcs/api/motion':
                 return self.respond({'motion': app.motion.snapshot(), 'draft': app.motion.draft})
+            if parsed.path == '/gcs/api/mapping':
+                host = self.headers.get('Host')
+                if (host not in (f'127.0.0.1:{self.server.server_port}', f'localhost:{self.server.server_port}')
+                        or self.headers.get('Origin', f'http://{host}') != f'http://{host}'
+                        or self.headers.get('Sec-Fetch-Site', 'same-origin') not in ('same-origin', 'none')):
+                    return self.respond({'error':'只允许本机同源读取'}, status=403)
+                return self.respond(app.mapping_snapshot())
             if parsed.path == '/gcs/api/state':
                 return self.respond(app.state())
             if parsed.path == '/gcs/api/navigation':
@@ -914,7 +959,7 @@ class Handler(OpticalHandler):
                 return self.respond(body, 'text/csv; charset=utf-8' if csv else 'application/x-ndjson; charset=utf-8',
                                     headers={'Content-Disposition': f'attachment; filename="{name}"'})
             return super().do_GET()
-        except (ValueError, OSError, RuntimeError, KeyError) as error:
+        except (ValueError, OSError, RuntimeError, KeyError, http.client.HTTPException) as error:
             return self.respond({'error': str(error)}, status=409)
 
     def do_POST(self):
@@ -974,7 +1019,7 @@ class Handler(OpticalHandler):
                 raise ValueError('请求必须为 JSON 对象')
             if self.path == '/gcs/api/view':
                 page = body.get('page')
-                if page not in ('optical', 'navigation', 'motion', 'servos', 'installation', 'logs', 'force'):
+                if page not in ('optical', 'navigation', 'motion', 'servos', 'installation', 'logs', 'force', 'mapping'):
                     raise ValueError('未知页面')
                 with app.lock:
                     app.view_page = page
@@ -1162,7 +1207,7 @@ def main():
     parser.add_argument('--data', type=Path)
     parser.add_argument('--no-browser', action='store_true')
     parser.add_argument('--restart', action='store_true')
-    parser.add_argument('--page', choices=('installation','parameters','overview','motion','servos','optical','navigation','force','logs','monitor','diagnostics','calibrate','beacons','fusion','layout','sensors','mission','simulation','records','settings','engineering'), default='overview')
+    parser.add_argument('--page', choices=('installation','parameters','overview','motion','mapping','servos','optical','navigation','force','logs','monitor','diagnostics','calibrate','beacons','fusion','layout','sensors','mission','simulation','records','settings','engineering'), default='overview')
     parser.add_argument('--fusion-config', type=Path)
     parser.add_argument('--no-discovery', action='store_true',help='本地预览不自动搜索或连接硬件')
     args = parser.parse_args()
