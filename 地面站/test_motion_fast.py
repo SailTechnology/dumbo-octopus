@@ -72,6 +72,7 @@ class FastMotionTests(unittest.TestCase):
                   parameter_revision=5,prior_session=0)
         self.state.update(active=False,pwm_enabled=False,water_protocol='r66_wrist_k4b',water_rest_ms=9950,
                           water_direct_id=15,water_pressure_hz=10,water_pressure_measured_hz=9.95,
+                          water_direct_mode='r66_fixed_heading_60s_v1',water_direct_duration_s=60,
                           water_clearance_sha256=WATER_CLEARANCE,water_max_hz=1.5,
                           parameter_revision=5,pool_trial_state='idle',session_id=0,
                           water_battery_ready=True,depth_sensor_valid=True)
@@ -98,6 +99,7 @@ class FastMotionTests(unittest.TestCase):
                   parameter_revision=1,prior_session=0)
         self.state.update(active=False,pwm_enabled=False,water_protocol='r66_wrist_k4b',water_rest_ms=9900,
                           water_task_version=1,water_direct_id=15,water_pressure_hz=10,water_pressure_measured_hz=7.99,
+                          water_direct_mode='r66_fixed_heading_60s_v1',water_direct_duration_s=60,
                           water_clearance_sha256=WATER_CLEARANCE,water_max_hz=1.5,parameter_revision=1,
                           pool_trial_state='idle',session_id=0,water_battery_ready=True,depth_sensor_valid=True)
         self.link.save=lambda _:self.fail('task must not write draft')

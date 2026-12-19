@@ -13,6 +13,12 @@ const legacy='r66_wrist_k3';
 export const versions={[protocol]:'K4B',[recoveryGuard]:'K4R',[support]:'K4S',[yawGuard]:'K4Y',[trim]:'K4T',[guarded]:'K4G',r66_wrist_k4:'K4',[legacy]:'K3'};
 const withRecovery=[protocol,recoveryGuard];
 const withYawGuard=[...withRecovery,support,yawGuard];
+const waterTrials=[10,11,12,13,14,15];
+const headingTrial=trial=>trial===13||trial===15;
+// water_direct_response(): nominal 1 Hz yaw rate from the K4B lift prior, not measured.
+const fixedGain=7.4*.75*1.9222938;
+// r66_water.h warning flags; compact live telemetry may omit allocation_flags.
+export const waterWarning={depth:262144,heave:524288,course:1048576,weak:2097152,roll:4194304,pitch:8388608,rate:16777216};
 export function probeReason(reason,mask,trial,pitchOnly=false){
   if(reason!==11&&reason!==12)return reasons[reason]||'状态异常';
   if(!Number.isInteger(mask)||mask<1||mask>(trial===14?63:31))return '基线或支撑不稳，缺少有效分项';
@@ -321,16 +327,14 @@ function analyze(run,poolTrials,version){
   if(trial===12){
     checkExcitation(rows,start,center,run.id%2?-1:1,cycles);
   }
-  if(trial===15){
-    check(version===protocol&&(task||(wrist===2&&weight===70&&out.w4_extra_um===680))&&
-      envelope.source==='0'&&Number(envelope.anchor)===0&&Number(envelope.ref_hz)===0&&
-      rows.every(r=>r.water_anchor_dps===0&&r.water_gain_dps===0&&r.water_updates===0&&
-        r.yaw_response_dps===15&&r.yaw_autotrim===false&&r.yaw_lost===false),
-      '直启设置或锁航反馈不符');
-    out.direct={first_observed_s:(rows[0].uptime_ms-start)/1000,scale_dps:15};
-  }else if(trial===13){
-    const last=rows.at(-1);
-    check(inRange(last.water_anchor_dps,6,60)&&near(last.water_anchor_dps,Number(envelope.anchor),.01)&&
+  if(headingTrial(trial)){
+    const last=rows.at(-1),fixed=trial===15;
+    if(fixed){
+      check(event(run,'motion_load').adapt==='0'&&envelope.source==='0'&&envelope.ref_hz==='0'&&
+        envelope.anchor==='0'&&Number(envelope.lag)===.4&&near(last.water_gain_dps,fixedGain)&&
+        samples.every(r=>r.water_anchor_dps===0&&r.water_updates===0&&r.water_gain_dps===last.water_gain_dps),
+        '固定参数锁航的来源、增益或更新记录异常');
+    }else check(inRange(last.water_anchor_dps,6,60)&&near(last.water_anchor_dps,Number(envelope.anchor),.01)&&
       rows.every((r,i)=>r.water_anchor_dps===last.water_anchor_dps&&inRange(r.water_gain_dps,6,60)&&
         Number.isInteger(r.water_updates)&&r.water_updates>=(i?rows[i-1].water_updates:0)),'锁航锚点或更新记录无效');
     const enabled=rows.findIndex(r=>r.yaw_response_dps!==undefined);
