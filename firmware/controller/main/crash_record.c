@@ -1,4 +1,5 @@
 #include "crash_record.h"
+#include "navigation.h"
 #include "crash_record_state.h"
 #include "esp_attr.h"
 #include "esp_app_desc.h"
@@ -6,6 +7,7 @@
 #include "esp_memory_utils.h"
 #include "esp_private/panic_internal.h"
 #include "esp_system.h"
+#include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "xtensa/xtensa_context.h"
@@ -69,10 +71,21 @@ static esp_err_t crash_get(httpd_req_t *req)
 {
     cJSON *o = cJSON_CreateObject();
     if (!o) return httpd_resp_send_500(req);
+    char id[13];navigation_device_id(id);
+    cJSON_AddStringToObject(o, "device_id", id);
+    cJSON_AddNumberToObject(o, "boot_id", navigation_board_boot_id());
     cJSON_AddNumberToObject(o, "schema", CRASH_RECORD_VERSION);
     cJSON_AddBoolToObject(o, "available", previous_valid);
     cJSON_AddStringToObject(o, "storage", "rtc_last_panic_volatile_on_power_loss");
     cJSON_AddNumberToObject(o, "http_stack_min_free_bytes", uxTaskGetStackHighWaterMark(NULL));
+    cJSON_AddNumberToObject(o, "internal_largest_block_bytes",
+        heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
+    const char *const workers[]={"servo_test","control_cmd","movement_log"};
+    cJSON *stacks=cJSON_AddObjectToObject(o,"stack_min_free_bytes");
+    for(unsigned i=0;i<sizeof(workers)/sizeof(workers[0]);i++){
+        TaskHandle_t task=xTaskGetHandle(workers[i]);
+        if(task)cJSON_AddNumberToObject(stacks,workers[i],uxTaskGetStackHighWaterMark(task));
+    }
     if (previous_valid) {
         cJSON_AddNumberToObject(o, "core", previous.core);
         cJSON_AddNumberToObject(o, "exception", previous.exception);

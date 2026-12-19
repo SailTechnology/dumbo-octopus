@@ -6,7 +6,7 @@
 #include "motion_control.h"
 
 enum { R66_GAIN=1, R66_LOAD=2, R66_BALANCE=4, R66_BIAS=8, R66_ALL=15 };
-enum { R66_WARM=1, R66_HELD=2, R66_TILT=4, R66_LIMIT=8, R66_CONFLICT=16 };
+enum { R66_WARM=1, R66_HELD=2, R66_PITCH=4, R66_LIMIT=8, R66_CONFLICT=16 };
 
 typedef struct {
     float time, held_time, drive, moment, speed, err, projected[3], mx, my;
@@ -126,7 +126,7 @@ static inline void r66_launch_sample(r66_adapt_t *a,motion_snapshot_t *m)
     a->start_depth[a->start_count]=a->start_z-lag*a->start_v;
     a->start_scale[a->start_count++]=a->start_position-lag*a->start_response;
     if(a->start_count<10 || b->count!=10 || m->unified.ramp<1 ||
-       fabsf(m->body_rpy_deg[0])>15 || fabsf(m->body_rpy_deg[1])>15)return;
+       fabsf(m->body_rpy_deg[1])>15)return;
     float mean=0,xy=0,xx=0;
     for(unsigned i=0;i<10;i++)mean+=b->stamp[i]*.1f;
     for(unsigned i=0;i<10;i++){
@@ -158,8 +158,8 @@ static inline void r66_learn_load(r66_adapt_t *a,motion_snapshot_t *m,float forc
     if(stamp-a->last_stamp>.18f)a->n=0;
     a->last_stamp=stamp;
     r66_launch_sample(a,m);
-    if(b->count<10 || s->ramp<1 || (a->blocks&(R66_TILT|R66_CONFLICT)) ||
-       fabsf(m->body_rpy_deg[0])>18 || fabsf(m->body_rpy_deg[1])>18){a->n=0;return;}
+    if(b->count<10 || s->ramp<1 || (a->blocks&(R66_PITCH|R66_CONFLICT)) ||
+       fabsf(m->body_rpy_deg[1])>18){a->n=0;return;}
     unsigned i=a->head;
     a->lift[i]=force;a->v[i]=b->vz;a->t[i]=stamp;
     a->head=(i+1)%16;
@@ -222,7 +222,6 @@ static inline void r66_complete_beat(r66_adapt_t *a,motion_snapshot_t *m)
     float from_yaw=remainderf(m->body_rpy_deg[2]-a->yaw0,360)/T;
     a->yaw0=m->body_rpy_deg[2];
     bool bad=T<.75f || T>1.32f || fabsf(from_yaw-rate)>5;
-    if(p->projected[2]/T<.966f)p->blocked|=R66_TILT;
     /* Isolated rejected pressure samples do not corrupt the IMU integral.
      * Only act on an accepted frame; never reuse rejected depth values. */
     if(m->unified.depth_held || p->held_time>.10f*T)p->blocked|=R66_HELD;
@@ -286,7 +285,7 @@ static inline bool r66_adapt_advance(r66_adapt_t *a,motion_snapshot_t *m,uint64_
     if(s->ramp<1)p->blocked|=R66_WARM;
     if(s->depth_held)p->held_time+=dt;
     if(!fresh || (s->flags&U_PWM_CLIPPED))p->blocked|=R66_HELD;
-    if(fabsf(m->body_rpy_deg[0])>20 || fabsf(m->body_rpy_deg[1])>20)p->blocked|=R66_TILT;
+    if(fabsf(m->body_rpy_deg[1])>20)p->blocked|=R66_PITCH;
     if(s->flags&U_FORCE_LIMITED)p->blocked|=R66_LIMIT;
     if(a->phase>s->phase)r66_complete_beat(a,m);
     a->phase=s->phase;

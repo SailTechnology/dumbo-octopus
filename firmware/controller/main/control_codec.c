@@ -35,13 +35,28 @@ static bool boolean(const cJSON *o,const char *key,bool *v)
     *v=cJSON_IsTrue(n);return true;
 }
 
+static bool decode_water_task(const cJSON *o,water_task_t *t)
+{
+    if(!cJSON_IsObject(o))return false;
+    unsigned count=0,expected=0;
+    const cJSON *item;
+    cJSON_ArrayForEach(item,o)++count;
+    double v;
+#define DECODE_TASK(k,lo,hi) if(!real(o,#k,&v))return false; t->k=(float)v; ++expected;
+    WATER_TASK_FIELDS(DECODE_TASK)
+#undef DECODE_TASK
+    t->enabled=true;
+    return count==expected && water_task_valid(t);
+}
+
 static bool decode(const char *route,const char *action,const cJSON *o,control_command_t *c)
 {
     if(!cJSON_IsObject(o)||!action)return false;
     if(!strcmp(action,"stop")){c->op=CONTROL_STOP;return true;}
     /* A misrouted wrist command must not become an unguarded legacy start. */
     if((strcmp(route,"/api/motion") || strcmp(action,"pool_trial_start")) &&
-       (cJSON_GetObjectItemCaseSensitive(o,"confirm_water") ||
+       (cJSON_GetObjectItemCaseSensitive(o,"water_task") ||
+        cJSON_GetObjectItemCaseSensitive(o,"confirm_water") ||
         cJSON_GetObjectItemCaseSensitive(o,"wrist") ||
         cJSON_GetObjectItemCaseSensitive(o,"w4_extra_um") ||
         cJSON_GetObjectItemCaseSensitive(o,"w4_extra_mm") ||
@@ -140,6 +155,8 @@ static bool decode(const char *route,const char *action,const cJSON *o,control_c
             c->args.pool_trial.trial_id=(uint8_t)trial_id;
             const cJSON *water=cJSON_GetObjectItemCaseSensitive(o,"confirm_water");
             const cJSON *proof=cJSON_GetObjectItemCaseSensitive(o,"clearance_sha256");
+            const cJSON *task=cJSON_GetObjectItemCaseSensitive(o,"water_task");
+            if(task && !water_profile(trial_id))return false;
             if(water_profile(trial_id)){
                 if(!cJSON_IsString(water) || strcmp(water->valuestring,WATER_PROTOCOL) ||
                    !cJSON_IsString(proof) || strcmp(proof->valuestring,WATER_CLEARANCE_SHA256))return false;
@@ -148,7 +165,7 @@ static bool decode(const char *route,const char *action,const cJSON *o,control_c
                     const char *k=item->string;
                     if(!k || cJSON_GetObjectItemCaseSensitive(o,k)!=item)return false;
                     if(strcmp(k,"trial_id") && strcmp(k,"confirm_water") && strcmp(k,"weight_mn") &&
-                       strcmp(k,"wrist") && strcmp(k,"w4_extra_um") &&
+                       strcmp(k,"wrist") && strcmp(k,"w4_extra_um") && strcmp(k,"water_task") &&
                        strcmp(k,"clearance_checked") && strcmp(k,"clearance_sha256") &&
                        strcmp(k,"parameter_revision") && strcmp(k,"prior_session") && strcmp(k,"boot_id") &&
                        strcmp(k,"device_id") && strcmp(k,"action"))return false;
@@ -158,10 +175,17 @@ static bool decode(const char *route,const char *action,const cJSON *o,control_c
                 if(c->args.pool_trial.wrist==WATER_OPEN){
                     if(!integer(o,"w4_extra_um",&c->args.pool_trial.w4_extra_um,WATER_W4_EXTRA_MAX_UM))return false;
                 }else if(cJSON_GetObjectItemCaseSensitive(o,"w4_extra_um"))return false;
-                return cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o,"clearance_checked")) &&
-                    water_clearance_valid(c->args.pool_trial.wrist,c->args.pool_trial.w4_extra_um) &&
-                    integer(o,"weight_mn",&c->args.pool_trial.weight_mn,95) &&
-                    c->args.pool_trial.weight_mn>=60 &&
+                const cJSON *checked=cJSON_GetObjectItemCaseSensitive(o,"clearance_checked");
+                if((task || trial_id==WATER_DIRECT) ? checked!=NULL : !cJSON_IsTrue(checked))return false;
+                if(!integer(o,"weight_mn",&c->args.pool_trial.weight_mn,task?150:95) ||
+                   c->args.pool_trial.weight_mn<(task?20u:60u))return false;
+                c->args.pool_trial.task=(water_task_t){0};
+                if(task && (!decode_water_task(task,&c->args.pool_trial.task) ||
+                    !water_task_allowed(&c->args.pool_trial.task,trial_id,c->args.pool_trial.wrist,
+                        c->args.pool_trial.weight_mn,c->args.pool_trial.w4_extra_um)))return false;
+                if(!task && trial_id==WATER_DIRECT && !water_direct_preset(c->args.pool_trial.wrist,
+                    c->args.pool_trial.weight_mn,c->args.pool_trial.w4_extra_um))return false;
+                return water_clearance_valid(c->args.pool_trial.wrist,c->args.pool_trial.w4_extra_um) &&
                     integer(o,"parameter_revision",&c->args.pool_trial.revision,UINT32_MAX) &&
                     integer(o,"prior_session",&c->args.pool_trial.session,UINT32_MAX);
             }

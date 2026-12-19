@@ -47,6 +47,15 @@ export function mountWaterReview(section,names){
       group.append(term,desc);metrics.append(group);
     }
     const t=r.depth_trace;
+    if(r.task){
+      const p=r.task;
+      metric('放置 / 运行',(p.wait_ms/1000)+' / '+p.run_s+' s');
+      metric('下限 / 起拍 / 上限',[p.min_hz,p.start_hz,p.max_hz].join(' / ')+' Hz');
+      metric('A / B 半幅',p.a_deg+'° / '+p.b_deg+'°');
+      metric('深度 PID',[p.depth_kp,p.depth_ki,p.depth_kd].join(' / '));
+      if(r.trial===15)metric('航向 PD · 限幅',p.yaw_kp+' / '+p.yaw_kd+' · '+p.yaw_pct+'%');
+      if(r.trial===11)metric('推进比例',p.forward_pct+'%');
+    }
     if(r.imu){
       const a=r.imu;
       metric('有效加速度样本',a.distinct+' / '+a.frames);
@@ -92,10 +101,15 @@ export function mountWaterReview(section,names){
       metric('上限附近帧',t.high_hz_pct.toFixed(1)+'%');
       metric('末 1 s 平均深差',z===null?'缺有效帧':Math.abs(z)<.005?'0.00 cm':
         (z>0?'深 ':'浅 ')+Math.abs(z).toFixed(2)+' cm');
-      if(!r.disturbance)metric('横滚或俯仰峰值',t.tilt_peak_deg===null?'缺有效帧':t.tilt_peak_deg.toFixed(1)+'°');
+      metric('横滚峰值',t.roll_peak_deg===null?'缺有效帧':t.roll_peak_deg.toFixed(1)+'°');
+      metric('俯仰峰值',t.pitch_peak_deg===null?'缺有效帧':t.pitch_peak_deg.toFixed(1)+'°');
     }
     if(r.error)return;
-    if(r.wrist===2)metric('板端额外侵入上界',r.w4_extra_um===null?'旧版未记录':(r.w4_extra_um/1000).toFixed(3)+' mm');
+    if(r.wrist===2)metric(r.direct?'额外侵入预算':'板端额外侵入上界',r.w4_extra_um===null?'旧版未记录':(r.w4_extra_um/1000).toFixed(3)+' mm');
+    if(r.direct)metric('锁航方式',wrists[r.wrist]+'直启');
+    metric('峰值升沉速度',r.heave_peak_cm_s.toFixed(1)+' cm/s');
+    metric('扰动越界帧',r.excursion_frames+' 帧');
+    metric('PWM 限速帧',r.clipped_frames+' 帧');
     metric('末 3 s 深差 RMS',r.depth_tail_cm.toFixed(2)+' cm');
     metric('末 3 s 航向 RMS',r.yaw_tail_deg.toFixed(2)+'°');
     metric('峰值深差',r.depth_peak_cm.toFixed(2)+' cm');

@@ -66,24 +66,60 @@ class FastMotionTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'PWM'):
             self.link.command({'action': 'stop'})
 
-    def test_direct_heading_requires_60s_board_but_not_a_pair(self):
-        body=dict(action='pool_trial_start',trial_id=15,confirm_water='r66_wrist_k4b',weight_mn=70,
-                  wrist=2,w4_extra_mm=.68,clearance_checked=True,clearance_sha256=WATER_CLEARANCE,
-                  device_id='test',boot_id=31,parameter_revision=5,prior_session=0)
-        self.state.update(active=False,pwm_enabled=False,water_protocol='r66_wrist_k4b',water_rest_ms=0,
-                          water_pressure_hz=10,water_pressure_measured_hz=9.95,
+    def test_open_hold_is_independent_of_probe_or_draft(self):
+        body=dict(action='pool_trial_start',trial_id=15,confirm_water='r66_wrist_k4b',
+                  clearance_sha256=WATER_CLEARANCE,device_id='test',boot_id=31,
+                  parameter_revision=5,prior_session=0)
+        self.state.update(active=False,pwm_enabled=False,water_protocol='r66_wrist_k4b',water_rest_ms=9950,
+                          water_direct_id=15,water_pressure_hz=10,water_pressure_measured_hz=9.95,
                           water_clearance_sha256=WATER_CLEARANCE,water_max_hz=1.5,
-                          parameter_revision=5,session_id=0,pool_trial_state='idle',
+                          parameter_revision=5,pool_trial_state='idle',session_id=0,
                           water_battery_ready=True,depth_sensor_valid=True)
-        with self.assertRaisesRegex(RuntimeError,'60 秒'):self.link.command(body)
-        self.state.update(water_direct_mode='r66_fixed_heading_60s_v1',water_direct_duration_s=18)
-        with self.assertRaisesRegex(RuntimeError,'60 秒'):self.link.command(body)
-        self.state.update(water_direct_duration_s=60)
-        with self.assertRaisesRegex(RuntimeError,'两轮'):self.link.command(dict(body,trial_id=13))
-        self.assertFalse(any(data for _,data in self.calls))
-        self.link.command(body)
-        wire={k:v for k,v in body.items() if k!='w4_extra_mm'}
-        self.assertEqual(self.calls[-1][1],dict(wire,w4_extra_um=680))
+        self.link.save=lambda _:self.fail('direct hold must not save parameters')
+        self.app.server.stop_epoch=1
+        with self.assertRaises(RuntimeError):self.link.command(body,request_epoch=0)
+        for key,value in [('water_direct_id',None),('boot_id',32),('active',True),('pose_valid',False),
+                          ('depth_sensor_valid',False),('pwm_enabled',True),('water_battery_ready',False)]:
+            original=self.state[key]
+            self.state[key]=value
+            with self.assertRaises(RuntimeError):self.link.command(body)
+            self.state[key]=original
+        for extra in [dict(wrist=1),dict(weight_mn=90),dict(clearance_checked=True),dict(w4_extra_mm=.1)]:
+            with self.assertRaises(ValueError):self.link.command(dict(body,**extra))
+        self.assertFalse(any(payload for _,payload in self.calls))
+        self.link.command(body,request_epoch=1)
+        self.assertEqual(self.calls[-1][1],dict(body,wrist=2,weight_mn=70,w4_extra_um=680))
+
+    def test_one_click_tasks_no_identification_or_nvs(self):
+        task=dict(wait_s=20,run_s=60,min_hz=.8,start_hz=1,max_hz=1.5,a_deg=33.75,b_deg=40,
+                  depth_kp=.68,depth_ki=.13,depth_kd=.95,yaw_kp=.054,yaw_kd=.0233,yaw_pct=80,forward_pct=65)
+        body=dict(action='pool_trial_start',trial_id=15,confirm_water='r66_wrist_k4b',water_task=task,
+                  clearance_sha256=WATER_CLEARANCE,device_id='test',boot_id=31,wrist=2,weight_mn=80,
+                  parameter_revision=1,prior_session=0)
+        self.state.update(active=False,pwm_enabled=False,water_protocol='r66_wrist_k4b',water_rest_ms=9900,
+                          water_task_version=1,water_direct_id=15,water_pressure_hz=10,water_pressure_measured_hz=7.99,
+                          water_clearance_sha256=WATER_CLEARANCE,water_max_hz=1.5,parameter_revision=1,
+                          pool_trial_state='idle',session_id=0,water_battery_ready=True,depth_sensor_valid=True)
+        self.link.save=lambda _:self.fail('task must not write draft')
+        self.app.require_live=lambda:self.app.server.monitor.url
+        for changes in [dict(wait_s=0),dict(run_s=121),dict(max_hz=1.51),dict(a_deg=34),dict(b_deg=39),
+                        dict(yaw_kp=0),dict(extra=2),dict(depth_kp=float('nan')),dict(yaw_pct=True)]:
+            with self.assertRaises(ValueError):self.link.command(dict(body,water_task=dict(task,**changes)))
+        for changes in [dict(clearance_checked=True),dict(trial_id=13),dict(w4_extra_mm=.1)]:
+            with self.assertRaises(ValueError):self.link.command(dict(body,**changes))
+        self.assertFalse(self.calls)
+        self.app.server.stop_epoch=1
+        with self.assertRaises(RuntimeError):self.link.command(body,request_epoch=0)
+        self.assertFalse(any(payload for _,payload in self.calls))
+        self.link.command(body,request_epoch=1)
+        self.assertEqual(self.calls[-1][1],dict(body,w4_extra_um=680))
+        for trial in (10,11,15):
+            changed=dict(body,trial_id=trial,wrist=1,water_task=dict(task,a_deg=42,max_hz=1.25,run_s=11))
+            self.link.command(changed)
+            self.assertEqual(self.calls[-1][1],changed)
+        self.assertEqual(self.link.trial_readback()['water_task_version'],1)
+        self.app.board['boot_id']=32
+        with self.assertRaises(RuntimeError):self.link.trial_readback()
 
     def test_water_requires_fresh_paired_positive_result_without_draft_write(self):
         body=dict(action='pool_trial_start',trial_id=13,confirm_water='r66_wrist_k4b',weight_mn=70,

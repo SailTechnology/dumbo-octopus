@@ -3,6 +3,7 @@
 #include <cstring>
 #include <cstdio>
 #include "board_config.h"
+#include "task_storage.h"
 #include "navigation.h"
 #include "cpu_load.h"
 #include "pool_sample.h"
@@ -669,8 +670,7 @@ static void navigation_task(void *argument)
     Strapdown ins;
     Strapdown aided;
     Strapdown tilt_aided;
-    // Only this task uses the 1200-sample ring. Leave internal RAM for ISR, task stacks and Wi-Fi.
-    static EXT_RAM_BSS_ATTR MotionInertial motion_ins;
+    static TASK_BUFFER MotionInertial motion_ins;
     // Static storage avoids adding ~3.5 KiB to the 8 KiB navigation task stack.
     static StartupWindow<RATE, 30> startup_window;
     static ImuTimebase timebase;

@@ -144,6 +144,14 @@ class SupervisionTests(unittest.TestCase):
         self.assertEqual((result['longest_rejection_observed_s'],result['longest_prediction_only_observed_s'],
                           result['max_status_gap_s']),(.6,.2,2.2))
 
+    def test_roll_is_observed_not_a_stop_condition(self):
+        self.motion['body_rpy_deg']=[75,0,0]
+        self.running()
+        self.motion['body_rpy_deg']=[-120,0,0]
+        self.step()
+        self.assertTrue(self.h.state['active'])
+        self.h.finish()
+
     def test_capture_session_stop_reboot_and_uncertain_write(self):
         for key in ('recording','stop','reboot','fusion_restart','tilt','expired','revision','receipt'):
             with self.subTest(key=key):
@@ -153,7 +161,7 @@ class SupervisionTests(unittest.TestCase):
                 if key=='stop':self.a.server.stop_epoch+=1
                 if key=='reboot':self.s['stream']['boot_id']=99
                 if key=='fusion_restart':self.s['run_id']='restart'
-                if key=='tilt':self.motion['body_rpy_deg']=[21,0,0]
+                if key=='tilt':self.motion['body_rpy_deg']=[0,21,0]
                 if key=='expired':self.motion['pool_frequency_expired']=True
                 if key=='revision':self.motion['parameter_revision']+=1
                 if key=='receipt':self.a.transport.side_effect=TimeoutError('no ack')

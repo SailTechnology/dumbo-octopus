@@ -16,7 +16,7 @@ class YawPipeline(unittest.TestCase):
         program = os.environ['R66_LOG_HARNESS']
         command = ['wsl.exe', '-e'] if os.name == 'nt' and not program.lower().endswith('.exe') else []
         command.append(program)
-        for axis in ('EQ', 'DW', 'W1', 'W2'):
+        for axis in ('EQ', 'DW', 'W1', 'W2', 'DIRECT', 'TASK'):
             with self.subTest(axis=axis):
                 raw = subprocess.check_output(command + [axis])
                 pages = iter(map(json.loads, raw.splitlines()))
@@ -33,6 +33,6 @@ class YawPipeline(unittest.TestCase):
                                       server=SimpleNamespace(monitor=SimpleNamespace(url='fixture')))
                 exported = movement_logs.export(app)
                 self.assertIsNone(next(pages, None))
-                script = 'test_water_review.mjs' if axis.startswith('W') else 'test_yaw_registration.mjs'
+                script = 'test_yaw_registration.mjs' if axis in ('EQ','DW') else 'test_water_review.mjs'
                 subprocess.run(['node', script, '--board-pages', axis],
                                cwd=Path(__file__).parent, input=exported, check=True)

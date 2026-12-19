@@ -38,6 +38,7 @@ typedef struct {
     float goal_m;
     float velocity_mps;
     float hold_s;
+    uint32_t placement_ms;
     float travel_m;
     float speed_mps;
     float accel_mps2;
@@ -66,7 +67,7 @@ static inline bool pool_trial_probe(unsigned id)
 #define POOL_TRIAL_CALIBRATION_HOLD_S 5.0f
 #define POOL_TRIAL_DEFAULT_SPEED_MPS 0.03f
 #define POOL_TRIAL_DEFAULT_ACCEL_MPS2 0.015f
-#define POOL_TRIAL_TILT_LIMIT_DEG 25.0f
+#define POOL_TRIAL_PITCH_LIMIT_DEG 25.0f
 #define POOL_TRIAL_HOLD_DEPTH_LIMIT_M 0.10f
 #define POOL_TRIAL_VERTICAL_MARGIN_M 0.10f
 
@@ -112,6 +113,7 @@ static inline bool pool_trial_begin(pool_trial_sequence_t *s, uint8_t trial_id,
         .armed_us = now_us,
         .last_update_us = now_us,
         .hold_s = hold_s,
+        .placement_ms = (uint32_t)(POOL_TRIAL_PLACEMENT_WAIT_S*1000),
         .travel_m = travel_m,
         .speed_mps = speed_mps,
         .accel_mps2 = accel_mps2,
@@ -193,7 +195,7 @@ static inline pool_trial_state_t pool_trial_update(pool_trial_sequence_t *s,
         return s->state;
     }
     if (s->state == POOL_TRIAL_WAIT_PLACEMENT) {
-        uint64_t wait_us=(uint64_t)(POOL_TRIAL_PLACEMENT_WAIT_S*1000000.0f);
+        uint64_t wait_us=(uint64_t)s->placement_ms*1000;
         if (now_us - s->armed_us < wait_us) {
             *target_out=0.0f;
             return s->state;

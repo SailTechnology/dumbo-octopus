@@ -54,8 +54,8 @@ class PoolHold:
         rpy=motion.get('body_rpy_deg')
         if not isinstance(rpy,list) or len(rpy)!=3:
             raise ValueError('缺少机体坐标系姿态')
-        for v in rpy[:2]:
-            number(v,'机体横滚/俯仰（限20度）',-20,20)
+        number(rpy[0],'机体横滚')
+        number(rpy[1],'机体俯仰（限20度）',-20,20)
         if motion.get('pool_sample_ms')!=self.ack_ms:
             raise ValueError('板端临时拍频记录不是本轮确认的指令，请停止后另起运动会话')
 

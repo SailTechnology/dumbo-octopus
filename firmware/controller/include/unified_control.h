@@ -336,9 +336,9 @@ static inline bool unified_update(unified_state_t *s,const motion_config_t *c,fl
     bool rate_yaw=!identifying && c->unified_yaw_response_dps!=0;
     if(rate_yaw) {
         bool valid=s->ramp>=1 && depth_valid && !s->depth_held &&
-            !(s->flags&(U_PWM_CLIPPED|U_IMU_HELD)) && fabsf(rpy[0])<30 && fabsf(rpy[1])<30 &&
+            !(s->flags&(U_PWM_CLIPPED|U_IMU_HELD)) && fabsf(rpy[1])<30 &&
             fabsf(rate[0])<249 && fabsf(rate[1])<249 && fabsf(rate[2])<249;
-        bool steady=!rapid && fabsf(rpy[0])<20 && fabsf(rpy[1])<20 &&
+        bool steady=!rapid && fabsf(rpy[1])<20 &&
             fabsf(depth_error)<.08f && fabsf(depth_rate)<.08f &&
             fabsf(target_rate)<.001f && fabsf(target_accel)<.001f &&
             c->yaw_rate_dps==0 && !(s->flags&(U_FORCE_LIMITED|U_DEPTH_RESIDUAL));
@@ -429,7 +429,7 @@ static inline bool unified_update(unified_state_t *s,const motion_config_t *c,fl
         s->forward_fraction=c->unified_heading_gate?unified_forward_fraction(yaw_error):1;
         if(rate_yaw && s->yaw_cycle.state==YC_STALLED)s->forward_fraction=0;
         bool recovery_ready=depth_valid && !s->depth_held && !s->yaw_cycle.sensor_rejected &&
-            fabsf(rpy[0])<30 && fabsf(rpy[1])<30 && !(s->flags&(U_PWM_CLIPPED|U_IMU_HELD));
+            fabsf(rpy[1])<30 && !(s->flags&(U_PWM_CLIPPED|U_IMU_HELD));
         if(rate_yaw && c->unified_yaw_recovery)
             s->forward_fraction=yaw_recovery_gate(&s->yaw_cycle,yaw_error,
                 s->forward_fraction,recovery_ready);

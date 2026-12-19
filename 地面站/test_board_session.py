@@ -196,6 +196,11 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(mk['water_progress']['gain_dps'],10.3)
         self.assertEqual(mk['water_progress']['wrist'],2)
         self.assertTrue(mk['yaw_feedback_enabled'])
+        direct=[15,1,0,60000,0,0,0,0,0,0,0,0,False,1]
+        self.assertEqual(normalize_compact1(dict(row,water_progress=direct,z=[2,1200,20]))['motion']['depth_sensor_m'],1.2)
+        self.assertEqual(normalize_compact1(dict(row,water_progress=direct))['motion']['pool_trial_wait_remaining_ms'],60000)
+        direct[3]+=1
+        with self.assertRaises(ValueError):normalize_compact1(dict(row,water_progress=direct))
         for trial,count in [(12,10),(14,6)]:
             progress=[trial,2,count]+k[3:]
             decoded_water=normalize_compact1(dict(row,water_progress=progress))['motion']

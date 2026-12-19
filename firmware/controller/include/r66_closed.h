@@ -103,7 +103,7 @@ static inline const char *r66_step(r66_closed_t *b,unified_state_t *s,const moti
        !isfinite(dt) || dt<=0 || dt>.030f ||
        !isfinite(depth) || !isfinite(stamp) || !isfinite(error))return "cfd_input";
     bool cruise=b->mode==R66_CRUISE;
-    if(fabsf(rpy[0])>=POOL_TRIAL_TILT_LIMIT_DEG || fabsf(rpy[1])>=POOL_TRIAL_TILT_LIMIT_DEG ||
+    if(fabsf(rpy[1])>=POOL_TRIAL_PITCH_LIMIT_DEG ||
        fabsf(depth)>=POOL_TRIAL_HOLD_DEPTH_LIMIT_M)return "cfd_envelope";
     if(cruise && fabsf(error)>45)return "cfd_course_lost";
     if(!s->initialized){
@@ -114,7 +114,7 @@ static inline const char *r66_step(r66_closed_t *b,unified_state_t *s,const moti
         s->q[U_A]=45;s->q[U_AP]=-30;s->q[U_B]=40;
     }
     b->elapsed+=dt;
-    if(s->depth_held || fabsf(rpy[0])>15 || fabsf(rpy[1])>15 || s->ramp<1)b->bad_beat=true;
+    if(s->depth_held || fabsf(rpy[1])>15 || s->ramp<1)b->bad_beat=true;
     b->next-=s->q[U_F]*dt;
     if(b->next<=0){
         b->next+=.1f;

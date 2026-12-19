@@ -53,6 +53,8 @@ test('short window requires a reverse prediction, matching frequency and its own
   const support=change=>probeResult({...b,pool_trial_id:7,yaw_probe:{...neutral,...change}},'DW',7);
   assert.match(support({}).message,/零差动检查通过/);
   assert.equal(support({}).response,undefined);
+  assert.match(support({peak_tilt_deg:120,peak_pitch_deg:4}).message,/零差动检查通过/);
+  assert.throws(()=>support({peak_tilt_deg:120,peak_pitch_deg:16}));
   for(const change of [{state:3},{reverse:true},{response_dps:1},{previous_session:6},{paired_response_dps:1},
         {peak_tilt_deg:16},{peak_depth_m:.041},{peak_speed_mps:.051},{min_hz:.83},{baseline_dps:3.2}])
     assert.throws(()=>support(change));

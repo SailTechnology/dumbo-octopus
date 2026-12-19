@@ -3,8 +3,8 @@ import {waterAmplitude,wrists,protocol,clearance,probeReason,waterWarning} from 
 import {mountWaterReview} from './water-review.js';
 export {waterAmplitude};
 
-const names={15:'定深锁航 · 固定参数 · 60 s',14:'零差动 · 6 拍',10:'悬停抗扰 · 16 s',11:'前进 · 8 s',12:'K 组合辨识 · 10 拍',13:'定深锁航 · 18 s'};
-const directReady=b=>b?.water_direct_mode==='r66_fixed_heading_60s_v1'&&b.water_direct_duration_s===60;
+const names={15:'展腕直启 · 定深锁航',14:'零差动 · 6 拍',10:'悬停抗扰 · 16 s',11:'前进 · 8 s',12:'K 组合辨识 · 10 拍',13:'辨识后定深锁航 · 18 s'};
+const w4Budget=.68;
 const paired=p=>p?.axis==='K' && p.current===true && p.lock_ready===true && p.cycles===10 && p.step===10 &&
   p.reason===0 && p.baseline_mask===0 && Number.isFinite(p.paired_response_dps) &&
   p.paired_response_dps>=6 && p.paired_response_dps<=60;
@@ -47,30 +47,31 @@ export function stopReason(m){
 export function mountWater(root,board,readBoard){
   const section=document.createElement('section');
   section.className='water-panel';
-  section.innerHTML=`<div class="actions"><h2>R66 · 双腕态池试</h2>
+  section.innerHTML=`<div class="actions"><h2>R66 · 展腕池试</h2>
+    <button id="water-direct" class="primary" disabled>开始展腕定深锁航</button>
+    <button id="water-stop" class="danger">全部停止</button>
+    <a href="#logs" class="button">板载日志</a></div>
+    <p class="small">放置 20 s · 定深锁航 60 s · 上限 1.50 Hz · 断网继续运行</p>
+    <p class="small">W4 展腕 · 额外侵入预算 0.68 mm（非实测）· 不驱动收放</p>
+    <p id="water-live" role="status"></p><p id="water-result" role="status"></p>
+    <details id="water-options"><summary>其他池试与辨识</summary><div class="actions">
     <label>实物腕态<select id="water-wrist"><option value="">未选择</option><option value="1">收腕</option><option value="2">展腕（开腕）</option></select></label>
     <label>单次动作<select id="water-id">${[15,14,10,11,12,13].map(i=>'<option value="'+i+'">'+names[i]+'</option>').join('')}</select></label>
     <label>负载先验 / mN<input id="water-load" type="number" value="70" min="60" max="95" step="1"></label>
-    <label id="water-gap" hidden>额外侵入上界 / mm<input id="water-extra" type="number" step="any" min="0" max="0.68" autocomplete="off"></label>
-    <button id="water-start" class="primary" disabled>布置一次</button><button id="water-stop" class="danger">全部停止</button>
+    <button id="water-start" disabled>布置一次</button>
     <button id="water-read">读取结果</button><button id="water-export" disabled>导出结果</button></div>
-    <p id="water-bounds"></p><p id="water-block" role="status"></p><p id="water-live" role="status"></p><p id="water-result"></p>`;
+    <p id="water-bounds"></p></details>`;
   root.querySelector('.grid').before(section);
   mountWaterReview(section,names);
   const get=key=>section.querySelector('#water-'+key);
-  let generation=0,record=null,active=false,known=false,binding=null,stopRead=null;
+  let generation=0,record=null,active=false,known=false,binding=null,currentBoard=null,pending=false;
   const clear=()=>{++generation;record=null;get('export').disabled=true;get('result').textContent='';};
-  const resetGap=()=>{get('extra').value='';clear();controls();};
-  const validGap=()=>get('extra').valueAsNumber>0 && get('extra').valueAsNumber<=.68;
+  const reset=()=>{clear();controls();};
   function controls(){
     const wrist=Number(get('wrist').value),id=Number(get('id').value);
-    get('wrist').disabled=get('id').disabled=get('load').disabled=active;
-    get('gap').hidden=wrist!==2;
-    get('extra').disabled=!binding || wrist!==2;
-    const reason=active?'':!binding?'等待主板新鲜遥测和停机确认':!wrists[wrist]?'未选择实物腕态':
-      wrist===2&&!validGap()?'展腕净空上界未填写或超限':!get('load').checkValidity()||!Number.isInteger(get('load').valueAsNumber)?'负载先验须为 60 至 95 mN 的整数':'';
-    get('block').textContent=reason;
-    get('start').disabled=active || !!reason;
+    get('wrist').disabled=get('id').disabled=get('load').disabled=active||pending;
+    get('direct').disabled=!binding || pending || wrist===1;
+    get('start').disabled=!binding || pending || !wrists[wrist];
     for(const btn of root.querySelectorAll('#start,#pool-trial-1,#pool-trial-2,#pool-trial-3,#pool-trial-4,#yc-probe')){
       if(wrist){
         if(!btn.disabled){btn.disabled=true;btn.dataset.wristBlock='1';}
@@ -78,14 +79,12 @@ export function mountWater(root,board,readBoard){
     }
     const bounds=wrists[wrist]?'A ±'+waterAmplitude(wrist,id)+'° · B ±40° · A 硬限 ±'+(wrist===1?47.5:37.5)+'°':'腕态未确认';
     const geometry=wrist===2?' · W4 平展 · 机底至膜面 10 mm':wrist===1?' · D120 收腕代理':'';
-    const margin=wrist===2?' · 膜上拱、鳍弯曲、装配及测量误差合计上界 ≤0.68 mm'+
-      (validGap()?' · 扣除后模型间隙 ≥'+((15680-Math.ceil(1000*get('extra').valueAsNumber))/1000).toFixed(3)+' mm':' · 净空未核实'):'';
+    const margin=wrist===2?' · 额外侵入预算 0.68 mm · 扣除后模型间隙 ≥15.000 mm':'';
     get('bounds').textContent=bounds+' · 拍频 0.80–1.50 Hz'+geometry+margin+' · 无自动收放';
   }
-  get('wrist').onchange=get('id').onchange=resetGap;
-  root.addEventListener('cancel-motion',resetGap);
-  get('load').oninput=resetGap;
-  get('extra').oninput=()=>{clear();controls();};
+  get('wrist').onchange=get('id').onchange=reset;
+  root.addEventListener('cancel-motion',reset);
+  get('load').oninput=reset;
   controls();
   function summarize(b){
     const w=b.water,p=b.yaw_probe;
@@ -93,14 +92,13 @@ export function mountWater(root,board,readBoard){
       stages[b.pool_trial_state]+' · '+stopReason(b):'尚无本次开机的组合试验';
     const bound=w.wrist===2?' · 板端上界 '+(w.w4_extra_um/1000).toFixed(3)+' mm':'';
     const label=(wrists[w.wrist]||'腕态未知')+' · '+names[w.id]+' · 会话 '+b.session_id+' · '+(stages[b.pool_trial_state]||'未知')+bound;
-    if(b.pool_trial_state!=='complete' || b.pwm_enabled!==false)return label+' · '+
-      (w.id===15&&['failed','cancelled'].includes(b.pool_trial_state)?stopReason(b):b.pool_trial_reason);
-    if(w.id===15)return label+' · 固定参数 · 深度配平 '+show(w.trim_mn)+' mN';
+    if(b.pool_trial_state!=='complete' || b.pwm_enabled!==false)return label+' · '+b.pool_trial_reason;
+    if(w.id===15)return label+' · 深度配平 '+show(w.trim_mn)+' mN';
     if(w.id===13)return label+' · 实测 '+show(w.anchor_dps)+' → 辨识 '+show(w.gain_dps)+
       ' °/s · 更新 '+w.updates+' 次 · 偏置 '+show(w.bias_dps)+' °/s';
     if(!p || p.axis!=='K')return label+' · 深度配平 '+show(w.trim_mn)+' mN';
     const windowStats=label+' · 均频 '+(p.mean_hz>0?show(p.mean_hz):'--')+' Hz · 窗内峰值深差 '+show(100*p.peak_depth_m)+' cm';
-    if(p.reason)return windowStats+' · 拒收：'+probeReason(p.reason,p.baseline_mask,w.id);
+    if(p.reason)return windowStats+' · 拒收：'+probeReason(p.reason,p.baseline_mask,w.id,p.peak_pitch_deg!==undefined);
     if(p.baseline_mask!==0)return windowStats+' · 基线记录缺失或异常';
     if(!p.current)return windowStats+' · 结果已失效';
     if(w.id===14)return windowStats+' · '+(p.state===6?'基线通过':'未通过')+' · 漂转 '+show(p.baseline_dps)+' °/s';
@@ -138,17 +136,32 @@ export function mountWater(root,board,readBoard){
   bind(section,'water-stop',async()=>{
     await api('/gcs/api/motion',{action:'stop'});notify('全停命令已完成');
   });
+  bind(section,'water-direct',async()=>{
+    const b=currentBoard;
+    if(!binding || !b || active || pending || get('wrist').value==='1')return;
+    clear();
+    const token=generation;
+    pending=true;controls();
+    try{
+      await api('/gcs/api/motion',{action:'pool_trial_start',trial_id:15,
+        device_id:b.device_id,boot_id:b.boot_id,parameter_revision:b.parameter_revision,
+        prior_session:b.session_id,confirm_water:protocol,clearance_sha256:clearance});
+      if(token===generation)get('result').textContent='已布置展腕定深锁航 · 等待放置 20 s';
+    }catch(e){
+      if(token===generation)get('result').textContent=e.message;
+      throw e;
+    }finally{pending=false;controls();}
+  });
   bind(section,'water-start',async()=>{
     clear();
     const token=generation,trial_id=Number(get('id').value),weight_mn=get('load').valueAsNumber;
     const wrist=Number(get('wrist').value);
     if(!wrists[wrist] || active || !known)throw Error('请核对停机状态和实物腕态');
-    if(wrist===2&&!validGap())throw Error('开腕额外侵入上界未知或超出预算');
-    const extra=wrist===2?{w4_extra_mm:get('extra').valueAsNumber}:{};
+    const extra=wrist===2?{w4_extra_mm:w4Budget}:{};
     if(!get('load').checkValidity() || !Number.isInteger(weight_mn))throw Error('负载先验须为 60 至 95 mN 的整数');
     const b=await read(token),p=b.yaw_probe;
     if(!binding||identity(b)!==binding){
-      resetGap();throw Error('会话或参数已变，请等待遥测更新并重新核实装配');
+      reset();throw Error('会话或参数已变，请等待遥测更新');
     }
     if(b.pwm_enabled!==false || b.active!==false || !['idle','complete','failed','cancelled'].includes(b.pool_trial_state))
       throw Error('板端尚未全停');
@@ -173,13 +186,12 @@ export function mountWater(root,board,readBoard){
       trial_id===12?'前 7 s 零差动，随后双向激励、单拍反向制动。EQ ±3.75°、DW ∓0.075，不保证回正。':
       trial_id===11?'前进方向待测，不回正。':'只调拍频定深，不回正航向。';
     const timing=trial_id===14?'含 7 s 定深稳定段，主动运行上限 19 s。':trial_id===12?'主动运行上限 19 s。':'';
-    const gate=wrist===2?'已核实 W4 加高定位环、局部凸台、带载膜面上拱、两侧全频带跟踪误差 ≤5° 和启停、反转净空？实测额外侵入含误差上界 '+extra.w4_extra_mm+' mm。':'已核实两侧腕足完全束紧，不能松脱进入扫掠区？';
+    const gate=wrist===2?'已核实 W4 加高定位环、局部凸台、带载膜面上拱、两侧全频带跟踪误差 ≤5° 和启停、反转净空？额外侵入预算 0.68 mm。':'已核实两侧腕足完全束紧，不能松脱进入扫掠区？';
     if(!confirm(wrists[wrist]+' · '+names[trial_id]+' · '+weight_mn+' mN · 压力 '+b.water_pressure_hz+' Hz（实测 '+show(pressure)+' Hz）\n'+
        get('bounds').textContent+'\n'+mode+timing+'\n'+gate+
        '\n'+winch+'。确认实物已固定在'+wrists[wrist]+'，S2 输出和停发均不改变腕态，低速带载扫幅已排除鳍、膜、绳路和夹具干涉？'+
        '\n保护与独立回收已就绪？20 s 后拍动，正常回中 0.30 s 后保持 2 s。断网不停机。'))return;
     if(token!==generation || !section.isConnected || active || !known)return;
-    get('extra').value='';controls();
     await api('/gcs/api/motion',{action:'pool_trial_start',trial_id,weight_mn,wrist,...extra,clearance_checked:true,device_id:b.device_id,
       boot_id:b.boot_id,parameter_revision:b.parameter_revision,prior_session:b.session_id,confirm_water:protocol,clearance_sha256:clearance});
     if(token===generation){clear();notify('已布置一次 · 等待放置 20 s');}
@@ -187,35 +199,25 @@ export function mountWater(root,board,readBoard){
   return m=>{
     const p=m.water_progress||m.water,stage=m.pool_trial_state;
     known=!!m.fresh;
+    currentBoard=known?m:null;
     if(known){
       active=['waiting_placement','running','centering'].includes(stage) || m.pwm_enabled===true || m.active===true;
-      if(active && wrists[p?.wrist]){
+      if(active && wrists[p?.wrist] && m.pool_trial_id!==15){
         get('wrist').value=String(p.wrist);
         get('id').value=String(m.pool_trial_id);
       }
     }
     const current=known&&!active?identity(m):null;
-    if(current!==binding){binding=current;resetGap();}
+    if(current!==binding){binding=current;reset();}
     else controls();
     if(record && (record.boot_id!==m.boot_id || record.device_id!==m.device_id ||
        record.parameter_revision!==m.parameter_revision))clear();
     if(!m.fresh){stopRead=null;get('live').textContent='无新鲜遥测 · 停机状态未知';return;}
     const fields=[m.pwm_enabled===false?'PWM 已停':'PWM 未确认停止'];
-    const stopped=stage==='failed'||stage==='cancelled';
-    const directStop=m.pool_trial_id===15&&stopped;
-    // Compact telemetry can omit the sequence reason, particularly before PWM starts.
-    if(!directStop)stopRead=null;
-    if(directStop&&current&&stopRead?.key!==current&&!m.pool_trial_reason){
-      const request=stopRead={key:current};
-      readBoard().then(b=>{
-        if(stopRead!==request||identity(b)!==current||b.pool_trial_id!==15||
-          b.pool_trial_state!==stage||!section.isConnected)return;
-        request.reason=b.pool_trial_reason;
-        get('result').textContent=summarize(b);
-      }).catch(()=>{if(stopRead===request)get('result').textContent='停机原因回读失败';});
-    }
-    if((p||directStop) && names[m.pool_trial_id]){
-      fields.push(wrists[p?.wrist]||'腕态未知',names[m.pool_trial_id],stages[stage]||'未知');
+    if(!active && get('wrist').value==='1')fields.push('当前选中收腕，展腕直启已停用');
+    if(!active && !binding)fields.push('等待主板会话信息');
+    if(p && names[m.pool_trial_id]){
+      fields.push(wrists[p.wrist]||'腕态未知',names[m.pool_trial_id],stages[stage]||'未知');
       if(stage==='running')fields.push(show(m.current_frequency_hz)+' Hz');
       if(stage==='running' && m.pool_trial_id===15)fields.push(directStatus(m));
       if(stopped)fields.push(directStop?stopReason({...m,pool_trial_reason:m.pool_trial_reason||stopRead?.reason}):m.pool_trial_reason||m.reason||'已中止');
@@ -225,7 +227,7 @@ export function mountWater(root,board,readBoard){
         fields.push('辨识 '+show(p.gain_dps)+' °/s','当前 '+show(p.effective_dps)+' °/s','更新 '+p.updates+' 次');
       if(stage==='running')fields.push('深度配平 '+show(p.trim_mn)+' mN');
     }
-    if(m.water_rest_ms>0)fields.push('静置剩余 '+Math.ceil(m.water_rest_ms/1000)+' s');
+    if(m.water_rest_ms>0 && m.pool_trial_id!==15)fields.push('其他池试静置剩余 '+Math.ceil(m.water_rest_ms/1000)+' s');
     get('live').textContent=fields.join(' · ');
   };
 }

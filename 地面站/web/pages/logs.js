@@ -13,7 +13,29 @@ await records();
 notify('本机记录已停止');
 });
 bind(root,'record-refresh',records);
-bind(root,'board-export',async()=>{
+bind(root,'board-export',()=>downloadBoardLog(root));
+bind(root,'board-events',async()=>{root.querySelector('#board-log').textContent=pretty(await api('/gcs/api/board-log?kind=events'));
+});
+bind(root,'serial',async()=>{root.querySelector('#board-log').textContent=(await api('/gcs/api/board/logs')).text;
+});
+bind(root,'ota',async()=>{root.querySelector('#ota-status').textContent=pretty(await api('/gcs/api/board/ota'));
+});
+bind(root,'copy',async()=>{const url=store.state.link?.url;
+if(!url)throw Error('尚未确认主板真实地址');
+const cmd=`powershell -NoProfile -ExecutionPolicy Bypass -File .\\firmware\\controller\\tools\\dev.ps1 -Action ota -Url ${url}`;
+await navigator.clipboard.writeText(cmd);
+notify('升级命令已复制，未执行');
+});
+const update=s=>{if(root.isConnected)root.querySelector('#quality').textContent=pretty({link:s.link,power:s.power,transport:s.transport,system:s.system,diagnostics:s.diagnostics});
+};
+const unsub=subscribe(update);
+root._dispose=unsub;
+update(store.state);
+try{await records();
+}catch(e){if(root.isConnected)root.querySelector('#records').textContent=e.message;
+}}
+
+export async function downloadBoardLog(root){
   const panel=root.querySelector('#transfer'),bar=root.querySelector('#transfer-bar');
   const status=root.querySelector('#transfer-status'),start=performance.now();
   panel.hidden=bar.hidden=false;
@@ -48,24 +70,4 @@ bind(root,'board-export',async()=>{
   }finally{
     running=false;clearTimeout(timer);bar.hidden=true;
   }
-});
-bind(root,'board-events',async()=>{root.querySelector('#board-log').textContent=pretty(await api('/gcs/api/board-log?kind=events'));
-});
-bind(root,'serial',async()=>{root.querySelector('#board-log').textContent=(await api('/gcs/api/board/logs')).text;
-});
-bind(root,'ota',async()=>{root.querySelector('#ota-status').textContent=pretty(await api('/gcs/api/board/ota'));
-});
-bind(root,'copy',async()=>{const url=store.state.link?.url;
-if(!url)throw Error('尚未确认主板真实地址');
-const cmd=`powershell -NoProfile -ExecutionPolicy Bypass -File .\\firmware\\controller\\tools\\dev.ps1 -Action ota -Url ${url}`;
-await navigator.clipboard.writeText(cmd);
-notify('升级命令已复制，未执行');
-});
-const update=s=>{if(root.isConnected)root.querySelector('#quality').textContent=pretty({link:s.link,power:s.power,transport:s.transport,system:s.system,diagnostics:s.diagnostics});
-};
-const unsub=subscribe(update);
-root._dispose=unsub;
-update(store.state);
-try{await records();
-}catch(e){if(root.isConnected)root.querySelector('#records').textContent=e.message;
-}}
+}

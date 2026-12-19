@@ -90,6 +90,8 @@ esp_err_t servo_motion_start(const motion_config_t *config);
 esp_err_t servo_pool_trial_start(uint8_t trial_id, const motion_config_t *config,
                                  const float forward_force_n[POOL_TRIAL_FORWARD_LEVELS]);
 void servo_pool_trial_get(servo_pool_trial_snapshot_t *snapshot);
+esp_err_t servo_water_task_start(unsigned id,unsigned wrist,unsigned weight_mn,unsigned w4_extra_um,
+                                 uint32_t revision,uint32_t session,const water_task_t *task);
 esp_err_t servo_water_start(unsigned id,unsigned wrist,unsigned weight_mn,unsigned w4_extra_um,
                             uint32_t revision,uint32_t session);
 esp_err_t servo_motion_refresh(uint32_t session_id);
