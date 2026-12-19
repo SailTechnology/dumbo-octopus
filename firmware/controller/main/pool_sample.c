@@ -1,4 +1,5 @@
 #include "pool_sample.h"
+#include "task_storage.h"
 #include "depth_sensor.h"
 #include "status_led.h"
 #include "status_led_policy.h"
@@ -210,7 +211,7 @@ static esp_err_t store_ticket(const char *key,const ps_ticket_t *d) {
 }
 /* Only the journal owner uses this snapshot. Flash erases can stall tasks
  * longer than the optical 24 ms lease. Put NVS strictly outside clock operation. */
-static optical_snapshot_t journal_eyes;
+static TASK_BUFFER optical_snapshot_t journal_eyes;
 static bool select_record_clock(bool enabled) {
     optical_eye_get(&journal_eyes);
     if(!enabled && !journal_eyes.paced)return true;
@@ -455,7 +456,7 @@ static esp_err_t get(httpd_req_t *req) {
     /* HTTP handlers are serialized by the single server. A fixed workspace
      * avoids allocating/freeing 16 KiB on every page from Wi-Fi's internal heap.
      * Non-final blocks are multiples of three: no base64 padding in the middle. */
-    static unsigned char encoded[4097];
+    static TASK_BUFFER unsigned char encoded[4097];
     char head[256];
     snprintf(head,sizeof(head),"{\"device_id\":\"%s\",\"boot_id\":%" PRIu32 ",\"session_id\":%" PRIu32 ",\"part\":\"%s\",\"offset\":%" PRIu32 ",\"count\":%" PRIu32 ",\"data\":\"",device,boot,id,part,offset,count);
     httpd_resp_set_type(req,"application/json");httpd_resp_set_hdr(req,"Cache-Control","no-store");
@@ -487,7 +488,7 @@ static const char *arm(const cJSON *o,const char *robot,bool raw_only) {
         if(!cJSON_IsNumber(x)||!(x->valuedouble>=1 && x->valuedouble<=100))return "invalid frequency";
         fs[i]=x->valuedouble;for(unsigned j=0;j<i;j++)if(fs[j]==fs[i])return "duplicate frequency";}
     }
-    static optical_snapshot_t eyes;optical_eye_get(&eyes);
+    static TASK_BUFFER optical_snapshot_t eyes;optical_eye_get(&eyes);
     for(unsigned i=0;i<2;i++)if(eyes.eyes[i].capture_kind)return i?"eye 0x45 calibration busy":"eye 0x44 calibration busy";
     servo_group_snapshot_t group;servo_group_get(&group);servo_test_snapshot_t servo;servo_test_get(&servo);
     status_led_snapshot_t led;status_led_get(&led);status_led_test_snapshot_t test;status_led_test_get(&test);

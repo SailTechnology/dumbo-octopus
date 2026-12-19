@@ -92,6 +92,30 @@ int main(void)
         assert(decode("/api/motion","pool_trial_start",water,&trial_command)==(wrist==2));
     }
     cJSON_ReplaceItemInObjectCaseSensitive(water,"wrist",cJSON_CreateNumber(2));
+    cJSON_ReplaceItemInObjectCaseSensitive(water,"trial_id",cJSON_CreateNumber(WATER_DIRECT));
+    assert(!decode("/api/motion","pool_trial_start",water,&trial_command));
+    cJSON_DeleteItemFromObjectCaseSensitive(water,"clearance_checked");
+    assert(decode("/api/motion","pool_trial_start",water,&trial_command));
+    assert(trial_command.args.pool_trial.trial_id==15 && trial_command.args.pool_trial.w4_extra_um==680);
+    cJSON *task=cJSON_Parse("{\"wait_s\":60,\"run_s\":60,\"min_hz\":0.8,\"start_hz\":1,\"max_hz\":1.25,"
+        "\"a_deg\":32,\"b_deg\":40,\"depth_kp\":0.68,\"depth_ki\":0.13,\"depth_kd\":0.95,"
+        "\"yaw_kp\":0.054,\"yaw_kd\":0.0233,\"yaw_pct\":90,\"forward_pct\":100}");
+    cJSON_AddItemToObject(water,"water_task",task);
+    assert(decode("/api/motion","pool_trial_start",water,&trial_command));
+    assert(trial_command.args.pool_trial.task.enabled && trial_command.args.pool_trial.task.max_hz==1.25f);
+    cJSON_AddNumberToObject(task,"unknown",1);
+    assert(!decode("/api/motion","pool_trial_start",water,&trial_command));
+    cJSON_DeleteItemFromObjectCaseSensitive(task,"unknown");
+    cJSON_DeleteItemFromObjectCaseSensitive(task,"max_hz");
+    assert(!decode("/api/motion","pool_trial_start",water,&trial_command));
+    cJSON_AddNumberToObject(task,"max_hz",1.51);
+    assert(!decode("/api/motion","pool_trial_start",water,&trial_command));
+    cJSON_DeleteItemFromObjectCaseSensitive(water,"water_task");
+    cJSON_ReplaceItemInObjectCaseSensitive(water,"w4_extra_um",cJSON_CreateNumber(520));
+    assert(!decode("/api/motion","pool_trial_start",water,&trial_command));
+    cJSON_ReplaceItemInObjectCaseSensitive(water,"w4_extra_um",cJSON_CreateNumber(680));
+    cJSON_ReplaceItemInObjectCaseSensitive(water,"trial_id",cJSON_CreateNumber(WATER_LOCK));
+    cJSON_AddBoolToObject(water,"clearance_checked",true);
     cJSON_AddNumberToObject(water,"wrist",1);
     assert(!decode("/api/motion","pool_trial_start",water,&trial_command));
     cJSON_DeleteItemFromObjectCaseSensitive(water,"wrist");

@@ -22,7 +22,34 @@ WATER_ID = 'r66_wrist_k4b'
 WATER_CLEARANCE = 'c40b67dbd3814f8aac756f860016c8a9d1be3c967cdca342d050d7d03a40b550'
 # W4: round the smaller continuous lower bound down before reserving 15 mm.
 W4_EXTRA_MM = 0.68
+WATER_DIRECT = 15
 WINDOWS = {6:'short_8',7:'neutral_6'}
+
+TASK_LIMITS = {
+    'wait_s': (1,60), 'run_s': (3,120),
+    'min_hz': (.8,1.5), 'start_hz': (.8,1.5), 'max_hz': (.8,1.5),
+    'a_deg': (25,45), 'b_deg': (20,40),
+    'depth_kp': (0,3), 'depth_ki': (0,1), 'depth_kd': (0,4),
+    'yaw_kp': (0,.2), 'yaw_kd': (0,.15), 'yaw_pct': (1,100), 'forward_pct': (1,100),
+}
+
+
+def check_task(trial, wrist, task):
+    if trial not in (10,11,WATER_DIRECT) or not isinstance(task,dict) or task.keys()!=TASK_LIMITS.keys():
+        raise ValueError('池试模式或任务字段不正确')
+    for key,(low,high) in TASK_LIMITS.items():
+        value=task[key]
+        if type(value) not in (int,float) or not low<=value<=high:
+            raise ValueError(f'{key} 超出范围 {low} 至 {high}')
+    if any(type(task[key]) is not int for key in ('wait_s','run_s')):
+        raise ValueError('放置和运行时间需为整数秒')
+    if not task['min_hz']<=task['start_hz']<=task['max_hz']:
+        raise ValueError('起拍频率需在上下限之间')
+    if task['depth_kp']==0 or (trial==WATER_DIRECT and task['yaw_kp']==0):
+        raise ValueError('闭环比例增益必须大于零')
+    max_a=(35 if wrist==2 else 45)-(1.25 if trial==WATER_DIRECT else 0)
+    if task['a_deg']>max_a or (trial!=11 and (task['a_deg']<30 or task['b_deg']!=40)):
+        raise ValueError(f'本模式 A 上限 {max_a} 度；非前进模式要求 A 至少 30 度，B 为 40 度')
 
 
 def check_probe(body, config):
@@ -189,10 +216,44 @@ class MotionLink:
         self.accept(current, monitor)
         return current
 
+    def trial_readback(self):
+        a=self.app
+        url=a.require_live()
+        with a.lock:
+            monitor,device=a.server.monitor,a.device_id
+            boot=(a.board or {}).get('boot_id')
+        data=a.transport(url,'/api/motion',timeout=2)
+        with a.lock:
+            if (not boot or data.get('boot_id')!=boot or data.get('device_id')!=device or
+                    a.device_id!=device or a.server.monitor is not monitor or a.source!='live' or
+                    (a.board or {}).get('boot_id')!=boot or data.get('protocol')!='dumbo_motion_v1'):
+                raise RuntimeError('主板已切换或重启，请等待遥测')
+        return {key:data.get(key) for key in (
+            'device_id','boot_id','session_id','parameter_revision','water_task_version','water',
+            'pool_trial_state','pool_trial_reason','pool_trial_wait_remaining_ms','servo_reason',
+            'water_pressure_hz','water_pressure_measured_hz','depth_sensor_valid','depth_sensor_zeroed',
+            'water_battery_ready','external_supply_mode','protection_latched','protection_enabled','imu_recording')}
+
     def water_request(self, body, monitor):
         a=self.app
-        required={'device_id','boot_id','parameter_revision','prior_session','weight_mn',
-                  'confirm_water','action','trial_id','wrist','clearance_checked','clearance_sha256'}
+        direct=body['trial_id']==WATER_DIRECT
+        tuned='water_task' in body
+        required={'device_id','boot_id','parameter_revision','prior_session',
+                  'confirm_water','action','trial_id','clearance_sha256'}
+        if tuned:
+            required.add('water_task')
+            check_task(body['trial_id'],body.get('wrist'),body['water_task'])
+            if 'w4_extra_mm' in body or 'w4_extra_um' in body:
+                raise ValueError('任务不接受外部净空参数')
+            if body.get('wrist')==2:
+                body=dict(body,w4_extra_mm=W4_EXTRA_MM)
+        elif direct:
+            if set(body)!=required:
+                raise ValueError('展腕直启不接受外部参数')
+            body=dict(body,wrist=2,weight_mn=70,w4_extra_mm=W4_EXTRA_MM)
+        else:
+            required.add('clearance_checked')
+        required.update(('wrist','weight_mn'))
         extra_um=None
         if body.get('wrist')==2:
             required.add('w4_extra_mm')
@@ -203,24 +264,44 @@ class MotionLink:
             extra_um=math.ceil(extra*1000)
         if (set(body)!=required or body['confirm_water']!=WATER_ID or body['clearance_sha256']!=WATER_CLEARANCE
                 or any(type(body[k]) is not int for k in ('boot_id','parameter_revision','prior_session','weight_mn','wrist'))
-                or body['wrist'] not in (1,2) or body['clearance_checked'] is not True
-                or not 60<=body['weight_mn']<=95):
+                or body['wrist'] not in (1,2) or (not tuned and not direct and body['clearance_checked'] is not True)
+                or not ((20<=body['weight_mn']<=150) if tuned else (60<=body['weight_mn']<=95))):
             raise ValueError('组合试验只接受本次确认的装配和负载先验')
         a.busy()
         current=a.transport(monitor.url,'/api/motion',timeout=1.5)
+        if tuned and current.get('water_task_version')!=1:
+            raise RuntimeError('当前固件不支持在线调参，请先更新至 1.3.0')
+        if direct and current.get('water_direct_id')!=WATER_DIRECT:
+            raise RuntimeError('主板不支持展腕直启，需 1.3.0 固件')
         if (current.get('water_protocol')!=WATER_ID or current.get('device_id')!=a.device_id
                 or current.get('water_clearance_sha256')!=WATER_CLEARANCE
                 or current.get('water_max_hz')!=1.5
                 or any(body[k]!=current.get(k) for k in ('device_id','boot_id','parameter_revision'))
-                or body['prior_session']!=current.get('session_id') or current.get('water_rest_ms')!=0
-                or current.get('pool_trial_state') not in ('idle','complete','cancelled','failed')
-                or current.get('pwm_enabled') is not False or current.get('active') is not False
-                or current.get('water_battery_ready') is not True or current.get('depth_sensor_valid') is not True
-                or current.get('pose_valid') is not True):
-            raise RuntimeError('主板、参数或会话已变，或电池、保护、深度、姿态、停机静置未就绪')
+                or body['prior_session']!=current.get('session_id')):
+            raise RuntimeError('主板版本、设备、参数或会话已变，请等待新遥测')
+        if (current.get('pool_trial_state') not in ('idle','complete','cancelled','failed')
+                or current.get('pwm_enabled') is not False or current.get('active') is not False):
+            raise RuntimeError('主板仍在执行动作或 PWM 未停')
+        if not tuned and not direct and current.get('water_rest_ms')!=0:
+            raise RuntimeError('上一轮停机静置尚未结束')
+        if current.get('imu_recording'):
+            raise RuntimeError('主板 IMU 原始采集占用中，请先停止采集')
+        if current.get('external_supply_mode'):
+            raise RuntimeError('池试需要电池供电，主板当前为外接电源模式')
+        if current.get('protection_latched'):
+            raise RuntimeError('保护锁定：'+str(current.get('servo_reason'))+'，请检查舵机与保护')
+        if current.get('protection_enabled') is False:
+            raise RuntimeError('主板未启用电流保护')
+        if current.get('water_battery_ready') is not True:
+            raise RuntimeError('电池或保护未就绪，请检查供电与保护锁定')
+        if current.get('depth_sensor_valid') is not True:
+            raise RuntimeError('深度无效，请检查压力计和水面归零')
+        if current.get('pose_valid') is not True:
+            raise RuntimeError('IMU 姿态无效')
         measured=current.get('water_pressure_measured_hz')
-        if (current.get('water_pressure_hz') not in (10,20,50) or type(measured) not in (int,float)
-                or not math.isfinite(measured) or measured<8):
+        if current.get('water_pressure_hz') not in (10,20,50):
+            raise RuntimeError('压力档位需为 10、20 或 50 Hz')
+        if not tuned and (type(measured) not in (int,float) or not math.isfinite(measured) or measured<8):
             raise RuntimeError('双腕态池试需要压力档位 10、20 或 50 Hz，实测至少 8 Hz')
         if body['trial_id']==13:
             p=current.get('yaw_probe') or {}
@@ -241,7 +322,7 @@ class MotionLink:
             wire['w4_extra_um']=extra_um
         return wire
 
-    def command(self, body):
+    def command(self, body, *, request_epoch=None):
         a = self.app
         action = body.get('action')
         if action not in ('start', 'pool_trial_start', 'pool_trial_stop', 'heartbeat', 'set_frequency', 'stop'):
@@ -250,14 +331,17 @@ class MotionLink:
             raise RuntimeError('请先连接主板；离线预演不会发送运动命令')
         monitor = a.server.monitor
         probe = action=='pool_trial_start' and type(body.get('trial_id')) is int and body['trial_id'] in (5,6,7)
-        water = action=='pool_trial_start' and type(body.get('trial_id')) is int and body['trial_id'] in (10,11,12,13,14)
-        if {'confirm_water','wrist','clearance_checked','clearance_sha256','w4_extra_mm','w4_extra_um'} & body.keys() and not water and action not in ('stop','pool_trial_stop'):
+        water = action=='pool_trial_start' and type(body.get('trial_id')) is int and body['trial_id'] in (10,11,12,13,14,WATER_DIRECT)
+        if {'water_task','confirm_water','wrist','clearance_checked','clearance_sha256','w4_extra_mm','w4_extra_um'} & body.keys() and not water and action not in ('stop','pool_trial_stop'):
             raise ValueError('组合试验不兼容其他运动命令')
         if (('confirm_yaw_probe' in body or 'confirm_probe_window' in body) and not probe
                 and action not in ('stop','pool_trial_stop')):
             raise ValueError('自动辨识确认仅限池试 5、6、7')
         if water:
             payload=self.water_request(body,monitor)
+            if (request_epoch is not None and a.server.stop_epoch!=request_epoch) or (
+                    a.source!='live' or a.server.monitor is not monitor or a.device_id!=payload['device_id']):
+                raise RuntimeError('已停止或连接已变化，取消本次池试')
         elif action in ('start', 'pool_trial_start'):
             confirm = (action=='pool_trial_start' and type(body.get('trial_id')) is int
                        and body['trial_id'] in (1,3) and body.get('confirm_yaw_recheck') is True)
@@ -363,8 +447,9 @@ class MotionLink:
             result = {**result, 'motion_state_pending': True}
         if action in ('start','pool_trial_start'):
             if not probe and not water:self.save({**config,'unified_yaw_recheck':False})
-            a.workspace.event('板载池试启动命令已完成' if action=='pool_trial_start' else '板载运动启动命令已完成',
-                              detail='20 s 放置后捕获深度并执行；任务在主板上运行')
+            wait=payload.get('water_task',{}).get('wait_s',20)
+            a.workspace.event('板载池试已受理' if action=='pool_trial_start' else '板载运动启动命令已完成',
+                              detail=f'设定放置 {wait} s，实际倒计时以主板为准' if action=='pool_trial_start' else '')
         elif action == 'stop':
             a.workspace.event('发生器与全部 PWM 已停止')
         elif action == 'set_frequency':

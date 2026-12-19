@@ -82,6 +82,7 @@ int httpd_register_uri_handler(httpd_handle_t h,const httpd_uri_t *r){return ESP
 #include "../main/movement_log.c"
 static cJSON *read_page(const char *q){httpd_req_t r={.query=q};assert(log_get(&r)==ESP_OK);cJSON *o=cJSON_Parse(response);assert(o);return o;}
 static bool samples_close(float a,float b){return fabsf(a-b)<1e-5f;}
+static bool direct_hold,tuned;
 /* Replay synthetic pressure and gyro through the real water controller.
  * Keep placement, return and stop visible to the production 50 Hz logger. */
 static void next_water_frame(void){
@@ -90,9 +91,10 @@ static void next_water_frame(void){
     static float heading,rate;
     static unsigned finish;
     const unsigned ids[]={WATER_ZERO,WATER_HOLD,WATER_FORWARD,WATER_PAIR,WATER_PAIR,WATER_LOCK};
-    unsigned run=(test_ms-100)/52000,at=(test_ms-100)%52000;
-    if(run>=6)return;
-    unsigned id=ids[run],session=run+1;
+    unsigned span=direct_hold?90000:52000;
+    unsigned run=(test_ms-100)/span,at=(test_ms-100)%span;
+    if(run>=(direct_hold?1:6))return;
+    unsigned id=direct_hold?WATER_DIRECT:ids[run],session=run+1;
     bool collecting=id==WATER_PAIR || id==WATER_ZERO;
     pool_trial_sequence_t *seq=&test_trial.sequence;
     water_result_t *r=&test_trial.water;
@@ -100,7 +102,13 @@ static void next_water_frame(void){
     if(!at){
         yaw_probe_result_t prior=*p;
         *r=(water_result_t){.id=id,.wrist=water_wrist,.weight_mn=70,
-                            .w4_extra_um=water_wrist==WATER_OPEN?520:0};
+                            .w4_extra_um=water_wrist==WATER_OPEN?(direct_hold?680:520):0};
+        if(tuned){
+            r->weight_mn=80;
+            r->task=(water_task_t){.enabled=true,.wait_s=12,.run_s=9,.min_hz=.85f,.start_hz=.9f,.max_hz=1.25f,
+                .a_deg=32,.b_deg=40,.depth_kp=.68f,.depth_ki=.13f,.depth_kd=.95f,
+                .yaw_kp=.054f,.yaw_kd=.0233f,.yaw_pct=90,.forward_pct=100};
+        }
         *p=(yaw_probe_result_t){0};
         if(collecting){
             p->axis=YAW_AXIS_K;p->profile=id==WATER_ZERO?YP_NEUTRAL:YP_SHORT;p->state=YP_ARMED;
@@ -112,14 +120,15 @@ static void next_water_frame(void){
             r->reference_hz=.5f*(prior.previous_hz+prior.mean_hz);
             r->lag=.5f*(prior.previous_lag+prior.lag);
         }
-        assert(pool_trial_begin(seq,water_sequence(id),test_ms*1000,water_seconds(id),.3f,.03f,.015f));
+        assert(pool_trial_begin(seq,water_sequence(id),test_ms*1000,tuned?r->task.run_s:water_seconds(id),.3f,.03f,.015f));
+        if(tuned)seq->placement_ms=12000;
         test_trial.depth_control_enabled=true;
         test_trial.water_pressure_hz=water_wrist==WATER_FOLDED?10:50;
         trial_servo.reason="pool_trial_wait_placement";
         finish=0;rate=heading=0;
     }
-    if(at<20000)return;
-    if(at==20000){
+    if(at<seq->placement_ms)return;
+    if(at==seq->placement_ms){
         float target;
         assert(pool_trial_update(seq,test_ms*1000,true,1,&target)==POOL_TRIAL_RUNNING);
         motion_config_t c=motion_defaults();
@@ -128,6 +137,7 @@ static void next_water_frame(void){
         c.center_us[2]=water_wrist==1?0:1500;c.unified_net_weight_n=.070f;
         c.autonomous=c.stabilize=c.depth_hold=c.unified_bench_frame=true;
         c.unified_frequency_max_hz=YAW_K_MAX_HZ;
+        if(tuned){c.unified_frequency_max_hz=1.25f;c.frequency_hz=.9f;c.unified_net_weight_n=.080f;}
         c.unified_depth_kp=WATER_KP;c.unified_depth_ki=WATER_KI;c.unified_depth_kd=WATER_KD;
         assert(motion_config_valid(&c) && water_config(&c));
         memset(&test_nav,0,sizeof test_nav);
@@ -159,11 +169,11 @@ static void next_water_frame(void){
     test_nav.accel_mps2[0]=.3*sin(test_ms*.002);
     test_nav.raw_accel_mps2[0]=test_nav.accel_mps2[0]+.02;
     test_nav.linear_accel_mps2[0]=999; /* Stale, separate navigation recording. */
-    if(at==20000)return;
+    if(at==seq->placement_ms)return;
     for(uint64_t ms=test_ms-15;ms<=test_ms;ms+=5){
         float t=(ms-test_motion.started_ms)*.001f;
         rate+=.005f/.28f*(10*test_motion.unified.q[U_EQ]/YAW_K_EQ_DEG-rate);
-        float sensed=rate+(id==WATER_LOCK && t>=5 && t<6?12:0);
+        float sensed=rate+(water_heading(id) && t>=5 && t<6?12:0);
         heading+=sensed*.005f;
         test_nav.attitude_quaternion[0]=cos(heading*MOTION_PI/360);
         test_nav.attitude_quaternion[3]=sin(heading*MOTION_PI/360);
@@ -171,11 +181,12 @@ static void next_water_frame(void){
         unsigned period=1000/test_trial.water_pressure_hz;
         unsigned age=(ms-test_motion.started_ms)%period;
         float sampled=(ms-age-test_motion.started_ms)*.001f;
-        float dz=id==WATER_HOLD?.03f*fmaxf(0,1-fabsf(sampled-6)) : 0;
+        float dz=(id==WATER_HOLD || direct_hold)?.03f*fmaxf(0,1-fabsf(sampled-6)) : 0;
+        if(tuned)dz=.2f*fmaxf(0,1-fabsf(sampled-3));
         motion_depth_sample(&test_motion,1+dz,ms-age,age,true);
         assert(!water_advance(&w,r,&test_motion,ms,true,test_nav.attitude_quaternion,test_nav.gyro_rps));
         if(collecting)assert(yaw_probe_tick(&probe,p,&test_motion,.005f,true));
-        if((collecting && p->state>=YP_ESTIMATE) || t>=water_seconds(id)){
+        if((collecting && p->state>=YP_ESTIMATE) || t>=seq->hold_s){
             if(collecting)assert(p->state==YP_ESTIMATE || p->state==YP_STABLE);
             finish=at;test_motion.active=false;trial_servo.reason="motion_centering";
             seq->state=POOL_TRIAL_CENTERING;seq->reason="motion_centering";
@@ -224,7 +235,8 @@ static void next_trial_frame(void){
 static void emit_pages(const char *binary_path){
     next_trial_frame();
     if(!setjmp(logger_exit))logger_task(NULL);
-    assert(s_event_seq<=EVENT_CAP && (water_wrist?s_sample_seq>4000 && s_sample_seq<SAMPLE_CAP:s_sample_seq==2700));
+    assert(s_event_seq<=EVENT_CAP && (direct_hold?s_sample_seq==(tuned?450:3000):
+        water_wrist?s_sample_seq>4000 && s_sample_seq<SAMPLE_CAP:s_sample_seq==2700));
     cJSON_Delete(read_page("kind=events&limit=1"));puts(response);
     if(binary_path){
         FILE *f=fopen(binary_path,"wb");assert(f);
@@ -254,6 +266,8 @@ int main(int argc,char **argv){
     if(argc==2 || argc==3){
         if(!strcmp(argv[1],"W1"))water_wrist=1;
         if(!strcmp(argv[1],"W2"))water_wrist=2;
+        if(!strcmp(argv[1],"DIRECT")){direct_hold=true;water_wrist=2;}
+        if(!strcmp(argv[1],"TASK")){direct_hold=tuned=true;water_wrist=1;}
         assert(water_wrist||!strcmp(argv[1],"DW")||!strcmp(argv[1],"EQ"));
         trial_pages=true;trial_dw=!strcmp(argv[1],"DW");emit_pages(argc==3?argv[2]:NULL);
         free(response);free(s_events);free(s_samples);return 0;

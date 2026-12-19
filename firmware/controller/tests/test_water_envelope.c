@@ -244,7 +244,7 @@ static void support_guards(void)
         case 5:m.depth_rejected=true;break;
         case 6:m.depth_rejections=1;break;
         case 7:dt=.21f;break;
-        case 8:m.body_rpy_deg[0]=15;break;
+        case 8:m.body_rpy_deg[0]=120;break;
         case 9:m.body_rpy_deg[1]=-15;break;
         case 10:w.depth.dz=.050f;break;
         case 11:m.depth_error_m=.050f;break;
@@ -252,7 +252,7 @@ static void support_guards(void)
         case 13:m.depth_rate_mps=.01f;break;
         }
         water_support_observe(&w,&m,dt);
-        if(fail){
+        if(fail && fail!=8){
             assert(!w.support_low);
             if(fail!=1)assert(!w.sinking);
             continue;
@@ -322,7 +322,7 @@ static void test_recovery(void)
 {
     yaw_probe_work_t y={0};
     for(unsigned mask=0;mask<64;mask++){
-        yaw_probe_result_t p={.profile=YP_NEUTRAL,.peak_tilt=mask&8?15.01f:15,
+        yaw_probe_result_t p={.profile=YP_NEUTRAL,.peak_tilt=110,.peak_pitch=mask&8?15.01f:15,
             .peak_depth=mask&4?.04001f:.04f,.peak_speed=mask&16?.05001f:.05f,
             .min_hz=1,.max_hz=mask&32?1.16f:1.14f};
         float drift=mask&1?-3.01f:3;
@@ -362,12 +362,12 @@ static void test_recovery(void)
         case 8:a.depth.stamp[9]=a.depth.stamp[8];break;
         case 9:a.depth.stamp[0]=1;break;
         case 10:s.depth_sample_ms=3079;break;
-        case 11:s.body_rpy_deg[0]=15;break;
+        case 11:s.body_rpy_deg[0]=-110;break;
         case 12:s.body_rpy_deg[1]=-15;break;
         case 13:s.depth_error_m=.030f;break;
         case 14:a.depth.vz=-.04f;break;
         }
-        assert(!water_recover(&a,&s,WATER_PAIR,.1f,.15f));
+        assert((water_recover(&a,&s,WATER_PAIR,.1f,.15f)>0)==(i==11));
     }
     puts("PASS K4R recovery bounds and 64 baseline masks");
 }

@@ -1,6 +1,7 @@
 #include "movement_log.h"
 #include "pool_sample.h"
 #include "crash_record.h"
+#include "cJSON.h"
 #include <inttypes.h>
 
 #include "board_config.h"
@@ -25,9 +26,21 @@
 
 static const char *TAG = "dumbo";
 
+#ifdef BOARD_PROFILE_N8R8
+static void *json_alloc(size_t n)
+{
+    /* Even a small status response creates many short-lived nodes. */
+    return heap_caps_malloc(n,MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+}
+#endif
+
 void app_main(void)
 {
     crash_record_boot_init();
+#ifdef BOARD_PROFILE_N8R8
+    cJSON_Hooks json_hooks={.malloc_fn=json_alloc,.free_fn=heap_caps_free};
+    cJSON_InitHooks(&json_hooks);
+#endif
     ESP_ERROR_CHECK(board_init_safe());
     esp_err_t ota_boot_err = ota_update_boot_init();
     if (ota_boot_err != ESP_OK) ESP_LOGE(TAG, "OTA boot watchdog: %s", esp_err_to_name(ota_boot_err));

@@ -2,9 +2,9 @@ import { api, bind, esc, notify } from '../api.js';
 import { store, subscribe, fresh } from '../store.js';
 
 const pages = [
-  ['motion', '运动与步态'], ['servos', '舵机与保护'],
+  ['engineering', '步态与辨识'], ['servos', '舵机与保护'],
   ['optical', '水池光学采样'], ['navigation', '实时定位'], ['force', '三维力监控'],
-  ['installation', '永久安装参数'], ['logs', '日志与维护'], ['mapping', '三维对照']
+  ['installation', '永久安装参数'], ['mapping', '三维对照']
 ];
 
 export function modeLabel(s) {
@@ -31,7 +31,8 @@ function led(rgb, label) {
 }
 
 export function mountTopbar(host, navigate) {
-  host.innerHTML = `<nav aria-label="主导航">${pages.map(([key, label], i) => `<button data-page="${key}">${i + 1}. ${label}</button>`).join('')}</nav>
+  host.innerHTML = `<nav aria-label="主导航"><button data-page="motion">池试</button><button data-page="logs">日志</button>
+    <select id="tools" aria-label="工具"><option value="">工具</option>${pages.map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select></nav>
     <div class="status"><button id="connect">正在搜索主板…</button> <span id="live-status">等待遥测</span></div>
     <button class="danger" id="stop">■ 全部停止</button>
     <dialog id="connection"><h2>主板连接</h2><div id="found">正在读取发现状态…</div>
@@ -39,6 +40,7 @@ export function mountTopbar(host, navigate) {
     <button id="manual">手动连接</button><button id="disconnect">断开</button><button id="close">关闭</button></div>
     <p class="notice">请确认电脑与主板接入同一热点，再检查地址和设备身份。</p></dialog>`;
   host.querySelectorAll('[data-page]').forEach(button => button.onclick = () => navigate(button.dataset.page));
+  host.querySelector('#tools').onchange = e => {if(e.target.value)navigate(e.target.value);else navigate('motion');};
   const dialog = host.querySelector('dialog');
   host.querySelector('#connect').onclick = () => { dialog.showModal(); void discover(); };
   host.querySelector('#close').onclick = () => dialog.close();
@@ -70,6 +72,7 @@ export function mountTopbar(host, navigate) {
   });
   // 急停始终接受点击，不使用普通 task 的执行中互斥。
   host.querySelector('#stop').onclick = async () => {
+    window.dispatchEvent(new Event('trial-stop'));
     store.cancelPreview?.();
     try { const result = await api('/gcs/api/stop', {}); notify(result.message || '停止请求已完成；舵机电源可能仍接通'); }
     catch (error) { notify('停止未确认：' + error.message, true); }
@@ -77,8 +80,10 @@ export function mountTopbar(host, navigate) {
   function update() {
     const s = store.state, link = s.link || {}, p = s.power || {}, group = s.servo_group || {}, leds = s.status_leds || s.leds || {};
     const live = fresh();
+    host.querySelector('#tools').value=pages.some(([id])=>id===store.page)?store.page:'';
     host.querySelectorAll('[data-page]').forEach(b => b.classList.toggle('active', b.dataset.page === store.page));
-    host.querySelector('#connect').textContent = live ? `已连接 · ${link.device_id || '主板'} ${link.url || ''}` : '主板离线或遥测过期';
+    host.querySelector('#connect').textContent = live ? `已连接 · ${link.device_id || '主板'}` : '连接主板';
+    host.querySelector('#connect').title=live?link.url||'主板连接':'离线或遥测过期';
     const powerMode = group.power_mode ?? p.mode ?? (p.external_supply === true ? 'external_supply' : p.external_supply === false ? 'battery' : null);
     const cell1 = group.cell1_v ?? p.cell_v?.[0], cell2 = group.cell2_v ?? p.cell_v?.[1];
     const voltage = !live ? '电源未知' : powerMode === 'external_supply'
@@ -86,6 +91,10 @@ export function mountTopbar(host, navigate) {
       : (group.battery_valid ?? p.battery_valid) ? `电池 ${group.pack_v ?? p.pack_v ?? '—'} V (${cell1 ?? '—'} / ${cell2 ?? '—'} V)`
       : `电源 ${p.pack_v ?? '—'} V · 单节未知`;
     const rtt = Number.isFinite(s.transport?.mean_rtt_ms) ? s.transport.mean_rtt_ms : '—';
+    if(store.page==='motion'){
+      host.querySelector('#live-status').textContent=live?voltage+' · '+rtt+' ms':'离线';
+      return;
+    }
     host.querySelector('#live-status').innerHTML = `${esc(modeLabel(s))} · ${esc(voltage)} · 电流 ${esc(live ? p.total_current_a ?? '—' : '—')} A · RTT ${esc(rtt)} ms · ${esc(live ? link.rssi_dbm ?? '—' : '—')} dBm · 板载 ${led(live ? leds.onboard_rgb : null, '板载灯')} 外灯 ${led(live ? leds.external_rgb : null, '外接灯')}`;
   }
   subscribe(update); setInterval(update, 1000); update(); return update;

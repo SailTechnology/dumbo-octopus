@@ -4,7 +4,39 @@ import {readFileSync} from 'node:fs';
 import {readWaterLog,noteEvidence,verdict,probeReason} from './web/water-review.js';
 
 // Use the logger emitted by test_movement_log.c, never a live log.
-if(process.argv[2]==='--board-pages'){
+if(process.argv[2]==='--board-pages'&&process.argv[3]==='DIRECT'){
+  const input=readFileSync(0,'utf8');
+  test('direct open hold: review the first session without previous trials',()=>{
+    const {report,sessions}=readWaterLog(input);
+    assert.equal(report.runs.length,1);
+    const r=report.runs[0];
+    assert.equal(r.error,undefined);
+    assert.equal(r.trial,15);
+    assert.equal(r.wrist,2);
+    assert.equal(r.w4_extra_um,680);
+    assert.equal(r.imu.distinct,3000);
+    assert.ok(r.direct.first_observed_s<=.04&&!r.lock&&!r.probe);
+    assert.ok(r.yaw_peak_deg>5&&r.yaw_tail_deg<1&&r.depth_peak_cm>2.99);
+    r.evidence=noteEvidence(r,sessions.get(r.session).samples,
+      {video:'direct',contact_free:true,begin_s:5,end_s:6});
+    assert.match(verdict(r),/回稳/);
+    assert.ok(readWaterLog(input.replace('w4_extra_um=680','w4_extra_um=520')).report.runs[0].error);
+  });
+}else if(process.argv[2]==='--board-pages'&&process.argv[3]==='TASK'){
+  const input=readFileSync(0,'utf8');
+  test('tuned folded hold with per-session envelope and no probe',()=>{
+    const r=readWaterLog(input).report.runs[0];
+    assert.equal(r.error,undefined);
+    assert.equal(r.wrist,1);
+    assert.equal(r.imu.distinct,450);
+    assert.equal(r.task.max_hz,1.25);
+    assert.equal(r.task.wait_ms,12000);
+    assert.equal(r.task.a_deg,32);
+    assert.ok(r.excursion_frames>0&&r.depth_peak_cm>19.9&&r.heave_peak_cm_s>18);
+    assert.ok(readWaterLog(input.replace('run=9 ','run=60 ')).report.runs[0].error);
+    assert.ok(readWaterLog(input.replace('water_task','removed_task')).report.runs[0].error);
+  });
+}else if(process.argv[2]==='--board-pages'){
   const input=readFileSync(0,'utf8'),wrist=Number(process.argv[3].slice(1));
   const {report,sessions}=readWaterLog(input);
   const mutate=(match,callback)=>{
@@ -29,6 +61,10 @@ if(process.argv[2]==='--board-pages'){
       assert.equal(r.stop_ms-r.center_ms,2300);
     }
     const [zero,hold,forward,a,b,lock]=report.runs;
+    const roll=mutate(r=>r.action==='probe_window',r=>r.detail=r.detail.replace(/tilt=\S+/,'tilt=120'))[0];
+    assert.equal(roll.error,undefined);
+    assert.equal(roll.probe.peak_tilt_deg,120);
+    assert.ok(mutate(r=>r.action==='probe_window',r=>r.detail=r.detail.replace(/pitch=\S+/,'pitch=16'))[0].error);
     assert.equal(report.protocol,'r66_wrist_k4b');
     assert.ok(hold.imu.distinct>=750 && hold.imu.peak_mps2>.29 && hold.imu.peak_mps2<.31);
     assert.equal(hold.imu.saturation_increase,0);
@@ -41,6 +77,7 @@ if(process.argv[2]==='--board-pages'){
     assert.ok(before.runs.every(r=>!r.error&&!r.support.engaged));
     assert.equal(zero.support.recovery_frames,0);
     assert.match(probeReason(11,12,12),/深差.*倾角/);
+    assert.match(probeReason(11,12,12,true),/深差.*俯仰/);
     assert.match(probeReason(12,63,14),/单拍漂转.*前两拍差.*深差.*倾角.*升沉.*跨度/);
     assert.match(probeReason(11,32,12),/缺少有效分项/);
     assert.match(mutate(frame(1),r=>r.allocation_flags|=131072)[0].error,/基线补偿/);

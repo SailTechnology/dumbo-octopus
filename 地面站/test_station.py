@@ -67,6 +67,28 @@ class StationTests(unittest.TestCase):
         self.a.software_stop()
         self.assertEqual(self.calls, [])
 
+    def test_pool_diagnostics_do_not_mix_boards_or_boots(self):
+        self.a.source,self.a.device_id='live','robot-test'
+        self.a.board=dict(device_id='robot-test',boot_id=11)
+        self.a.require_live=lambda:'http://127.0.0.2'
+        diagnostic=dict(self.a.board,available=True,pc=123,stack_min_free_bytes={'servo_test':800})
+        def fixture(url,path,payload=None,timeout=2):
+            self.assertIsNone(payload)
+            if path=='/api/crash':return diagnostic
+            return dict(self.a.board,protocol='dumbo_motion_v1',water_task_version=1,
+                        session_id=2,internal_heap_min_bytes=75,unrelated='ignored')
+        self.a.transport=fixture
+        self.assertEqual(self.a.motion.trial_readback()['water_task_version'],1)
+        report=app.diagnostics.read(self.a,crash=True)
+        self.assertEqual(report['crash']['pc'],123)
+        self.assertEqual(report['internal_heap_min_bytes'],75)
+        self.assertNotIn('unrelated',report['motion'])
+        for changed in (dict(boot_id=12),dict(device_id='other')):
+            diagnostic.update(self.a.board,**changed)
+            with self.assertRaises(RuntimeError):app.diagnostics.read(self.a,crash=True)
+        diagnostic.clear()
+        self.assertIsNone(app.diagnostics.read(self.a,crash=True)['crash']['available'])
+
     def test_depth_rate_forwards_only_supported_integer_on_bound_boot(self):
         self.a.source, self.a.device_id = 'live', 'robot-test'
         self.a.board = dict(device_id='robot-test', boot_id=11)

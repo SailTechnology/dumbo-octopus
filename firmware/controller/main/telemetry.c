@@ -1,6 +1,8 @@
 /* compact1 is a versioned transport encoding; the station expands named fields.
  * HTTP copies cached sensor snapshots only. No JSON allocation or peripheral I/O. */
 #include "telemetry.h"
+#include "depth_sensor.h"
+#include "task_storage.h"
 #include "navigation.h"
 #include "servo_test.h"
 #include "power_monitor.h"
@@ -23,9 +25,11 @@ static const char *yes(bool b) { return b ? "true" : "false"; }
 static esp_err_t telemetry_get(httpd_req_t *req)
 {
     /* The HTTP server serializes its handlers. Static snapshots bound stack use. */
-    static navigation_snapshot_t nav;
-    static optical_snapshot_t eyes;
-    static motion_snapshot_t motion;
+    static TASK_BUFFER navigation_snapshot_t nav;
+    static TASK_BUFFER optical_snapshot_t eyes;
+    static TASK_BUFFER motion_snapshot_t motion;
+    static TASK_BUFFER depth_snapshot_t depth;
+    depth_snapshot(&depth);
     static power_snapshot_t power;
     static servo_group_snapshot_t group;
     static servo_test_snapshot_t servo;
@@ -52,7 +56,7 @@ static esp_err_t telemetry_get(httpd_req_t *req)
     uint64_t end=pool.phase==PS_DELAY ? pool.begin : pool.end;
     uint64_t remaining=ps_live(pool.phase)&&end>now*1000 ? (end-now*1000)/1000 : 0;
     char id[13]; navigation_device_id(id);
-    static char body[2200];
+    static TASK_BUFFER char body[2200];
     const yaw_cycle_t *yc=&motion.unified.yaw_cycle;
     char recovery[192]={0};
     if(motion.active && motion.config.unified_yaw_response_dps!=0) {
@@ -75,7 +79,7 @@ static esp_err_t telemetry_get(httpd_req_t *req)
     char progress[192]={0};
     if(trial.water.id && !recovery[0] && (trial.sequence.state==POOL_TRIAL_WAIT_PLACEMENT ||
        (!motion.active || trial.water.session==motion.session_id))){
-        uint64_t start=trial.sequence.armed_us/1000+(uint64_t)(POOL_TRIAL_PLACEMENT_WAIT_S*1000);
+        uint64_t start=trial.sequence.armed_us/1000+trial.sequence.placement_ms;
         unsigned wait=trial.sequence.state==POOL_TRIAL_WAIT_PLACEMENT && now<start?(unsigned)(start-now):0;
         unsigned rest=trial.rest_until_ms>now?(unsigned)(trial.rest_until_ms-now):0;
         int used=snprintf(progress,sizeof progress,
@@ -102,6 +106,7 @@ static esp_err_t telemetry_get(httpd_req_t *req)
         "{\"protocol\":\"dumbo_telemetry_v1\",\"format\":\"compact1\",\"device_id\":\"%s\",\"boot_id\":%"PRIu32
         ",\"version\":\"%s\",\"server_ms\":%"PRIu64",\"rssi_dbm\":%d,\"mode\":\"%s\",\"control_revision\":%"PRIu32
         ",\"parameter_revision\":%"PRIu32",\"parameters_saved\":%s,"
+        "\"z\":[%u,%.0f,%u],"
         "\"power\":[%s,%s,%s,%.3f,%.3f,%.3f,%u,[%.3f,%.3f,%.3f,%.3f,%.3f],[%.2f,%.2f,%.2f,%.2f,%.2f]],"
         "\"protection\":[%s,%s,\"%s\",%u,[%.1f,%.1f,%.1f,%.1f,%.1f]],"
         "\"imu\":[%s,%s,%"PRIu64",[%.2f,%.2f,%.2f],[%.2f,%.2f,%.2f],%.2f,\"%s\"],"
@@ -115,6 +120,8 @@ static esp_err_t telemetry_get(httpd_req_t *req)
         "\"ptk_job\":{\"busy\":%s,\"job_id\":%"PRIu32",\"servo\":%u,\"status\":\"%s\"}}",
         id,navigation_board_boot_id(),esp_app_get_description()->version,now,discovery_rssi(),
         control.mode?control.mode:"idle",control.revision,motion.parameter_revision,yes(motion.parameters_saved),
+        !depth.zeroed?0u:depth.valid && isfinite(depth.depth_m) && depth.age_ms<=MOTION_DEPTH_MAX_MS?2u:1u,
+        1000*F(depth.depth_m),depth.config.rate_hz,
         yes(group.external_supply_mode),yes(group.battery_valid),yes(group.supply_valid),F(group.pack_v),F(group.cell_v[0]),F(group.cell_v[1]),mask,
         F(power.channels[0].current_a),F(power.channels[1].current_a),F(power.channels[2].current_a),F(power.channels[3].current_a),F(power.channels[4].current_a),
         F(power.channels[0].bus_v),F(power.channels[1].bus_v),F(power.channels[2].bus_v),F(power.channels[3].bus_v),F(power.channels[4].bus_v),

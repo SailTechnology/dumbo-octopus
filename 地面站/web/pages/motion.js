@@ -265,8 +265,8 @@ root.querySelector('#heading-lock').textContent=m.heading_valid===true&&Number.i
 if((m.water_progress||m.water) && m.fresh && trialState!=='idle'){
   root.querySelector('#pool-trial-status').textContent=root.querySelector('#water-live').textContent;
   if(trialState==='running'){
-    if(m.pool_trial_id!==13)root.querySelector('#heading-lock').textContent='仅观测，无回正';
-    root.querySelector('#depth-hold-status').textContent='R66 · 拍频定深'+(m.pool_trial_id===13?' · K 组合锁航':'');
+    if(![13,15].includes(m.pool_trial_id))root.querySelector('#heading-lock').textContent='仅观测，无回正';
+    root.querySelector('#depth-hold-status').textContent='R66 · 拍频定深'+(m.pool_trial_id===15?' · 展腕直启锁航':m.pool_trial_id===13?' · K 组合锁航':'');
     const wrist=(m.water_progress||m.water).wrist;
     const a=waterAmplitude(wrist,m.pool_trial_id);
     root.querySelector('#unified-amplitudes').textContent=a?a+'° / 40°':'腕态未知';

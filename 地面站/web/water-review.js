@@ -13,15 +13,15 @@ const legacy='r66_wrist_k3';
 export const versions={[protocol]:'K4B',[recoveryGuard]:'K4R',[support]:'K4S',[yawGuard]:'K4Y',[trim]:'K4T',[guarded]:'K4G',r66_wrist_k4:'K4',[legacy]:'K3'};
 const withRecovery=[protocol,recoveryGuard];
 const withYawGuard=[...withRecovery,support,yawGuard];
-export function probeReason(reason,mask,trial){
+export function probeReason(reason,mask,trial,pitchOnly=false){
   if(reason!==11&&reason!==12)return reasons[reason]||'状态异常';
   if(!Number.isInteger(mask)||mask<1||mask>(trial===14?63:31))return '基线或支撑不稳，缺少有效分项';
   const items=[trial===14?'单拍漂转 >3°/s':'两拍平均漂转 >3°/s','前两拍差 >3°/s','深差 >4 cm',
-    '倾角 >15°','升沉速度 >5 cm/s','拍频跨度 >0.15 Hz'];
+    pitchOnly?'俯仰 >15°':'倾角 >15°','升沉速度 >5 cm/s','拍频跨度 >0.15 Hz'];
   return items.filter((_,i)=>mask&(1<<i)).join('、');
 }
 export const clearance='c40b67dbd3814f8aac756f860016c8a9d1be3c967cdca342d050d7d03a40b550';
-export const waterAmplitude=(wrist,id)=>wrists[wrist]?(wrist===1?45:35)-([12,13,14].includes(id)?1.25:0):null;
+export const waterAmplitude=(wrist,id)=>wrists[wrist]?(wrist===1?45:35)-([12,13,14,15].includes(id)?1.25:0):null;
 const prior='r66-cfd-1213-4b3dc31a986b';
 const check=(ok,why)=>{if(!ok)throw Error(why);};
 const inRange=(v,a,b)=>Number.isFinite(v)&&v>=a&&v<=b;
@@ -37,7 +37,29 @@ function event(run,action){
   return matches[0].fields;
 }
 
-function checkEnvelope(rows,run,trial,wrist,version){
+function taskSettings(run,envelope,trial,wrist,version){
+  const events=run.events.filter(e=>e.action==='water_task');
+  if(!events.length&&[undefined,'0'].includes(envelope.task))return null;
+  check(version===protocol&&envelope.task==='1'&&[10,11,15].includes(trial)&&
+    (wrist!==2||envelope.w4_extra_um==='680'),'任务标记、模式或腕态不符');
+  const data=event(run,'water_task');
+  const vector=(s,n)=>{
+    const parts=s?.split('/');
+    check(parts?.length===n&&parts.every(x=>/^\d+(\.\d+)?$/.test(x)),'任务数值缺失');
+    return parts.map(Number);
+  };
+  const [min_hz,start_hz,max_hz]=vector(data.hz,3),[a_deg,b_deg]=vector(data.ab,2);
+  const [depth_kp,depth_ki,depth_kd]=vector(data.z,3),[yaw_kp,yaw_kd,yaw_pct]=vector(data.yaw,3);
+  const wait_ms=Number(data.wait),run_s=Number(data.run),forward_pct=Number(data.fwd);
+  check(Number.isInteger(wait_ms)&&inRange(wait_ms,1000,60000)&&Number.isInteger(run_s)&&inRange(run_s,3,120)&&
+    inRange(min_hz,.8,1.5)&&inRange(start_hz,min_hz,max_hz)&&max_hz<=1.5&&
+    inRange(a_deg,trial===11?25:30,waterAmplitude(wrist,trial))&&inRange(b_deg,trial===11?20:40,40)&&
+    depth_kp>0&&depth_kp<=3&&depth_ki<=1&&depth_kd<=4&&yaw_kp<=.2&&yaw_kd<=.15&&
+    (trial!==15||yaw_kp>0)&&inRange(yaw_pct,1,100)&&inRange(forward_pct,1,100),'任务参数越界');
+  return {min_hz,start_hz,max_hz,a_deg,b_deg,depth_kp,depth_ki,depth_kd,yaw_kp,yaw_kd,yaw_pct,forward_pct,wait_ms,run_s};
+}
+
+function checkEnvelope(rows,run,trial,wrist,version,task){
   const map=event(run,'motion_mapping'),center=map.center?.split('/').map(Number);
   check(map.ch==='1/0/4/3'&&map.dir==='-1/-1/-1/-1'&&map.span==='1000/1000/1000/1000'&&
     Number(map.flap)===120&&center?.length===5&&[0,1,3,4].every(i=>center[i]===1500),'通道标定不符');
@@ -58,12 +80,16 @@ function checkEnvelope(rows,run,trial,wrist,version){
       continue;
     }
     const hz=r.frequency_hz,warp=trial!==11?0:-.2+(wrist===1?.14*Math.min(1,Math.max(0,(hz-1.3)/.2)):0);
-    check(inRange(hz,.79999,1.50001)&&near(q[0],hz)&&near(q[1],warp)&&q[8]===waterAmplitude(wrist,trial)&&
-      q[9]===-30&&q[10]===40&&[2,4,6,7,11].every(j=>q[j]===0),'拍频或步态超出本次指令域');
-    check(near(q[3],-.02*q[5],.00001)&&Math.abs(q[5])<=([12,13].includes(trial)?3.75001:0),'EQ 与 DW 组合不符');
-    const course=trial===11||(trial===13&&withYawGuard.includes(version))?30:60;
-    check(Number.isFinite(scalar(r.depth_integral_force_n))&&inRange(scalar(r.depth_error_m),-.08001,.08001)&&
-      inRange(scalar(r.yaw_error_deg),-course,course)&&inRange(scalar(r.depth_rate_mps),-.10001,.10001)&&
+    check(inRange(hz,(task?.min_hz??.8)-.00001,(task?.max_hz??1.5)+.00001)&&near(q[0],hz)&&
+      near(q[1],warp*(task?.forward_pct??100)/100)&&near(q[8],task?.a_deg??waterAmplitude(wrist,trial))&&
+      q[9]===-30&&near(q[10],task?.b_deg??40)&&[2,4,6,7,11].every(j=>q[j]===0),'拍频或步态超出本次指令域');
+    const maxEq=[12,13,15].includes(trial)?3.75*(task?.yaw_pct??100)/100+.00001:0;
+    check(near(q[3],-.02*q[5],.00001)&&Math.abs(q[5])<=maxEq,'EQ 与 DW 组合不符');
+    const course=trial===11||trial===15||(trial===13&&withYawGuard.includes(version))?30:60;
+    const normal=[10,11,15].includes(trial);
+    const valid=(v,limit)=>normal?Number.isFinite(scalar(v)):inRange(scalar(v),-limit,limit);
+    check(Number.isFinite(scalar(r.depth_integral_force_n))&&valid(r.depth_error_m,.08001)&&
+      inRange(scalar(r.yaw_error_deg),normal?-180:-course,normal?180:course)&&valid(r.depth_rate_mps,.10001)&&
       Number.isInteger(r.allocation_flags)&&r.allocation_flags>=0,'深度、航向或限幅记录异常');
   }
   return rows[0].control_ticks===0?rows.slice(1):rows;
@@ -79,11 +105,13 @@ function probeStats(run,trial,revision,cycles){
   const probe={cycles,mean_hz:Number(win.mean_hz),baseline_dps:Number(win.zero),response_dps:Number(p.dps),
     previous_session:previous,previous_dps:prevGain,paired_dps:Number(p.pair),bias_dps:Number(fit.bias),
     lag_s:Number(fit.lag),train_rms:Number(fit.train),test_rms:Number(fit.test),prediction_rms:Number(win.prediction),
-    peak_tilt_deg:Number(win.tilt),peak_depth_m:Number(win.depth),peak_speed_mps:Number(win.speed)};
+    peak_tilt_deg:Number(win.tilt),peak_pitch_deg:Number(win.pitch??win.tilt),
+    peak_depth_m:Number(win.depth),peak_speed_mps:Number(win.speed)};
   check(Object.values(probe).every(Number.isFinite)&&Number.isInteger(previous)&&previous>=0&&
     inRange(min,.7999,1.5001)&&inRange(max,min,1.5001)&&inRange(probe.mean_hz,min,max)&&
     max-min<=(neutral?.151:.251)&&Math.abs(probe.baseline_dps)<=3&&
-    inRange(probe.peak_tilt_deg,0,neutral?15:20)&&inRange(probe.peak_depth_m,0,neutral?.04:.08)&&
+    inRange(probe.peak_tilt_deg,0,180)&&inRange(probe.peak_pitch_deg,0,neutral?15:20)&&
+    inRange(probe.peak_depth_m,0,neutral?.04:.08)&&
     inRange(probe.peak_speed_mps,0,neutral?.05:.10),'辨识窗口的频带、基线或运动范围异常');
   if(neutral){
     check(fit.reverse==='0'&&!previous&&!prevGain&&!probe.paired_dps&&!probe.response_dps,'零差动携带非零辨识');
@@ -154,7 +182,7 @@ function pressureTrace(rows){
 
 // These are observations of recorded commands, not a second acceptance path.
 // Keep the sign of depth error: a positive value means deeper than target.
-function depthTrace(rows){
+function depthTrace(rows,task){
   if(!rows.length)return null;
   const end=rows.at(-1).uptime_ms,tail=rows.filter(r=>end-r.uptime_ms<1000);
   const recent=pressureTrace(tail);
@@ -168,10 +196,12 @@ function depthTrace(rows){
   const attitude=rows.every(r=>r.rpy_deg?.length===3&&r.rpy_deg.every(Number.isFinite));
   return {first_ms:rows[0].uptime_ms,last_ms:end,frames:rows.length,pressure:pressureTrace(rows),
     min_hz:Math.min(...rows.map(r=>r.frequency_hz)),max_hz:Math.max(...rows.map(r=>r.frequency_hz)),
-    low_hz_pct:pct(r=>r.frequency_hz<=.801),high_hz_pct:pct(r=>r.frequency_hz>=1.499),
+    low_hz_pct:pct(r=>r.frequency_hz<=(task?.min_hz??.8)+.001),high_hz_pct:pct(r=>r.frequency_hz>=(task?.max_hz??1.5)-.001),
     limited_pct:pct(r=>r.allocation_flags&1024),isolated_frames:rows.filter(r=>r.flags&128).length,
     last_second_error_cm:pressure?100*mean(tail.map(r=>scalar(r.depth_error_m))):null,
-    tilt_peak_deg:attitude?peak(rows.map(r=>Math.max(Math.abs(r.rpy_deg[0]),Math.abs(r.rpy_deg[1])))):null};
+    tilt_peak_deg:attitude?peak(rows.map(r=>Math.max(Math.abs(r.rpy_deg[0]),Math.abs(r.rpy_deg[1])))):null,
+    roll_peak_deg:attitude?peak(rows.map(r=>r.rpy_deg[0])):null,
+    pitch_peak_deg:attitude?peak(rows.map(r=>r.rpy_deg[1])):null};
 }
 
 // Diagnostic only. Deduplicate the pressure conversions before fitting the
@@ -206,7 +236,7 @@ function supportTrace(rows,tail,run,version){
   return {engaged:weak,activation_s:weak?(rows[first].uptime_ms-run.start_ms)/1000:null,
     recovery_frames:recovery.length,recovery_first_s:recovery.length?(recovery[0].uptime_ms-run.start_ms)/1000:null,
     relative_end:weak?Math.min(1,1-run.tail_trim_mn/run.weight_mn):null,
-    top_hz:1.5-Math.max(...hz),bottom_hz:Math.min(...hz)-.8,
+    top_hz:(run.task?.max_hz??1.5)-Math.max(...hz),bottom_hz:Math.min(...hz)-(run.task?.min_hz??.8),
     at_limit_pct:100*mean(tail.map(r=>Number(trim(r)>=cap(r)-.01||trim(r)<=-39.99))),
     depth_slope_cm_s:slope,conversion_rms_cm:enough?rms(z):null,
     pitch_pp_deg:pitch.every(Number.isFinite)?Math.max(...pitch)-Math.min(...pitch):null};
@@ -223,56 +253,61 @@ function extraBound(envelope,wrist,version){
 function rejectedTrace(run,first,version){
   try{
     const envelope=event(run,'motion_envelope'),config=event(run,'motion_config');
+    const task=taskSettings(run,envelope,first.water_id,first.water_wrist,version);
     const start=run.events.find(e=>e.action==='state'&&e.fields.reason==='pool_trial_running');
     if(first!==run.samples[0]||!start||!near(first.uptime_ms,start.uptime_ms,40)||
        Number(envelope.wrist)!==first.water_wrist||Number(envelope.water)!==first.water_id||
-       envelope.map!==prior||Number(config.rev)!==first.revision||Number(config.fmax)!==1.5||
-       ![10,11,12,13,14].includes(first.water_id)||!wrists[first.water_wrist])return null;
+       envelope.map!==prior||Number(config.rev)!==first.revision||Number(config.fmax)!==(task?.max_hz??1.5)||
+       ![10,11,12,13,14,15].includes(first.water_id)||!wrists[first.water_wrist])return null;
     extraBound(envelope,first.water_wrist,version);
-    return depthTrace(checkEnvelope(run.samples,run,first.water_id,first.water_wrist,version));
+    return depthTrace(checkEnvelope(run.samples,run,first.water_id,first.water_wrist,version,task),task);
   }catch{return null;}
 }
 
 function analyze(run,poolTrials,version){
   const samples=run.samples,initial=samples[0];
   const trial=initial.water_id,wrist=initial.water_wrist,revision=initial.revision;
-  check([10,11,12,13,14].includes(trial)&&[1,2].includes(wrist)&&Number.isInteger(revision),'动作、腕态或修订缺失');
+  check([10,11,12,13,14,15].includes(trial)&&[1,2].includes(wrist)&&Number.isInteger(revision),'动作、腕态或修订缺失');
   const rejection=run.events.find(e=>e.action==='yaw_probe'&&e.fields.reason!=='0');
   if(rejection){
     const win=run.events.find(e=>e.action==='probe_window')?.fields;
     const stats=win?' · 均频 '+win.mean_hz+' Hz · 峰值深差 '+win.depth+' m · 基线 '+win.zero+' °/s':'';
     const reason=Number(rejection.fields.reason);
-    throw Error('板端拒收：'+probeReason(reason,withRecovery.includes(version)?Number(win?.baseline_mask):null,trial)+stats);
+    throw Error('板端拒收：'+probeReason(reason,withRecovery.includes(version)?Number(win?.baseline_mask):null,trial,win?.pitch!==undefined)+stats);
   }
   const [start,center,stop]=runTimes(run.events,'pool_trial_running');
   const envelope=event(run,'motion_envelope'),config=event(run,'motion_config');
   const weight=Number(envelope.prior_mN);
+  const task=taskSettings(run,envelope,trial,wrist,version);
   const pressureHz=[...withYawGuard,trim].includes(version)?Number(envelope.pressure_hz):null;
   if(pressureHz!==null)check([10,20,50].includes(pressureHz),'压力档位不符');
   check(Number(envelope.water)===trial&&Number(envelope.wrist)===wrist&&envelope.map===prior&&
-    Number.isInteger(weight)&&inRange(weight,60,95)&&Number(config.rev)===revision&&Number(config.fmax)===1.5,
+    Number.isInteger(weight)&&inRange(weight,task?20:60,task?150:95)&&Number(config.rev)===revision&&Number(config.fmax)===(task?.max_hz??1.5),
     '动作包络、先验或参数事件不符');
   for(const [state,t] of [[2,start],[6,center],[3,stop]]){
     check(poolTrials.some(e=>Number(e.fields.trial)===trial&&Number(e.fields.state)===state&&e.result===0&&
       e.fields.depth_control==='1'&&near(e.uptime_ms,t,60)),'缺少板端执行或停止事件');
   }
-  const duration=center-start,nominal={10:16000,11:8000,13:18000}[trial];
+  const duration=center-start,nominal=task?task.run_s*1000:{10:16000,11:8000,13:18000,15:60000}[trial];
   check(near(stop-center,2300,60)&&(nominal?near(duration,nominal,60):inRange(duration,10800,19060)),
     '主动段或回中时长不符');
-  const rows=checkEnvelope(samples,run,trial,wrist,version);
+  const rows=checkEnvelope(samples,run,trial,wrist,version,task);
   check(rows.length&&near(rows[0].uptime_ms,start,40)&&inRange(center-rows.at(-1).uptime_ms,0,40),'运动样本首尾缺失');
   const tail=rows.filter(r=>r.uptime_ms>=center-3000);
   check(tail.length>=140&&tail[0].uptime_ms<=center-2965&&!tail.some(r=>r.flags&128),'末 3 秒缺帧或压力隔离');
-  const trace=depthTrace(rows),recent=pressureTrace(tail);
+  const trace=depthTrace(rows,task),recent=pressureTrace(tail);
   check(trace.pressure&&recent?.distinct>=12&&recent.max_gap_ms<=250&&
     tail.every(r=>near(scalar(r.depth_target_m),scalar(tail[0].depth_target_m))&&
       near(scalar(r.depth_m)-scalar(r.depth_target_m),scalar(r.depth_error_m))),
     '压力时间戳或末 3 秒深差记录异常');
   const d=r=>100*r.depth_error_m[0],y=r=>r.yaw_error_deg[0],hz=rows.map(r=>r.frequency_hz);
-  const out={session:run.id,trial,wrist,revision,pressure_hz:pressureHz,weight_mn:weight,w4_extra_um:extraBound(envelope,wrist,version),
+  const out={session:run.id,trial,wrist,revision,task,pressure_hz:pressureHz,weight_mn:weight,w4_extra_um:extraBound(envelope,wrist,version),
     s2_us:initial.pwm_us[2]??0,start_ms:start,center_ms:center,stop_ms:stop,
     frames:rows.length,range_hz:[Math.min(...hz),Math.max(...hz)],tail_hz:mean(tail.map(r=>r.frequency_hz)),
     depth_peak_cm:peak(rows.map(d)),depth_tail_cm:rms(tail.map(d)),yaw_peak_deg:peak(rows.map(y)),yaw_tail_deg:rms(tail.map(y)),
+    heave_peak_cm_s:100*peak(rows.map(r=>scalar(r.depth_rate_mps))),
+    excursion_frames:rows.filter(r=>r.allocation_flags&0x3c0000).length,
+    clipped_frames:rows.filter(r=>r.allocation_flags&128).length,
     isolated_frames:rows.filter(r=>r.flags&128).length,force_limited_pct:100*mean(rows.map(r=>Number(!!(r.allocation_flags&1024)))),
     tail_trim_mn:scalar(rows.at(-1).depth_integral_force_n)*1000,depth_trace:trace};
   if(withYawGuard.includes(version))out.support=supportTrace(rows,tail,out,version);
@@ -284,7 +319,14 @@ function analyze(run,poolTrials,version){
   if(trial===12){
     checkExcitation(rows,start,center,run.id%2?-1:1,cycles);
   }
-  if(trial===13){
+  if(trial===15){
+    check(version===protocol&&(task||(wrist===2&&weight===70&&out.w4_extra_um===680))&&
+      envelope.source==='0'&&Number(envelope.anchor)===0&&Number(envelope.ref_hz)===0&&
+      rows.every(r=>r.water_anchor_dps===0&&r.water_gain_dps===0&&r.water_updates===0&&
+        r.yaw_response_dps===15&&r.yaw_autotrim===false&&r.yaw_lost===false),
+      '直启设置或锁航反馈不符');
+    out.direct={first_observed_s:(rows[0].uptime_ms-start)/1000,scale_dps:15};
+  }else if(trial===13){
     const last=rows.at(-1);
     check(inRange(last.water_anchor_dps,6,60)&&near(last.water_anchor_dps,Number(envelope.anchor),.01)&&
       rows.every((r,i)=>r.water_anchor_dps===last.water_anchor_dps&&inRange(r.water_gain_dps,6,60)&&
@@ -363,7 +405,7 @@ export function readWaterLog(text){
   check(Object.hasOwn(versions,h.water_protocol)&&h.water_clearance_sha256===clearance&&h.water_lift_prior===prior,
     '不是配套的 K4B、K4R、K4S、K4Y、K4T、K4G、K4 或 K3 运动日志，或净空校验不符');
   // Failure during placement has no new session ID and no corresponding samples.
-  const interruptions=poolTrials.filter(e=>[10,11,12,13,14].includes(Number(e.fields.trial))&&
+  const interruptions=poolTrials.filter(e=>[10,11,12,13,14,15].includes(Number(e.fields.trial))&&
     ['4','5'].includes(e.fields.state)).map(e=>({trial:Number(e.fields.trial),uptime_ms:e.uptime_ms,
       state:e.fields.state==='4'?'failed':'cancelled',reason:e.fields.reason}));
   const report={kind:'r66_water_review_v1',device_id:h.device_id,boot_id:h.boot_id,protocol:h.water_protocol,clearance_sha256:clearance,interruptions,
@@ -388,7 +430,7 @@ export function readWaterLog(text){
 }
 
 export function noteEvidence(run,samples,note){
-  check(!run.error&&[10,11,13].includes(run.trial)&&note?.video?.trim()&&note.contact_free===true,'缺少影像编号或无接触确认');
+  check(!run.error&&[10,11,13,15].includes(run.trial)&&note?.video?.trim()&&note.contact_free===true,'缺少影像编号或无接触确认');
   const result={video:note.video.trim(),contact_free:true};
   if(run.trial===11){
     const {along_cm,drift_cm,error_cm}=note;
@@ -400,8 +442,9 @@ export function noteEvidence(run,samples,note){
       direction:net>error_cm?'前进':net< -error_cm?'后退':'未分辨'};
   }
   check(inRange(note.end_s,0,(run.center_ms-run.start_ms)/1000-1),'扰动结束时刻须在主动段且保留至少 1 秒');
-  if(run.trial===13){
-    check(Number.isFinite(note.begin_s)&&note.begin_s>run.lock?.first_observed_s&&note.begin_s<note.end_s,
+  const heading=run.trial===13||run.trial===15;
+  if(heading){
+    check(Number.isFinite(note.begin_s)&&note.begin_s>(run.lock||run.direct)?.first_observed_s&&note.begin_s<note.end_s,
       '扰动开始必须晚于首个锁航样本，且早于扰动结束');
     result.begin_s=note.begin_s;
   }
@@ -410,7 +453,7 @@ export function noteEvidence(run,samples,note){
   check(after.length&&after.every(r=>!(r.flags&128)),'扰动后压力有隔离帧');
   // First time from which all remaining samples are inside the band for at least one second.
   const last=after.findLastIndex(r=>Math.abs(r.depth_error_m[0])>.02||
-    (run.trial===13&&Math.abs(r.yaw_error_deg[0])>5));
+    (heading&&Math.abs(r.yaw_error_deg[0])>5));
   const stable=after[last+1]?.uptime_ms;
   return {...result,end_s:note.end_s,observed_excursion:last>=0,
     recovery_s:last>=0&&stable<=run.center_ms-1000?(stable-t0)/1000:null};
@@ -433,7 +476,7 @@ export function verdict(run){
     return p.previous_session?'未配对':'仅单轮';
   }
   if(run.depth_tail_cm>(run.trial===11?3:2))return '深差超标';
-  if(run.trial===13&&run.yaw_tail_deg>5)return '航向超标';
+  if([13,15].includes(run.trial)&&run.yaw_tail_deg>5)return '航向超标';
   if(run.trial===11)return e?e.direction+' · 净 '+e.net_cm.toFixed(1)+' cm':'深差达标，待核位移';
   return !e?'末段达标，未标扰动':!e.observed_excursion?'扰动结束后未观察到越界':
     e.recovery_s===null?'未持续回稳':'回稳 '+e.recovery_s.toFixed(2)+' s';

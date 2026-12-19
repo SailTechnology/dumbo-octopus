@@ -42,8 +42,9 @@ static esp_err_t apply(const control_command_t *c)
     case CONTROL_MOTION_START:return servo_motion_start(&c->args.parameters.config);
     case CONTROL_POOL_TRIAL_START:
         if(water_profile(c->args.pool_trial.trial_id))
-            return servo_water_start(c->args.pool_trial.trial_id,c->args.pool_trial.wrist,c->args.pool_trial.weight_mn,
-                c->args.pool_trial.w4_extra_um,c->args.pool_trial.revision,c->args.pool_trial.session);
+            return servo_water_task_start(c->args.pool_trial.trial_id,c->args.pool_trial.wrist,c->args.pool_trial.weight_mn,
+                c->args.pool_trial.w4_extra_um,c->args.pool_trial.revision,c->args.pool_trial.session,
+                c->args.pool_trial.task.enabled?&c->args.pool_trial.task:NULL);
         return servo_pool_trial_start(c->args.pool_trial.trial_id,
         &c->args.pool_trial.config,c->args.pool_trial.forward_force_n);
     case CONTROL_POOL_TRIAL_STOP:servo_test_stop("pool_trial_manual_stop");return ESP_OK;

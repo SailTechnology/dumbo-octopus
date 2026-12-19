@@ -1,5 +1,6 @@
 #include "servo_test.h"
 #include "movement_log.h"
+#include "task_storage.h"
 #include "navigation.h"
 #include "pool_position.h"
 #include "power_monitor.h"
@@ -121,8 +122,11 @@ void movement_log_event(const char *action,const char *detail,int result) {
 }
 static void logger_task(void *arg) {
     (void)arg;TickType_t wake=xTaskGetTickCount();
-    motion_snapshot_t m;servo_group_snapshot_t g;servo_test_snapshot_t servo;
-    navigation_snapshot_t nav;power_snapshot_t power;
+    /* The sole logger owns these snapshots; leave stack space for formatting. */
+    static TASK_BUFFER motion_snapshot_t m;
+    servo_group_snapshot_t g;servo_test_snapshot_t servo;
+    static TASK_BUFFER navigation_snapshot_t nav;
+    power_snapshot_t power;
     uint64_t last_sample_ms=0;
     bool was_enabled=false,was_motion=false;uint32_t revision=0;const char *reason=NULL;
     pool_trial_state_t last_trial_state=POOL_TRIAL_IDLE;pool_trial_stage_t last_trial_stage=POOL_TRIAL_STAGE_NONE;
@@ -187,7 +191,8 @@ static void logger_task(void *arg) {
                 row.water_wrist=trial.water.wrist;
                 row.water_anchor=trial.water.anchor;row.water_gain=trial.water.gain;
                 row.yaw_response_dps=trial.water.effective;
-                row.yaw_autotrim=row.yaw_recovery_enabled=trial.water.id==WATER_LOCK;
+                row.yaw_autotrim=trial.water.id==WATER_LOCK;
+                row.yaw_recovery_enabled=water_heading(trial.water.id);
             }
             row.reference_rate=m.depth_target_rate_mps;row.reference_accel=m.depth_target_accel_mps2;
             row.roll_stop_deg=m.unified.roll_stop_deg;row.roll_arm_speed_mps=m.unified.roll_arm_speed_mps;
@@ -248,9 +253,10 @@ static void logger_task(void *arg) {
                     m.config.center_us[0],m.config.center_us[1],m.config.center_us[2],m.config.center_us[3],m.config.center_us[4],
                     m.config.flap_total_deg,m.config.pwm_half_span_us[0],m.config.pwm_half_span_us[1],m.config.pwm_half_span_us[2],m.config.pwm_half_span_us[3]);
                 if(trial.water.id && trial.water.session==m.session_id)
-                    snprintf(envelope,sizeof envelope,"session=%lu water=%u wrist=%u w4_extra_um=%u map=%s prior_mN=%u pressure_hz=%u source=%u ref_hz=%.4g lag=%.4g anchor=%.4g",
+                    snprintf(envelope,sizeof envelope,"session=%lu water=%u wrist=%u w4_extra_um=%u map=%s prior_mN=%u pressure_hz=%u source=%u ref_hz=%.4g lag=%.4g anchor=%.4g task=%u",
                         (unsigned long)m.session_id,trial.water.id,trial.water.wrist,trial.water.w4_extra_um,R66_CFD_ID,trial.water.weight_mn,
-                        trial.water_pressure_hz,trial.water.source_session,trial.water.reference_hz,trial.water.lag,trial.water.anchor);
+                        trial.water_pressure_hz,trial.water.source_session,trial.water.reference_hz,trial.water.lag,trial.water.anchor,
+                        trial.water.task.enabled?1u:0u);
                 else if(m.config.unified_identification_mode)
                     snprintf(envelope,sizeof envelope,"session=%lu identification=%u feedback=%s shape=%s yaw=off attitude=off ramp_s=0.75 allocate_s=0.10",
                         (unsigned long)m.session_id,m.config.unified_identification_mode,
@@ -264,6 +270,14 @@ static void logger_task(void *arg) {
                 }
                 movement_log_event("motion_config",detail,0);movement_log_event("motion_mapping",mapping,0);
                 movement_log_event("motion_load",load,0);
+                if(trial.water.session==m.session_id && trial.water.task.enabled){
+                    const water_task_t *t=&trial.water.task;
+                    snprintf(detail,sizeof detail,"session=%lu wait=%u run=%.0f hz=%.2f/%.2f/%.2f ab=%.2f/%.2f z=%.3f/%.3f/%.3f yaw=%.4f/%.4f/%.1f fwd=%.1f",
+                        (unsigned long)m.session_id,(unsigned)trial.sequence.placement_ms,t->run_s,
+                        t->min_hz,t->start_hz,t->max_hz,t->a_deg,t->b_deg,t->depth_kp,t->depth_ki,
+                        t->depth_kd,t->yaw_kp,t->yaw_kd,t->yaw_pct,t->forward_pct);
+                    movement_log_event("water_task",detail,0);
+                }
                 movement_log_event("motion_envelope",envelope,0);
                 described_session=m.session_id;
             }
@@ -288,9 +302,9 @@ static void logger_task(void *arg) {
                     (unsigned long)r->session,(unsigned)yaw_probe_reverse(r),r->bias,r->lag,
                     r->train_rms,r->test_rms,r->min_hz,r->max_hz);
                 movement_log_event("yaw_probe_fit",detail,0);
-                snprintf(detail,sizeof detail,"session=%lu trial=%u mean_hz=%.4g tilt=%.4g depth=%.4g speed=%.4g zero=%.4g prediction=%.4g baseline_mask=%u",
+                snprintf(detail,sizeof detail,"session=%lu trial=%u mean_hz=%.4g tilt=%.4g depth=%.4g speed=%.4g zero=%.4g prediction=%.4g baseline_mask=%u pitch=%.4g",
                     (unsigned long)r->session,trial.water.id?trial.water.id:(unsigned)trial.sequence.trial_id,r->mean_hz,r->peak_tilt,
-                    r->peak_depth,r->peak_speed,r->baseline_dps,r->prediction_rms,r->baseline_mask);
+                    r->peak_depth,r->peak_speed,r->baseline_dps,r->prediction_rms,r->baseline_mask,r->peak_pitch);
                 movement_log_event("probe_window",detail,0);
             }
             last_trial_state=trial.sequence.state;last_trial_stage=trial.sequence.stage;

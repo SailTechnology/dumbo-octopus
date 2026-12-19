@@ -3,6 +3,7 @@
 #include <cstring>
 #include <cstdio>
 #include "board_config.h"
+#include "task_storage.h"
 #include "navigation.h"
 #include "cpu_load.h"
 #include "pool_sample.h"
@@ -668,7 +669,7 @@ static void navigation_task(void *argument)
     Strapdown ins;
     Strapdown aided;
     Strapdown tilt_aided;
-    static MotionInertial motion_ins; // Ring storage stays off the task stack.
+    static TASK_BUFFER MotionInertial motion_ins;
     // Static storage avoids adding ~3.5 KiB to the 8 KiB navigation task stack.
     static StartupWindow<RATE, 30> startup_window;
     static ImuTimebase timebase;

@@ -73,9 +73,10 @@ export function probeResult(b,axis,trial=5){
     p.max_hz>=p.min_hz && p.max_hz-p.min_hz<=(neutral ? .15001 : .25001),'拍频或回读数据异常');
   const rest=p.rest_ms?' · 剩余静置 '+Math.ceil(p.rest_ms/1000)+' s':'';
   if(trial!==5){
+    const pitch=p.peak_pitch_deg===undefined?p.peak_tilt_deg:p.peak_pitch_deg;
     check(metrics.every(finite) && Math.abs(p.baseline_dps)<=3 && p.mean_hz>=p.min_hz-.0001 &&
       p.mean_hz<=p.max_hz+.0001 && p.peak_depth_m>=0 && p.peak_depth_m<=(neutral ? .040001 : .080001) &&
-      p.peak_tilt_deg>=0 && (neutral?p.peak_tilt_deg<=15:p.peak_tilt_deg<20) &&
+      p.peak_tilt_deg>=0 && p.peak_tilt_deg<=180 && finite(pitch) && pitch>=0 && (neutral?pitch<=15:pitch<20) &&
       p.peak_speed_mps>=0 && p.peak_speed_mps<=(neutral ? .050001 : .100001),'漂转、姿态或定深数据异常');
     if(neutral){
       check(!x && !y && !response && p.previous_session===0,'零差动检查不能携带辨识结果');
@@ -179,7 +180,7 @@ function measure({events,samples},r,axis){
   require(samples.length>=2&&Math.abs(samples[0].uptime_ms-start)<=50&&
     Math.abs(samples.at(-1).uptime_ms-center)<=50,'日志截断');
   const shape=trialShape(axis,r.sign), rad=Math.PI/180;
-  let turns=0,previous=null,first=null,end=null,freed=null,peak=0,delta=0,integral=0;
+  let turns=0,previous=null,first=null,end=null,freed=null,delta=0,integral=0;
   for(const [i,x] of samples.entries()){
     const last=samples[i-1],dt=last?(x.uptime_ms-last.uptime_ms)/1000:0;
     require(x.controller_id===3&&x.identification_mode===1&&x.revision===r.revision&&
@@ -201,8 +202,8 @@ function measure({events,samples},r,axis){
     require([1,0,4,3].every((ch,j)=>finite(x.pwm_us?.[ch])&&
       Math.abs(x.pwm_us[ch]-1500+angles[j]*1000/(j%2?60:90))<=1.1),'PWM 轨迹不符');
     require(vector(x.rpy_deg,3)&&vector(x.rate_dps,3)&&vector(x.raw_gyro_dps,3)&&
-      x.raw_gyro_dps.every(v=>Math.abs(v)<249)&&x.rpy_deg.slice(0,2).every(v=>Math.abs(v)<=30)&&
-      vector(x.imu_age_ms,1)&&x.imu_age_ms[0]>=0&&x.imu_age_ms[0]<=10,'IMU、倾角或饱和异常');
+      x.raw_gyro_dps.every(v=>Math.abs(v)<249)&&Math.abs(x.rpy_deg[1])<=30&&
+      vector(x.imu_age_ms,1)&&x.imu_age_ms[0]>=0&&x.imu_age_ms[0]<=10,'IMU、俯仰或饱和异常');
     const [roll,pitch,yaw]=x.rpy_deg;
     const rate=(Math.sin(roll*rad)*x.rate_dps[1]+Math.cos(roll*rad)*x.rate_dps[2])/Math.cos(pitch*rad);
     if(previous){
@@ -213,13 +214,13 @@ function measure({events,samples},r,axis){
     previous={rate,yaw,t:x.uptime_ms,delta,phase:x.phase_rad/rad};
     if(!freed&&x.uptime_ms>=r.release_ms)freed=previous;
     if(turns>=3){
-      first??=previous;peak=Math.max(peak,Math.abs(roll));
+      first??=previous;
       if(turns===5)end=previous;
     }
   }
   require(first&&end&&freed&&first.t>r.release_ms+err+300&&end.t+err<r.clear_until_ms&&
-    Math.abs(end.t-first.t-2000)<=30&&peak<=20&&Math.abs(r.depth_end_m-r.depth_start_m)<=.10,
-    '第 4、5 拍无干扰窗、滚转或深度代价不合格');
+    Math.abs(end.t-first.t-2000)<=30&&Math.abs(r.depth_end_m-r.depth_start_m)<=.10,
+    '第 4、5 拍无干扰窗或深度代价不合格');
   return {session:r.session,sign:r.sign,release,releaseRate:freed.rate,phase:freed.phase,
     depth:r.depth_start_m,start:Math.min(start,r.start_ack_ms),stop:Math.max(stop,r.stop_ack_ms),
     rate:(end.delta-first.delta)*1000/(end.t-first.t)};

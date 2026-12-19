@@ -1,24 +1,15 @@
 import {api,notify} from './api.js';
 import {store,setState} from './store.js';
 import {mountTopbar} from './components/topbar.js';
-import * as motion from './pages/motion.js';
-import * as servos from './pages/servos.js';
-import * as optical from './pages/optical.js';
-import * as logs from './pages/logs.js';
-import * as installation from './pages/installation.js';
-import * as navigation from './pages/navigation.js';
-import * as force from './pages/force.js';
-const mapping={async mount(root){
-  const page=await import('./pages/mapping.js');
-  if(root.isConnected)page.mount(root);
-}};
-const pages={motion,servos,optical,navigation,installation,logs,force,mapping},main=document.querySelector('#main');
+const pages={motion:'trial',engineering:'motion',servos:'servos',optical:'optical',navigation:'navigation',
+  installation:'installation',logs:'logs',force:'force',mapping:'mapping'};
+const main=document.querySelector('#main');
 let generation=0;
 const top=mountTopbar(document.querySelector('#top'),navigate);
-async function renew(){try{await api('/gcs/api/view',{page:store.page});
+async function renew(){try{await api('/gcs/api/view',{page:store.page==='engineering'?'motion':store.page});
 }catch(e){notify('页面订阅未确认：'+e.message,true);
 }}
-async function navigate(page){if(!pages[page])page='motion';
+async function navigate(page){if(!Object.hasOwn(pages,page))page='motion';
 main.firstElementChild?._dispose?.();
 store.page=page;
 const id=++generation;
@@ -27,7 +18,8 @@ location.hash=page;
 const container=document.createElement('div');
 main.replaceChildren(container);
 void renew();
-try{await pages[page].mount(container);
+try{const module=await import('./pages/'+pages[page]+'.js');
+if(id===generation)await module.mount(container);
 }catch(e){if(id===generation){container.textContent='页面加载失败：'+e.message;
 notify(e.message,true);
 }}}

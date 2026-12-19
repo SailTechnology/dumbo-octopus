@@ -872,7 +872,9 @@ class Handler(OpticalHandler):
             if parsed.path == '/gcs/api/depth':
                 return self.respond(app.depth())
             if parsed.path == '/gcs/api/board/diagnostics':
-                return self.respond(diagnostics.read(app))
+                return self.respond(diagnostics.read(app,crash=query.get('crash')==['1']))
+            if parsed.path == '/gcs/api/trial':
+                return self.respond(app.motion.trial_readback())
             if parsed.path == '/gcs/api/board/ota':
                 url=app.require_live()
                 data=app.transport(url,'/api/ota',timeout=2)
@@ -1100,7 +1102,7 @@ class Handler(OpticalHandler):
                 elif self.path == '/gcs/api/imu/mount':
                     result = app.motion.mount(body)
                 elif self.path == '/gcs/api/motion':
-                    result = app.motion.command(body)
+                    result = app.motion.command(body,request_epoch=request_epoch)
                 elif self.path == '/gcs/api/board-log/clock':
                     result = movement_logs.sync_clock(app)
                 elif self.path == '/gcs/api/parameters':

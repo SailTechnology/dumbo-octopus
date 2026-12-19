@@ -41,7 +41,7 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     bool pose_valid=nav.sensor_ready && nav.samples && nav.driver_error==ESP_OK &&
         !nav.calibrating && !nav.accel_calibrating && now>=nav.updated_ms && now-nav.updated_ms<=MOTION_IMU_MAX_MS &&
         motion_body(&s.config,nav.attitude_quaternion,nav.gyro_rps,rpy,rate);
-    uint64_t wait_ms=(uint64_t)(POOL_TRIAL_PLACEMENT_WAIT_S*1000.0f);
+    uint64_t wait_ms=trial.sequence.placement_ms;
     uint64_t armed_ms=trial.sequence.armed_us/1000;
     uint64_t wait_remaining_ms=trial.sequence.state==POOL_TRIAL_WAIT_PLACEMENT && now>armed_ms ?
         (now-armed_ms<wait_ms?wait_ms-(now-armed_ms):0) : 0;
@@ -90,6 +90,13 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON_AddStringToObject(o,"yaw_probe_protocol",YAW_PROBE_PROTOCOL);
     cJSON_AddStringToObject(o,"yaw_window_protocol",YAW_WINDOW_PROTOCOL);
     cJSON_AddStringToObject(o,"water_protocol",WATER_PROTOCOL);
+    cJSON_AddNumberToObject(o,"water_direct_id",WATER_DIRECT);
+    cJSON_AddNumberToObject(o,"water_task_version",1);
+    cJSON_AddBoolToObject(o,"imu_recording",nav.recording);
+    cJSON_AddBoolToObject(o,"external_supply_mode",group.external_supply_mode);
+    cJSON_AddBoolToObject(o,"protection_latched",group.protection.latched || single.locked_out);
+    cJSON_AddBoolToObject(o,"protection_enabled",group.protection.enabled);
+    cJSON_AddStringToObject(o,"servo_reason",single.reason?single.reason:"idle");
     cJSON_AddStringToObject(o,"water_clearance_sha256",WATER_CLEARANCE_SHA256);
     cJSON_AddNumberToObject(o,"water_max_hz",YAW_K_MAX_HZ);
     cJSON_AddNumberToObject(o,"water_pressure_hz",depth.config.rate_hz);
@@ -106,8 +113,14 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
         cJSON_AddNumberToObject(v,"wrist",water->wrist);
         cJSON_AddNumberToObject(v,"pressure_hz",trial.water_pressure_hz);
         if(water->wrist==WATER_OPEN)cJSON_AddNumberToObject(v,"w4_extra_um",water->w4_extra_um);
-        cJSON_AddNumberToObject(v,"amplitude_a_deg",water_amplitude(water->wrist,water->id));
-        cJSON_AddNumberToObject(v,"amplitude_b_deg",40);
+        cJSON_AddNumberToObject(v,"amplitude_a_deg",water->task.enabled?water->task.a_deg:water_amplitude(water->wrist,water->id));
+        if(water->task.enabled){
+            cJSON *task=cJSON_AddObjectToObject(v,"task");
+#define REPORT_FIELD(k,lo,hi) cJSON_AddNumberToObject(task,#k,water->task.k);
+            WATER_TASK_FIELDS(REPORT_FIELD)
+#undef REPORT_FIELD
+        }
+        cJSON_AddNumberToObject(v,"amplitude_b_deg",water->task.enabled?water->task.b_deg:40);
         cJSON_AddBoolToObject(v,"prior_only",true);
         cJSON_AddNumberToObject(v,"weight_mn",water->weight_mn);
         cJSON_AddNumberToObject(v,"source_session",water->source_session);
@@ -135,6 +148,7 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
         cJSON_AddNumberToObject(p,"cycles",yaw_probe_length(r));
         cJSON_AddNumberToObject(p,"mean_hz",r->mean_hz);
         cJSON_AddNumberToObject(p,"peak_tilt_deg",r->peak_tilt);
+        cJSON_AddNumberToObject(p,"peak_pitch_deg",r->peak_pitch);
         cJSON_AddNumberToObject(p,"peak_depth_m",r->peak_depth);
         cJSON_AddNumberToObject(p,"peak_speed_mps",r->peak_speed);
         cJSON_AddNumberToObject(p,"baseline_dps",r->baseline_dps);
@@ -163,7 +177,7 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON_AddBoolToObject(o,"identification_gait_shape_locked",s.config.unified_identification_mode!=U_IDENTIFICATION_OFF &&
         !(probe && trial.yaw_probe.session==s.session_id && s.active));
     cJSON_AddBoolToObject(o,"yaw_feedback_enabled",s.active && s.config.stabilize &&
-        (!water->id || (water->id==WATER_LOCK && water->effective>0) || trial.sequence.state!=POOL_TRIAL_RUNNING) &&
+        (!water->id || (water_heading(water->id) && water->effective>0) || trial.sequence.state!=POOL_TRIAL_RUNNING) &&
         s.imu_valid && s.heading_valid && s.config.unified_identification_mode==U_IDENTIFICATION_OFF);
     cJSON_AddStringToObject(o,"identification_feedback_axes",
         s.config.unified_identification_mode==U_IDENTIFICATION_DEPTH?"world_up_force_via_frequency":

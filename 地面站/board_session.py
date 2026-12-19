@@ -61,8 +61,9 @@ def normalize_compact1(data):
         if (progress or 'yaw_recovery' in data or not isinstance(p,list) or len(p)!=14
                 or any(type(p[i]) is not int for i in (0,1,2,3,4,7,13)) or p[13] not in (1,2)
                 or any(type(p[i]) not in (int,float) or not math.isfinite(p[i]) for i in (5,6,8,9,10,11))
-                or type(p[12]) is not bool or p[0] not in (10,11,12,13,14) or not 1<=p[1]<=6
-                or not 0<=p[2]<={12:10,14:6}.get(p[0],0) or not 0<=p[3]<=20000
+                or type(p[12]) is not bool or p[0] not in (10,11,12,13,14,15) or not 1<=p[1]<=6
+                or (p[0]==15 and (p[5]!=0 or p[7]!=0))
+                or not 0<=p[2]<={12:10,14:6}.get(p[0],0) or not 0<=p[3]<=(60000 if p[0] in (10,11,15) else 20000)
                 or (p[3] and p[1]!=1) or not 0<=p[4]<=10001 or not 0<=p[5]<=60
                 or not 0<=p[6]<=60 or not 0<=p[7]<=10 or abs(p[8])>40):
             raise ValueError('R66 组合试验进度无效')
@@ -74,7 +75,15 @@ def normalize_compact1(data):
                  depth_hold_active=p[12],depth_sensor_valid=p[12],
                  depth_sensor_m=p[9] if p[12] else None,depth_m=p[9] if p[12] else None,
                  depth_target_m=p[10] if p[12] else None,depth_error_m=p[9]-p[10] if p[12] else None,
-                 depth_rate_mps=p[11] if p[12] else None,yaw_feedback_enabled=p[0]==13 and p[12] and p[6]>0)
+                 depth_rate_mps=p[11] if p[12] else None,yaw_feedback_enabled=p[0] in (13,15) and p[12] and p[6]>0)
+    if 'z' in data:
+        # Compact depth: 0 unzeroed, 1 zeroed but stale, 2 fresh; mm; Hz.
+        d=data['z']
+        if (not isinstance(d,list) or len(d)!=3 or not all(type(x) is int for x in d)
+                or d[0] not in (0,1,2)):
+            raise ValueError('compact1 深度数据错误')
+        result['motion'].update(depth_sensor_valid=d[0]==2,depth_sensor_zeroed=d[0]>0,
+                                depth_sensor_m=d[1]*.001 if d[0]==2 else None,water_pressure_hz=d[2])
     if progress:
         key,trial,cycles=progress[0]
         p=data[key]
@@ -223,7 +232,7 @@ class BoardSession:
                 if key in data: motion[key]=data[key]
             motion.update(body_rpy_deg=imu.get('rpy_deg'), body_rate_dps=imu.get('rate_dps'),
                           pose_valid=imu.get('pose_valid'), pose_age_ms=imu.get('age_ms',999999),
-                          pwm_enabled=actuator.get('pwm_enabled'), pulse_us=pulses,
+                          pwm_enabled=actuator.get('pwm_enabled'), pulse_us=pulses,servo_reason=actuator.get('reason'),
                           current_frequency_hz=motion.get('current_hz'), target_frequency_hz=motion.get('target_hz'))
             with a.lock:
                 prior = a.motion.observed if a.motion.observed.get('boot_id') == motion.get('boot_id') else {}
@@ -237,7 +246,7 @@ class BoardSession:
                     elif 'probe_progress' in motion:
                         for key in ('water_progress','water','yaw_probe'):
                             merged.pop(key,None)
-                    elif prior.get('pool_trial_id') in (5,6,7,10,11,12,13,14):
+                    elif prior.get('pool_trial_id') in (5,6,7,10,11,12,13,14,15):
                         for key in ('probe_progress','yaw_probe','pool_trial_id','pool_trial_state','pool_trial_stage',
                                     'pool_trial_wait_remaining_ms','pool_trial_reason','water_progress','water'):
                             merged.pop(key,None)

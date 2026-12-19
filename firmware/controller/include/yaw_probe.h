@@ -26,7 +26,7 @@ typedef struct {
     float previous_response,paired_response;
     float response,bias,lag,train_rms,test_rms,min_hz,max_hz;
     float previous_lag,previous_bias,previous_hz,prediction_rms;
-    float mean_hz,peak_tilt,peak_depth,peak_speed,baseline_dps;
+    float mean_hz,peak_tilt,peak_pitch,peak_depth,peak_speed,baseline_dps;
 } yaw_probe_result_t;
 
 /* The workspace stays private to the control task, not in the published
@@ -197,7 +197,7 @@ static inline unsigned yaw_probe_baseline_mask(const yaw_probe_result_t *r,
     if(!(fabsf(drift)<=3))mask|=YP_DRIFT;
     if(!(fabsf(w->y[0]-w->y[1])<=3))mask|=YP_SPREAD;
     if(!(r->peak_depth<=.04f))mask|=YP_DEPTH;
-    if(!(r->peak_tilt<=15))mask|=YP_TILT;
+    if(!(r->peak_pitch<=15))mask|=YP_TILT;
     if(!(r->peak_speed<=.05f))mask|=YP_SPEED;
     if(r->profile==YP_NEUTRAL && !(r->max_hz-r->min_hz<=.15f))mask|=YP_SPAN;
     return mask;
@@ -228,12 +228,14 @@ static inline bool yaw_probe_tick(yaw_probe_work_t *w,yaw_probe_result_t *r,
         w->phase=phase;
         return true;
     }
-    r->peak_tilt=fmaxf(r->peak_tilt,fmaxf(fabsf(s->body_rpy_deg[0]),fabsf(s->body_rpy_deg[1])));
+    /* Keep the aggregate peak for old log readers, never gate on roll. */
+    r->peak_pitch=fmaxf(r->peak_pitch,fabsf(s->body_rpy_deg[1]));
+    r->peak_tilt=fmaxf(r->peak_tilt,fmaxf(fabsf(s->body_rpy_deg[0]),r->peak_pitch));
     r->peak_depth=fmaxf(r->peak_depth,fabsf(s->depth_error_m));
     r->peak_speed=fmaxf(r->peak_speed,fabsf(s->depth_rate_mps));
     if(!isfinite(heading) || !isfinite(rate) || !isfinite(s->yaw_error_deg) ||
        !isfinite(s->depth_error_m) || !isfinite(s->depth_rate_mps) ||
-       fabsf(rate)>=249 || fabsf(s->body_rpy_deg[0])>=20 || fabsf(s->body_rpy_deg[1])>=20 ||
+       fabsf(rate)>=249 || fabsf(s->body_rpy_deg[1])>=20 ||
        fabsf(s->yaw_error_deg)>60 || fabsf(s->depth_error_m)>.08f || fabsf(s->depth_rate_mps)>.10f)
         return yaw_probe_abort(r,YP_LIMIT);
     bool wrap=phase<w->phase;

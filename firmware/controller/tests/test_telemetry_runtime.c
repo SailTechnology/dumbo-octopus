@@ -11,7 +11,7 @@ typedef struct {char response[2048]; int status;} httpd_req_t;
 typedef struct {const char *uri; int method; esp_err_t (*handler)(httpd_req_t *);} httpd_uri_t;
 enum {HTTP_GET,HTTPD_500_INTERNAL_SERVER_ERROR=500};
 typedef struct {char version[32];} esp_app_desc_t;
-static const esp_app_desc_t app={"1.2.22-k4b-log-n8r8"};
+static const esp_app_desc_t app={"1.3.0-n8r8"};
 static const esp_app_desc_t *esp_app_get_description(void){return &app;}
 uint32_t navigation_board_boot_id(void){return 123456;}
 void navigation_device_id(char out[13]){memcpy(out,"abcdef123456",13);}
@@ -31,6 +31,14 @@ int main(void)
     test_nav.sensor_ready=true;test_nav.samples=1;test_nav.updated_ms=test_now;test_nav.attitude_quaternion[0]=1;test_nav.temperature_c=26.3;test_nav.state="ready";
     httpd_req_t r={.status=200};assert(telemetry_get(&r)==ESP_OK&&r.status==200);
     puts(r.response);
+    assert(strstr(r.response,"\"z\":["));
+    s_pool_trial_snapshot.water=(water_result_t){.id=WATER_DIRECT,.wrist=WATER_FOLDED};
+    s_pool_trial_snapshot.sequence.state=POOL_TRIAL_WAIT_PLACEMENT;
+    s_pool_trial_snapshot.sequence.armed_us=test_now*1000;
+    s_pool_trial_snapshot.sequence.placement_ms=60000;
+    assert(telemetry_get(&r)==ESP_OK && strstr(r.response,"\"water_progress\":[15,1,0,60000,"));
+    s_pool_trial_snapshot=(servo_pool_trial_snapshot_t){0};
+    assert(telemetry_get(&r)==ESP_OK);
     assert(strlen(r.response)<900); /* Includes identity and all compact1 groups. */
     assert(!strstr(r.response,"\"yaw_recovery\""));
     motion_snapshot_t idle=s_motion_snapshot;
