@@ -6,6 +6,8 @@
 
 #define UQ_COUNT 12
 #define UNIFIED_YAW_MODEL_ID "r66-dw-proxy-roll-geometry-20261215"
+#define UNIFIED_YAW_CONTROLLER_ID "heading-recheck-20261218"
+#define UNIFIED_SIDE_WARP_LIMIT .45f
 #define UNIFIED_YAW_ROLL_LIMIT_DEG 12.0f
 #define UNIFIED_YAW_ROLL_ARM_M .0887629f
 /* f, common warp, B retime, differential warp, A retime, equal A bias,
@@ -16,7 +18,8 @@ enum { U_MODEL_EXTRAPOLATED=1u, U_ALLOCATION_HELD=2u, U_ATTITUDE_RESIDUAL=4u,
        U_DEPTH_RESIDUAL=8u, U_YAW_RESIDUAL=16u, U_FORWARD_RESIDUAL=32u,
        U_ESTIMATOR_UNEXCITED=64u, U_PWM_CLIPPED=128u, U_IMU_HELD=256u,
        U_DEPTH_HELD=512u, U_FORCE_LIMITED=1024u, U_STARTING=2048u,
-       U_ROLL_BRAKING=4096u, U_ROLL_FLOW=8192u, U_YAW_GEOMETRY_PRIOR=16384u };
+       U_ROLL_BRAKING=4096u, U_ROLL_FLOW=8192u, U_YAW_GEOMETRY_PRIOR=16384u,
+       U_IDENTIFICATION=32768u };
 static inline float unified_clip(float x,float lo,float hi) { return fminf(hi,fmaxf(lo,x)); }
 static inline float unified_roll_yaw_arm(float bias_deg)
 {
@@ -46,7 +49,8 @@ static inline void r66_grid(const float v[3][3][3],float x,float y,float out[3])
 /* Matches dual_model.Proxy on its measured 10-parameter family. Scaling B
  * amplitude and splitting unequal A amplitudes are explicitly unmeasured
  * geometric extensions. Force coordinates are forward, left, up. */
-static inline unsigned unified_model(const float q[UQ_COUNT],unsigned mode,float out[6])
+static inline unsigned unified_model_in_frame(const float q[UQ_COUNT],unsigned mode,
+                                              bool bench_frame,float out[6])
 {
     float f[3],w[3],d[3],e[3],bias[3],rt[3],amp[3],ap[3],al[3],ar[3];
     float zero[3];
@@ -56,9 +60,14 @@ static inline unsigned unified_model(const float q[UQ_COUNT],unsigned mode,float
     float fc=unified_clip(q[U_F],.75f,1.5f);
     R66_LINE(frequency,mode,fc,f);
     float freq_scale=q[U_F]*q[U_F]/(fc*fc);
-    R66_LINE(common,mode,q[U_W],w);R66_LINE(differential,mode,q[U_DW],d);
-    R66_LINE(equal,mode,q[U_EQ],e);
-    r66_grid(opposed,-q[U_RB]/15,q[U_FB]/8,bias);
+    /* With four negative PWM slopes, shifting phase by pi negates the
+     * fundamental, not the second harmonic. Convert the five signed knots
+     * only here. The physical waveform and unmeasured moment priors stay in
+     * command coordinates. No measured Mz is available from this table. */
+    float sign=bench_frame?-1.0f:1.0f;
+    R66_LINE(common,mode,sign*q[U_W],w);R66_LINE(differential,mode,sign*q[U_DW],d);
+    R66_LINE(equal,mode,sign*q[U_EQ],e);
+    r66_grid(opposed,-sign*q[U_RB]/15,sign*q[U_FB]/8,bias);
     r66_grid(retime,q[U_AR]/.15f,q[U_BR]/.15f,rt);
     R66_LINE(amplitude,mode,q[U_A]-q[U_DA],al);
     R66_LINE(amplitude,mode,q[U_A]+q[U_DA],ar);
@@ -81,12 +90,18 @@ static inline unsigned unified_model(const float q[UQ_COUNT],unsigned mode,float
      * amplitude increment and the CAD 88.76 mm lever arm. */
     out[3]+=.0887629f*.5f*(ar[2]-al[2])*.001f*q[U_F]*q[U_F]*bscale;
     unsigned flags=U_YAW_GEOMETRY_PRIOR;
-    if(q[U_F]<.75f || q[U_F]>1.5f || fabsf(q[U_W])>.45f || fabsf(q[U_DW])>.30f ||
+    if(q[U_F]<.75f || q[U_F]>1.5f || fabsf(q[U_W])+fabsf(q[U_DW])>UNIFIED_SIDE_WARP_LIMIT+1e-6f ||
+       fabsf(q[U_DW])>.30f ||
        fabsf(q[U_AR])>.15f || fabsf(q[U_BR])>.15f || fabsf(q[U_EQ])>12 ||
        fabsf(q[U_RB])>15 || fabsf(q[U_FB])>8 || q[U_A]-fabsf(q[U_DA])<30 ||
        q[U_A]+fabsf(q[U_DA])>60 || fabsf(q[U_AP])>90 || fabsf(q[U_B]-40)>.001f ||
        fabsf(q[U_DA])>.001f)flags|=U_MODEL_EXTRAPOLATED;
     return flags;
+}
+
+static inline unsigned unified_model(const float q[UQ_COUNT],unsigned mode,float out[6])
+{
+    return unified_model_in_frame(q,mode,false,out);
 }
 
 static inline void unified_angles(const float q[UQ_COUNT],float phase,float out[4])

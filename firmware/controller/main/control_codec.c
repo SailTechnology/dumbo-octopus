@@ -3,6 +3,8 @@
 #include "control_codec.h"
 #include "parameter_codec.h"
 #include "servo_pwm_rates.h"
+#include "yaw_probe.h"
+#include "r66_water.h"
 
 static bool real(const cJSON *o,const char *key,double *v)
 {
@@ -37,6 +39,14 @@ static bool decode(const char *route,const char *action,const cJSON *o,control_c
 {
     if(!cJSON_IsObject(o)||!action)return false;
     if(!strcmp(action,"stop")){c->op=CONTROL_STOP;return true;}
+    /* A misrouted wrist command must not become an unguarded legacy start. */
+    if((strcmp(route,"/api/motion") || strcmp(action,"pool_trial_start")) &&
+       (cJSON_GetObjectItemCaseSensitive(o,"confirm_water") ||
+        cJSON_GetObjectItemCaseSensitive(o,"wrist") ||
+        cJSON_GetObjectItemCaseSensitive(o,"w4_extra_um") ||
+        cJSON_GetObjectItemCaseSensitive(o,"w4_extra_mm") ||
+        cJSON_GetObjectItemCaseSensitive(o,"clearance_checked") ||
+        cJSON_GetObjectItemCaseSensitive(o,"clearance_sha256")))return false;
     if(!strcmp(route,"/api/servo")){
         if(strcmp(action,"enable") && strcmp(action,"move") && strcmp(action,"set"))return false;
         c->op=!strcmp(action,"enable")?CONTROL_SERVO_ENABLE:!strcmp(action,"set")?CONTROL_SERVO_SET:CONTROL_SERVO_MOVE;
@@ -80,6 +90,14 @@ static bool decode(const char *route,const char *action,const cJSON *o,control_c
         }return false;
     }
     if(!strcmp(route,"/api/servo-program")){
+        if(!strcmp(action,"air_direction")){
+            bool unloaded=false;
+            c->op=CONTROL_AIR_DIRECTION;
+            return boolean(o,"unloaded",&unloaded) && unloaded &&
+                integer(o,"servo",&c->args.air.servo,4) &&
+                integer(o,"expected_revision",&c->args.air.revision,UINT32_MAX) &&
+                integer(o,"parameter_revision",&c->args.air.parameter_revision,UINT32_MAX);
+        }
         uint32_t revision;double seconds,seconds_down,hold_a=0,hold_b=0;
         if(!integer(o,"expected_revision",&revision,UINT32_MAX)||!real(o,"half_period_s",&seconds)||seconds<.02)return false;
         const cJSON *down=cJSON_GetObjectItemCaseSensitive(o,"half_period_down_s");
@@ -107,14 +125,64 @@ static bool decode(const char *route,const char *action,const cJSON *o,control_c
         return servo_program_valid(&c->args.sweep.config,seconds,seconds_down,hold_a,hold_b);
     }
     if(!strcmp(route,"/api/motion")){
-        if(!strcmp(action,"start")){c->op=CONTROL_MOTION_START;return parameter_decode(cJSON_GetObjectItemCaseSensitive(o,"config"),&c->args.parameters.config);}
+        const cJSON *axis=cJSON_GetObjectItemCaseSensitive(o,"confirm_yaw_probe");
+        const cJSON *window=cJSON_GetObjectItemCaseSensitive(o,"confirm_probe_window");
+        if((axis || window) && strcmp(action,"pool_trial_start"))return false;
+        if(!strcmp(action,"start")){
+            c->op=CONTROL_MOTION_START;
+            return parameter_decode(cJSON_GetObjectItemCaseSensitive(o,"config"),&c->args.parameters.config) &&
+                   !c->args.parameters.config.unified_yaw_recheck;
+        }
         if(!strcmp(action,"pool_trial_start")){
             c->op=CONTROL_POOL_TRIAL_START;
             uint32_t trial_id;
-            if(!integer(o,"trial_id",&trial_id,4)||trial_id<1||
-               !parameter_decode(cJSON_GetObjectItemCaseSensitive(o,"config"),&c->args.pool_trial.config))return false;
+            if(!integer(o,"trial_id",&trial_id,WATER_ZERO)||trial_id<1)return false;
             c->args.pool_trial.trial_id=(uint8_t)trial_id;
+            const cJSON *water=cJSON_GetObjectItemCaseSensitive(o,"confirm_water");
+            const cJSON *proof=cJSON_GetObjectItemCaseSensitive(o,"clearance_sha256");
+            if(water_profile(trial_id)){
+                if(!cJSON_IsString(water) || strcmp(water->valuestring,WATER_PROTOCOL) ||
+                   !cJSON_IsString(proof) || strcmp(proof->valuestring,WATER_CLEARANCE_SHA256))return false;
+                const cJSON *item;
+                cJSON_ArrayForEach(item,o){
+                    const char *k=item->string;
+                    if(!k || cJSON_GetObjectItemCaseSensitive(o,k)!=item)return false;
+                    if(strcmp(k,"trial_id") && strcmp(k,"confirm_water") && strcmp(k,"weight_mn") &&
+                       strcmp(k,"wrist") && strcmp(k,"w4_extra_um") &&
+                       strcmp(k,"clearance_checked") && strcmp(k,"clearance_sha256") &&
+                       strcmp(k,"parameter_revision") && strcmp(k,"prior_session") && strcmp(k,"boot_id") &&
+                       strcmp(k,"device_id") && strcmp(k,"action"))return false;
+                }
+                if(!integer(o,"wrist",&c->args.pool_trial.wrist,WATER_OPEN))return false;
+                c->args.pool_trial.w4_extra_um=0;
+                if(c->args.pool_trial.wrist==WATER_OPEN){
+                    if(!integer(o,"w4_extra_um",&c->args.pool_trial.w4_extra_um,WATER_W4_EXTRA_MAX_UM))return false;
+                }else if(cJSON_GetObjectItemCaseSensitive(o,"w4_extra_um"))return false;
+                return cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o,"clearance_checked")) &&
+                    water_clearance_valid(c->args.pool_trial.wrist,c->args.pool_trial.w4_extra_um) &&
+                    integer(o,"weight_mn",&c->args.pool_trial.weight_mn,95) &&
+                    c->args.pool_trial.weight_mn>=60 &&
+                    integer(o,"parameter_revision",&c->args.pool_trial.revision,UINT32_MAX) &&
+                    integer(o,"prior_session",&c->args.pool_trial.session,UINT32_MAX);
+            }
+            if(water || proof || cJSON_GetObjectItemCaseSensitive(o,"wrist") ||
+               cJSON_GetObjectItemCaseSensitive(o,"w4_extra_um") || cJSON_GetObjectItemCaseSensitive(o,"w4_extra_mm") ||
+               cJSON_GetObjectItemCaseSensitive(o,"clearance_checked") || trial_id>POOL_TRIAL_NEUTRAL ||
+               !parameter_decode(cJSON_GetObjectItemCaseSensitive(o,"config"),&c->args.pool_trial.config))return false;
+            const cJSON *confirm=cJSON_GetObjectItemCaseSensitive(o,"confirm_yaw_recheck");
+            if(c->args.pool_trial.config.unified_yaw_recheck){
+                if((trial_id!=1 && trial_id!=3) || !cJSON_IsTrue(confirm))return false;
+            }else if(confirm)return false;
             const cJSON *force=cJSON_GetObjectItemCaseSensitive(o,"forward_force_demands_n");
+            if(trial_id==POOL_TRIAL_SHORT_PROBE || trial_id==POOL_TRIAL_NEUTRAL){
+                const char *required=trial_id==POOL_TRIAL_SHORT_PROBE?"short_8":"neutral_6";
+                if(!cJSON_IsString(window) || strcmp(window->valuestring,required))return false;
+            }else if(window)return false;
+            if(pool_trial_probe(trial_id)){
+                const motion_config_t *cfg=&c->args.pool_trial.config;
+                if(force || !cJSON_IsString(axis) || !yaw_probe_config(cfg) ||
+                   strcmp(axis->valuestring,cfg->unified_yaw_disable_eq?"DW":"EQ"))return false;
+            }else if(axis)return false;
             if(c->args.pool_trial.trial_id==3){
                 if(!cJSON_IsArray(force)||cJSON_GetArraySize(force)!=(int)POOL_TRIAL_FORWARD_LEVELS)return false;
                 for(unsigned i=0;i<POOL_TRIAL_FORWARD_LEVELS;i++){const cJSON *v=cJSON_GetArrayItem(force,i);if(!cJSON_IsNumber(v)||!isfinite(v->valuedouble)||v->valuedouble<0.0||v->valuedouble>10.0)return false;c->args.pool_trial.forward_force_n[i]=(float)v->valuedouble;}

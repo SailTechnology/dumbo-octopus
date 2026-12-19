@@ -14,10 +14,16 @@ esp_err_t parameter_store_load(motion_config_t *config) {
     }
     if(e==ESP_OK)e=nvs_get_str(h,"schema1",body,&n);
     nvs_close(h);
-    if(e==ESP_OK) {cJSON *o=cJSON_Parse(body);if(!parameter_decode(o,config))e=ESP_ERR_INVALID_ARG;cJSON_Delete(o);}
+    if(e==ESP_OK) {
+        cJSON *o=cJSON_Parse(body);
+        if(!parameter_decode(o,config))e=ESP_ERR_INVALID_ARG;
+        else config->unified_yaw_recheck=false;
+        cJSON_Delete(o);
+    }
     free(body);return e;
 }
 esp_err_t parameter_store_save(const motion_config_t *config) {
+    if(!config || config->unified_yaw_recheck)return ESP_ERR_INVALID_ARG;
     cJSON *o=parameter_encode(config);if(!o)return ESP_ERR_NO_MEM;
     char *body=cJSON_PrintUnformatted(o);cJSON_Delete(o);if(!body)return ESP_ERR_NO_MEM;
     nvs_handle_t h;esp_err_t e=nvs_open("motion_params",NVS_READWRITE,&h);

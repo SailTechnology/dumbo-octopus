@@ -17,6 +17,7 @@ typedef struct {
     double position, half_period_s, half_period_down_s;
     double hold_a_s, hold_b_s;
     uint64_t hold_until_ms;
+    uint64_t air_end_ms;
     bool holding;
     int direction;
     uint16_t pulse_us;
@@ -46,6 +47,24 @@ static inline uint16_t servo_program_pulse(const servo_program_snapshot_t *s)
         pulse+=(s->position-c->neutral)*(c->max_pulse_us-center)/(c->max_angle-c->neutral);
     if(c->inversion)pulse=c->min_pulse_us+c->max_pulse_us-pulse;
     return (uint16_t)lround(fmax(c->min_pulse_us,fmin(c->max_pulse_us,pulse)));
+}
+
+#define AIR_DIRECTION_MS 1800U
+#define AIR_DELTA_US 20
+/* One positive PWM excursion. Use elapsed time so a missed tick cannot
+ * turn a single direction check into repeated oscillation. */
+static inline void servo_air_advance(servo_program_snapshot_t *s,uint64_t now)
+{
+    uint64_t ms=now-(s->air_end_ms-AIR_DIRECTION_MS);
+    double fraction=ms<=400 || ms>=1400 ? 0 :
+        ms<600 ? (ms-400)/200.0 : ms>1200 ? (1400-ms)/200.0 : 1;
+    s->direction=ms<=400 || ms>=1400 ? 0 : ms<1200 ? 1 : -1;
+    s->position=s->config.neutral+fraction*AIR_DELTA_US;
+    s->pulse_us=servo_program_pulse(s);
+    uint32_t dt=(uint32_t)(now-s->updated_ms);
+    if(!s->ticks || dt<s->interval_min_ms)s->interval_min_ms=dt;
+    if(dt>s->interval_max_ms)s->interval_max_ms=dt;
+    s->interval_total_ms+=dt;s->updated_ms=now;++s->ticks;
 }
 
 /* Execute one local output period. HTTP timing never enters this integration. */

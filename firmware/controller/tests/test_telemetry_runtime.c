@@ -1,6 +1,7 @@
 #define main servo_runtime_main
 #include "test_servo_group_runtime.c"
 #undef main
+#include <stdlib.h>
 #include "optical_eye.h"
 #include "pool_sample.h"
 #include "status_led.h"
@@ -10,7 +11,7 @@ typedef struct {char response[2048]; int status;} httpd_req_t;
 typedef struct {const char *uri; int method; esp_err_t (*handler)(httpd_req_t *);} httpd_uri_t;
 enum {HTTP_GET,HTTPD_500_INTERNAL_SERVER_ERROR=500};
 typedef struct {char version[32];} esp_app_desc_t;
-static const esp_app_desc_t app={"1.0.0-n8r8"};
+static const esp_app_desc_t app={"1.2.22-k4b-log-n8r8"};
 static const esp_app_desc_t *esp_app_get_description(void){return &app;}
 uint32_t navigation_board_boot_id(void){return 123456;}
 void navigation_device_id(char out[13]){memcpy(out,"abcdef123456",13);}
@@ -31,6 +32,48 @@ int main(void)
     httpd_req_t r={.status=200};assert(telemetry_get(&r)==ESP_OK&&r.status==200);
     puts(r.response);
     assert(strlen(r.response)<900); /* Includes identity and all compact1 groups. */
+    assert(!strstr(r.response,"\"yaw_recovery\""));
+    motion_snapshot_t idle=s_motion_snapshot;
+    s_motion_snapshot.active=s_motion_snapshot.config.unified_yaw_recovery=true;
+    s_motion_snapshot.config.unified_yaw_response_dps=-12;
+    s_motion_snapshot.config.unified_cruise_refine=true;
+    s_motion_snapshot.unified.yaw_cycle=(yaw_cycle_t){.recovery=YR_SHAPE,.lost=true,
+        .losses=3,.capped=true,.limit_n=.064f,.weak_cycles=2};
+    assert(telemetry_get(&r)==ESP_OK && r.status==200 && strlen(r.response)<1024);
+    assert(strstr(r.response,"\"yaw_recovery\":[true,2,true,3,true,0.06400,true,false,2]"));
+    assert(!strstr(r.response,"\"yaw_recheck\""));
+    s_motion_snapshot.config.unified_yaw_recheck=true;
+    s_motion_snapshot.unified.yaw_cycle.check=(yaw_recheck_t){.state=YQ_RUN,.step=6,.drive=-4};
+    assert(telemetry_get(&r)==ESP_OK && r.status==200 && strlen(r.response)<1024);
+    assert(strstr(r.response,"\"yaw_recheck\":[2,6,0,0.0000,-4.000]"));
+    if(getenv("R66_RECOVERY_FIXTURE"))puts(r.response);
+    s_motion_snapshot=idle;
+    s_pool_trial_snapshot.sequence.trial_id=5;
+    s_pool_trial_snapshot.sequence.state=POOL_TRIAL_WAIT_PLACEMENT;
+    s_pool_trial_snapshot.sequence.armed_us=test_now*1000;
+    s_pool_trial_snapshot.yaw_probe.axis=U_DW;
+    assert(telemetry_get(&r)==ESP_OK && r.status==200 && strlen(r.response)<1024);
+    assert(strstr(r.response,"\"probe_progress\":[1,\"DW\",0,20000]"));
+    s_pool_trial_snapshot.sequence.state=POOL_TRIAL_RUNNING;
+    s_pool_trial_snapshot.yaw_probe.step=7;
+    assert(telemetry_get(&r)==ESP_OK && strstr(r.response,"\"probe_progress\":[2,\"DW\",7,0]"));
+    assert(!strstr(r.response,"paired_response"));
+    s_pool_trial_snapshot.sequence.trial_id=6;
+    assert(telemetry_get(&r)==ESP_OK && strstr(r.response,"\"short_progress\":[2,\"DW\",7,0]"));
+    s_pool_trial_snapshot.sequence.trial_id=7;s_pool_trial_snapshot.yaw_probe.step=1;
+    assert(telemetry_get(&r)==ESP_OK && strstr(r.response,"\"neutral_progress\":[2,\"DW\",1,0]"));
+    s_pool_trial_snapshot.water=(water_result_t){.id=WATER_LOCK,.wrist=WATER_OPEN,.session=31,
+        .gain=12,.effective=13,.updates=2,.trim_n=-.004f};
+    s_pool_trial_snapshot.yaw_probe=(yaw_probe_result_t){0};
+    s_motion_snapshot.active=s_motion_snapshot.depth_valid=true;
+    s_motion_snapshot.session_id=31;
+    assert(telemetry_get(&r)==ESP_OK && r.status==200 && strlen(r.response)<1024);
+    assert(strstr(r.response,"\"water_progress\":[13,2,0,0,0,12.000,13.000,2,-4.00,"));
+    if(getenv("R66_RECOVERY_FIXTURE"))puts(r.response);
+    s_motion_snapshot=idle;
+    s_pool_trial_snapshot=(servo_pool_trial_snapshot_t){0};
+    assert(telemetry_get(&r)==ESP_OK && !strstr(r.response,"\"yaw_recovery\""));
+    assert(!strstr(r.response,"probe_progress"));
     assert(strstr(r.response,"\"pool_sample\":[\"complete\",99,0,[48000,6200,6200]]"));
     test_power.channels[0].current_a=NAN;assert(telemetry_get(&r)==ESP_OK);
     assert(!strstr(r.response,"nan")&&!strstr(r.response,"inf"));

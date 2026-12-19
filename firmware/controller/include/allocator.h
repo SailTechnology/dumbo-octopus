@@ -7,12 +7,27 @@ typedef struct {
     float target[5]; /* roll/pitch moments, world-up force, yaw moment, heading force */
     float scale_z,scale_f,low[UQ_COUNT],high[UQ_COUNT],angle_low[4],angle_high[4];
     unsigned mode,evaluations;
+    bool bench_frame,rate_yaw;
     float range[5],attitude_tolerance,start[UQ_COUNT];
 } unified_allocation_problem_t;
+
+enum { U_IDENTIFICATION_OFF, U_IDENTIFICATION_FIXED, U_IDENTIFICATION_DEPTH };
 
 static inline void unified_project(const unified_allocation_problem_t *p,float q[UQ_COUNT])
 {
     for(unsigned i=0;i<UQ_COUNT;i++)q[i]=unified_clip(q[i],p->low[i],p->high[i]);
+    /* W +/- DW share one per-side budget. Preserve differential authority
+     * within the current local box before reducing the common component. */
+    float nearest_w=unified_clip(0,p->low[U_W],p->high[U_W]);
+    float dw_limit=fmaxf(0,UNIFIED_SIDE_WARP_LIMIT-fabsf(nearest_w));
+    q[U_DW]=unified_clip(q[U_DW],fmaxf(p->low[U_DW],-dw_limit),fminf(p->high[U_DW],dw_limit));
+    float w_limit=fmaxf(0,UNIFIED_SIDE_WARP_LIMIT-fabsf(q[U_DW]));
+    q[U_W]=unified_clip(q[U_W],fmaxf(p->low[U_W],-w_limit),fminf(p->high[U_W],w_limit));
+    if(p->low[U_EQ]==0 && p->high[U_EQ]==0) {
+        float rb_low=fmaxf(p->angle_low[2],-p->angle_high[0]);
+        float rb_high=fminf(p->angle_high[2],-p->angle_low[0]);
+        q[U_RB]=unified_clip(q[U_RB],rb_low,rb_high);
+    }
     float ab[2]={q[U_EQ]-q[U_RB],q[U_EQ]+q[U_RB]};
     float aa[2]={q[U_A]-q[U_DA],q[U_A]+q[U_DA]};
     for(unsigned i=0;i<2;i++) {
@@ -36,12 +51,6 @@ static inline void unified_seed(float max_f,float q[UQ_COUNT])
     q[U_F]=fminf(max_f,q[U_F]);
 }
 
-static inline bool unified_hover_hold(const motion_config_t *c)
-{
-    return c->depth_hold && c->stabilize && fabsf(c->forward_force_n)<1e-5f &&
-           fabsf(c->yaw_rate_dps)<1e-5f;
-}
-
 static inline void unified_problem(unified_allocation_problem_t *p,const motion_config_t *c)
 {
     const float low[UQ_COUNT]={0,-.45f,-.15f,-.30f,-.15f,-90,-90,-60,0,-90,0,-90};
@@ -60,24 +69,28 @@ static inline void unified_problem(unified_allocation_problem_t *p,const motion_
         /* Hold inside the measured R66 family when hovering. Only the forward
          * experiment widens B to meet its larger thrust request; it stays an
          * explicitly flagged model extension. */
-        if(c->forward_force_n>.03f) {
-            p->low[U_B]=40;p->high[U_B]=50;
-        } else if(c->forward_force_n<-.03f) {
-            p->low[U_B]=30;p->high[U_B]=40;
-        } else {
-            p->low[U_B]=p->high[U_B]=40;
-        }
+        /* The corrected branch uses the measured B=40 family, not the old
+         * direction-dependent B extension for high forward demands. */
+        float b_extension=c->unified_bench_frame?0:10*unified_clip((fabsf(c->forward_force_n)-.03f)/.09f,0,1);
+        p->low[U_B]=40-(c->forward_force_n<0?b_extension:0);
+        p->high[U_B]=40+(c->forward_force_n>0?b_extension:0);
         p->high[U_DA]=p->low[U_DA]=0;
-        if(unified_hover_hold(c)) {
-            /* The pool log showed prolonged full differential warp during
-             * heading drift. Bound asymmetry and keep the seeded stroke phase. */
-            p->low[U_DW]=-.10f;p->high[U_DW]=.10f;
-            p->low[U_EQ]=-UNIFIED_YAW_ROLL_LIMIT_DEG;p->high[U_EQ]=UNIFIED_YAW_ROLL_LIMIT_DEG;
-            p->low[U_RB]=-5;p->high[U_RB]=5;
-            p->low[U_FB]=-3;p->high[U_FB]=3;
-            p->low[U_AP]=-45;p->high[U_AP]=-15;
-        }
+        /* Blend from the hover envelope to the forward envelope without
+         * changing the yaw law when thrust or heading-rate commands cross zero. */
+        float forward=unified_clip(fabsf(c->forward_force_n)/.12f,0,1);
+        float dw=.10f+.20f*forward,rb=5+10*forward,fb=3+5*forward;
+        p->low[U_DW]=-dw;p->high[U_DW]=dw;
+        p->low[U_EQ]=-UNIFIED_YAW_ROLL_LIMIT_DEG;p->high[U_EQ]=UNIFIED_YAW_ROLL_LIMIT_DEG;
+        p->low[U_RB]=-rb;p->high[U_RB]=rb;
+        p->low[U_FB]=-fb;p->high[U_FB]=fb;
+        p->low[U_AP]=-45-45*forward;p->high[U_AP]=-15+105*forward;
     }
+    /* The optional stopped-state comparison cannot claim the unmeasured EQ
+     * yaw moment. DW and the remaining moment model are still proxy values. */
+    if(c->unified_yaw_disable_eq)p->low[U_EQ]=p->high[U_EQ]=0;
+    if(c->unified_yaw_disable_dw)p->low[U_DW]=p->high[U_DW]=0;
+    p->bench_frame=c->unified_bench_frame;
+    p->rate_yaw=c->unified_yaw_response_dps!=0;
     p->mode=c->gait_mode;p->scale_z=p->scale_f=1;p->evaluations=0;
     /* Attitude is a soft, last-priority objective: its angle band is applied
      * in the target calculation, not as a large moment-error deadband here. */
@@ -90,6 +103,40 @@ static inline void unified_problem(unified_allocation_problem_t *p,const motion_
     }
     unified_seed(p->high[U_F],p->start);
     unified_project(p,p->start);
+}
+
+/* Pin the measured gait family for controlled comparisons. Reject an
+ * unreachable request instead of silently changing the experimental input. */
+static inline bool unified_identification_problem(unified_allocation_problem_t *p,
+                                                   const motion_config_t *c)
+{
+    if(c->unified_identification_mode!=U_IDENTIFICATION_FIXED &&
+       c->unified_identification_mode!=U_IDENTIFICATION_DEPTH)return false;
+    bool depth=c->unified_identification_mode==U_IDENTIFICATION_DEPTH;
+    if(!c->stabilize || c->controller_id!=3 || c->depth_hold!=depth ||
+       c->forward_force_n!=0 || c->yaw_rate_dps!=0 || c->unified_adaptation)return false;
+    const float low[UQ_COUNT]={.75f,-.45f,-.15f,-.30f,-.15f,-12,-15,-8,30,-90,40,0};
+    const float high[UQ_COUNT]={1.5f,.45f,.15f,.30f,.15f,12,15,8,60,90,40,0};
+    const float *q=c->unified_identification_gait;
+    for(unsigned i=0;i<UQ_COUNT;i++)
+        if(!isfinite(q[i]) || q[i]<low[i] || q[i]>high[i])return false;
+    if(!isfinite(c->unified_frequency_max_hz) || q[U_F]>c->unified_frequency_max_hz ||
+       (c->unified_yaw_disable_eq && q[U_EQ]!=0) ||
+       (c->unified_yaw_disable_dw && q[U_DW]!=0) ||
+       fabsf(q[U_W])+fabsf(q[U_DW])>UNIFIED_SIDE_WARP_LIMIT+1e-7f)return false;
+    unified_problem(p,c);
+    memcpy(p->low,q,sizeof p->low);memcpy(p->high,q,sizeof p->high);
+    memcpy(p->start,q,sizeof p->start);
+    if(depth) {
+        p->low[U_F]=.75f;
+        p->high[U_F]=fminf(1.5f,c->unified_frequency_max_hz);
+    }
+    float projected[UQ_COUNT];memcpy(projected,q,sizeof projected);
+    unified_project(p,projected);
+    for(unsigned i=0;i<UQ_COUNT;i++)if(fabsf(projected[i]-q[i])>1e-4f)return false;
+    memset(p->target,0,sizeof p->target);memset(p->range,0,sizeof p->range);
+    p->range[2]=depth?.14f*p->high[U_F]*p->high[U_F]:0;
+    return true;
 }
 
 /* Constrain the solver itself so its residuals refer to reachable steps.
@@ -108,14 +155,16 @@ static inline void unified_local_bounds(unified_allocation_problem_t *p,const fl
 
 static inline unsigned unified_predict(unified_allocation_problem_t *p,const float q[UQ_COUNT],float w[6],float y[5])
 {
-    unsigned flags=unified_model(q,p->mode,w);++p->evaluations;
+    unsigned flags=unified_model_in_frame(q,p->mode,p->bench_frame,w);++p->evaluations;
     /* The observable vertical scale applies to the force and its geometric
      * lever moments. Forward gain stays at its prior without velocity sensing. */
     float z0=w[2];w[0]*=p->scale_f;w[1]*=p->scale_f;w[2]*=p->scale_z;
     w[3]+=(p->scale_z-1)*(-.00001926849f-.074f*q[U_DW])*z0;
     w[4]+=(p->scale_z-1)*.0046673123f*z0;
     w[5]+=(p->scale_z-1)*unified_roll_yaw_arm(q[U_EQ])*z0;
-    y[0]=w[3];y[1]=w[4];y[2]=0;y[3]=w[5];y[4]=0;
+    /* With a measured signed channel the rate loop owns yaw directly.
+     * Keep the unvalidated Mz prior for diagnostics, never optimize it too. */
+    y[0]=w[3];y[1]=w[4];y[2]=0;y[3]=p->rate_yaw?0:w[5];y[4]=0;
     for(unsigned j=0;j<3;j++){y[2]+=p->up[j]*w[j];y[4]+=p->heading[j]*w[j];}
     return flags;
 }

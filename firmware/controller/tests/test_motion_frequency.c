@@ -31,8 +31,27 @@ static void test_pool_overlay(void){
     c.channel[0]=4;motion_begin(&s,&c,65000,10);s.imu_valid=true;
     assert(!motion_pool_request(&s,10,0,65010,65010,.75f));
 }
+static void test_identification_frequency_lock(void){
+    for(unsigned mode=U_IDENTIFICATION_FIXED;mode<=U_IDENTIFICATION_DEPTH;mode++) {
+        motion_config_t c=motion_defaults();
+        c.controller_id=3;c.stabilize=true;c.depth_hold=mode==U_IDENTIFICATION_DEPTH;
+        c.unified_adaptation=false;c.unified_identification_mode=mode;
+        c.frequency_hz=.75f;
+        for(unsigned i=0;i<4;i++)c.channel[i]=i;
+        assert(motion_config_valid(&c));
+        motion_snapshot_t s;motion_begin(&s,&c,1000,7);
+        s.parameter_revision=3;s.imu_valid=true;s.phase_rad=.5f;
+        motion_snapshot_t before=s;
+        assert(!motion_set_frequency(&s,.80f));
+        assert(memcmp(&s,&before,sizeof s)==0);
+        assert(!motion_pool_request(&s,7,3,1010,1020,.80f));
+        assert(memcmp(&s,&before,sizeof s)==0);
+    }
+    puts("PASS identification rejects live frequency and overlay updates without state changes");
+}
 int main(void){
     test_pool_overlay();
+    test_identification_frequency_lock();
     motion_config_t c=motion_defaults();c.frequency_hz=5;c.amplitude_us=300;c.twist_us=200;
     c.target_roll_deg=80;c.center_us[0]=1000;assert(motion_config_valid(&c));
     motion_snapshot_t s;motion_begin(&s,&c,1000,1);

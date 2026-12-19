@@ -10,9 +10,11 @@ static void test_pool_trial_sequence(void)
     assert(pool_trial_forward_level(29999999ULL)==0);
     assert(pool_trial_forward_level(30000000ULL)==1);
     assert(pool_trial_forward_level(59999999ULL)==1);
-    assert(fabsf(pool_trial_forward_model_force(.12f)+.12f)<1e-6f);
-    assert(fabsf(pool_trial_forward_model_force(.27f)+.27f)<1e-6f);
-    assert(pool_trial_forward_model_force(0)==0);
+    assert(fabsf(pool_trial_forward_model_force(.12f,false)+.12f)<1e-6f);
+    assert(fabsf(pool_trial_forward_model_force(.27f,false)+.27f)<1e-6f);
+    assert(pool_trial_forward_model_force(0,false)==0);
+    assert(pool_trial_forward_model_force(.12f,true)==.12f);
+    assert(pool_trial_forward_model_force(.27f,true)==.27f);
     assert(fabsf(pool_trial_depth_limit_m(1)-.10f)<1e-6f);
     assert(fabsf(pool_trial_depth_limit_m(2)-.40f)<1e-6f);
     assert(fabsf(pool_trial_depth_limit_m(3)-.10f)<1e-6f);
@@ -51,7 +53,24 @@ static void test_pool_trial_sequence(void)
     assert(p.state==POOL_TRIAL_COMPLETE && p.stage==POOL_TRIAL_STAGE_FINISHED);
     assert(fabsf(p.reference_m-2.0f)<1e-4f && fabsf(target-2.0f)<1e-4f);
     assert(max_speed<=.03001f && max_accel<=.0151f);
-    assert(!pool_trial_begin(&p,5,t,1.0f,.3f,.03f,.015f));
+    assert(!pool_trial_begin(&p,8,t,1.0f,.3f,.03f,.015f));
+    for(unsigned id=6;id<=7;id++){
+        assert(pool_trial_begin(&p,id,t,1.0f,.3f,.03f,.015f));
+        assert(pool_trial_update(&p,t+20000000,true,2,&target)==POOL_TRIAL_RUNNING);
+        assert(p.stage==POOL_TRIAL_STAGE_HOLD_HIGH);
+        for(unsigned i=1;i<120;i++)
+            assert(pool_trial_update(&p,t+20000000+i*100000,true,2,&target)==POOL_TRIAL_RUNNING);
+        assert(pool_trial_update(&p,t+32000000,true,2,&target)==POOL_TRIAL_FAILED);
+        assert(!strcmp(p.reason,"yaw_probe_timeout"));
+    }
+    assert(pool_trial_begin(&p,5,t,1.0f,.3f,.03f,.015f));
+    assert(pool_trial_update(&p,t+19999999,true,2,&target)==POOL_TRIAL_WAIT_PLACEMENT);
+    assert(pool_trial_update(&p,t+20000000,true,2,&target)==POOL_TRIAL_RUNNING);
+    assert(p.stage==POOL_TRIAL_STAGE_HOLD_HIGH && target==2);
+    for(unsigned i=1;i<300;i++)
+        assert(pool_trial_update(&p,t+20000000+i*100000,true,2,&target)==POOL_TRIAL_RUNNING);
+    assert(pool_trial_update(&p,t+50000000,true,2,&target)==POOL_TRIAL_FAILED);
+    assert(!strcmp(p.reason,"yaw_probe_timeout"));
     assert(pool_trial_begin(&p,3,t,1.0f,.3f,.03f,.015f));
     pool_trial_update(&p,t+10000,true,1.0f,&target);
     pool_trial_fail(&p,"depth_invalid");

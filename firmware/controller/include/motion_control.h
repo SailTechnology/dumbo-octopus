@@ -17,6 +17,9 @@
 #include "control_algorithms.h"
 #include "motion_generator.h"
 #include "unified_control.h"
+#ifdef R66_CFD_REPLAY
+#include "r66_closed.h"
+#endif
 /* Portable WP4 entry points are compiled with firmware, but are not selected
  * by the live servo owner or the legacy HTTP/parameter APIs in this offline task. */
 #include "wp4_control.h"
@@ -37,6 +40,9 @@ typedef struct {
     int parameter_load_error;
     controller_state_t controller;
     unified_state_t unified;
+#ifdef R66_CFD_REPLAY
+    r66_closed_t cfd;
+#endif
     float phase_rad, current_frequency_hz, ramp, body_rpy_deg[3], body_rate_dps[3], correction_us[3];
     float logical_us[4], output_us[5];
     bool heading_valid;
@@ -114,6 +120,36 @@ static inline bool motion_config_valid(const motion_config_t *c)
     }
     for (unsigned i=0;i<5;i++) if (c->center_us[i]>4096) return false;
     for (unsigned i=0;i<3;i++) if (!isfinite(c->mount_deg[i])) return false;
+    if(c->unified_yaw_disable_eq && c->unified_yaw_disable_dw)return false;
+    if((c->unified_heading_gate || c->unified_bench_frame || c->unified_yaw_disable_dw) &&
+       (!c->stabilize || c->controller_id!=3))return false;
+    if(c->unified_heading_gate && c->unified_identification_mode!=U_IDENTIFICATION_OFF)return false;
+    if(c->unified_yaw_autotrim && c->unified_yaw_response_dps==0)return false;
+    if(c->unified_yaw_recovery && (!c->unified_yaw_response_dps || c->yaw_rate_dps!=0))return false;
+    if(c->unified_yaw_recheck && (!c->unified_yaw_recovery || !c->autonomous ||
+       fabsf(c->unified_yaw_response_dps)<6 || c->unified_depth_kp<=0))return false;
+    if(c->unified_cruise_refine && !c->unified_yaw_recovery)return false;
+    if(c->unified_yaw_response_dps!=0 &&
+       (!isfinite(c->unified_yaw_response_dps) || fabsf(c->unified_yaw_response_dps)<3 ||
+        fabsf(c->unified_yaw_response_dps)>60 || !c->depth_hold || !c->unified_bench_frame ||
+        !c->unified_heading_gate || c->unified_yaw_disable_dw==c->unified_yaw_disable_eq))
+        return false;
+    if(c->unified_bench_frame) {
+        /* Reject unverified wiring and trim. Never rewrite a calibration to match. */
+        static const unsigned order[4]={1,0,4,3};
+        if(c->gait_mode!=1 || c->flap_total_deg!=120 || c->unified_frequency_max_hz<.75f ||
+           (!c->depth_hold && c->unified_identification_mode!=U_IDENTIFICATION_FIXED))return false;
+        for(unsigned i=0;i<4;i++) {
+            unsigned k=order[i];
+            if(c->channel[i]!=k || c->direction[i]!=-1 || c->pwm_half_span_us[i]!=1000 ||
+               c->center_us[k]!=1500 || c->trim_us[k]!=0 ||
+               c->min_us[k]>500 || c->max_us[k]<2500)return false;
+        }
+    }
+    if(c->unified_identification_mode) {
+        unified_allocation_problem_t p;
+        if(!unified_identification_problem(&p,c))return false;
+    }
     return true;
 }
 
@@ -174,6 +210,10 @@ static inline bool motion_pool_live(const motion_snapshot_t *s,uint64_t now)
 static inline bool motion_pool_request(motion_snapshot_t *s,uint32_t session,uint32_t revision,
                                        uint64_t sample_ms,uint64_t now,float hz)
 {
+#ifdef R66_CFD_REPLAY
+    if(s->cfd.mode)return false;
+#endif
+    if(s->config.unified_yaw_recheck || s->config.unified_identification_mode!=U_IDENTIFICATION_OFF)return false;
     if(s->pool_sample_ms && !motion_pool_live(s,now))motion_pool_cancel(s);
     if(!s->active || !session || session!=s->session_id || revision!=s->parameter_revision ||
        s->pool_expired || !sample_ms || sample_ms<=s->pool_sample_ms || sample_ms<s->started_ms ||
@@ -187,7 +227,11 @@ static inline bool motion_pool_request(motion_snapshot_t *s,uint32_t session,uin
 
 static inline bool motion_set_frequency(motion_snapshot_t *s, float target_hz)
 {
-    if(!s->active || !isfinite(target_hz) || target_hz<=0)return false;
+#ifdef R66_CFD_REPLAY
+    if(s->cfd.mode)return false;
+#endif
+    if(!s->active || s->config.unified_yaw_recheck || s->config.unified_identification_mode!=U_IDENTIFICATION_OFF ||
+       !isfinite(target_hz) || target_hz<=0)return false;
     motion_pool_cancel(s);
     if(s->config.controller_id==3)s->config.unified_frequency_max_hz=target_hz;
     s->config.frequency_hz=target_hz;return true;
@@ -200,6 +244,11 @@ static inline bool motion_advance(motion_snapshot_t *s, uint64_t now,
     if(s->config.depth_hold && !s->depth_valid) { s->reason="motion_depth_stale"; return false; }
     if(now<s->updated_ms)return true;
     s->imu_valid=imu_fresh && motion_body(&s->config,q,gyro,s->body_rpy_deg,s->body_rate_dps);
+#ifdef R66_CFD_REPLAY
+    if(s->cfd.mode && (!s->imu_valid || !s->depth_valid || !r66_trial_config(&s->config))){
+        s->reason="cfd_input";return false;
+    }
+#endif
     /* Capture the initial heading from a real sample, including at start time.
      * After an IMU gap reacquire instead of pursuing an unobserved old heading.
      * Existing gap behavior (hold last correction) is retained. */
@@ -217,6 +266,14 @@ static inline bool motion_advance(motion_snapshot_t *s, uint64_t now,
         if(!captured && s->imu_valid)s->target_yaw_deg=motion_wrap_deg(s->target_yaw_deg+c->yaw_rate_dps*dt);
         s->yaw_error_deg=motion_wrap_deg(s->target_yaw_deg-s->body_rpy_deg[2]);
         s->unified.depth_held=s->depth_rejected;
+#ifdef R66_CFD_REPLAY
+        if(s->cfd.mode){
+            float stamp=(float)((int64_t)s->depth_sample_ms-(int64_t)s->started_ms)*.001f;
+            const char *failure=r66_step(&s->cfd,&s->unified,c,dt,s->body_rpy_deg,s->body_rate_dps,
+                s->yaw_error_deg,s->depth_error_m,stamp);
+            if(failure){s->reason=failure;return false;}
+        }else
+#endif
         if(!unified_update(&s->unified,c,dt,s->imu_valid,s->body_rpy_deg,s->body_rate_dps,s->yaw_error_deg,
              s->depth_valid,s->depth_error_m,s->depth_rate_mps,s->depth_target_rate_mps,s->depth_target_accel_mps2)) {
             s->reason="motion_numeric_fault";return false;
@@ -291,6 +348,9 @@ static inline bool motion_advance(motion_snapshot_t *s, uint64_t now,
         float bounded=motion_clip(requested,center-span,center+span);
         s->saturated |= bounded!=requested;
         if(c->controller_id==3 && bounded!=requested)s->unified.flags|=U_PWM_CLIPPED;
+#ifdef R66_CFD_REPLAY
+        if(s->cfd.mode && bounded!=requested){s->reason="cfd_pwm_limit";return false;}
+#endif
         s->output_us[ch]=bounded;
     }
     s->updated_ms=now; ++s->ticks; return true;

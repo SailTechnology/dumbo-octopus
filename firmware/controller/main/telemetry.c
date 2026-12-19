@@ -30,12 +30,14 @@ static esp_err_t telemetry_get(httpd_req_t *req)
     static servo_group_snapshot_t group;
     static servo_test_snapshot_t servo;
     static servo_program_snapshot_t sweep;
+    static servo_pool_trial_snapshot_t trial;
     static status_led_snapshot_t leds;
     static ps_run_t pool;
     control_snapshot_t control;
     ptk_job_snapshot_t ptk;
     navigation_get(&nav); optical_eye_get(&eyes); power_monitor_get(&power);
     servo_test_get(&servo); servo_group_get(&group); servo_motion_get(&motion);
+    servo_pool_trial_get(&trial);
     servo_program_get(&sweep); status_led_get(&leds); control_get(&control); pool_sample_summary(&pool);
     ptk_job_get_snapshot(&ptk);
     uint64_t now=(uint64_t)esp_timer_get_time()/1000;
@@ -50,7 +52,52 @@ static esp_err_t telemetry_get(httpd_req_t *req)
     uint64_t end=pool.phase==PS_DELAY ? pool.begin : pool.end;
     uint64_t remaining=ps_live(pool.phase)&&end>now*1000 ? (end-now*1000)/1000 : 0;
     char id[13]; navigation_device_id(id);
-    char body[1800];
+    static char body[2200];
+    const yaw_cycle_t *yc=&motion.unified.yaw_cycle;
+    char recovery[192]={0};
+    if(motion.active && motion.config.unified_yaw_response_dps!=0) {
+        int used=snprintf(recovery,sizeof(recovery),
+            "\"yaw_recovery\":[%s,%u,%s,%u,%s,%.5f,%s,%s,%u],",
+            yes(motion.config.unified_yaw_recovery),yc->recovery,yes(yc->lost),yc->losses,
+            yes(yc->capped),F(yc->limit_n),yes(motion.config.unified_cruise_refine),yes(yc->refined),yc->weak_cycles);
+        if(used<0 || (size_t)used>=sizeof(recovery))
+            return httpd_resp_send_err(req,HTTPD_500_INTERNAL_SERVER_ERROR,"Recovery overflow");
+        if(motion.config.unified_yaw_recheck){
+            const yaw_recheck_t *t=&yc->check;
+            size_t left=sizeof(recovery)-(size_t)used;
+            int n=snprintf(recovery+used,left,"\"yaw_recheck\":[%u,%u,%u,%.4f,%.3f],",
+                t->state,t->step,t->reason,F(t->ratio),F(t->drive));
+            if(n<0 || (size_t)n>=left)
+                return httpd_resp_send_err(req,HTTPD_500_INTERNAL_SERVER_ERROR,"Recheck overflow");
+        }
+    }
+    /* Progress only. An estimate must come from an explicit full readback. */
+    char progress[192]={0};
+    if(trial.water.id && !recovery[0] && (trial.sequence.state==POOL_TRIAL_WAIT_PLACEMENT ||
+       (!motion.active || trial.water.session==motion.session_id))){
+        uint64_t start=trial.sequence.armed_us/1000+(uint64_t)(POOL_TRIAL_PLACEMENT_WAIT_S*1000);
+        unsigned wait=trial.sequence.state==POOL_TRIAL_WAIT_PLACEMENT && now<start?(unsigned)(start-now):0;
+        unsigned rest=trial.rest_until_ms>now?(unsigned)(trial.rest_until_ms-now):0;
+        int used=snprintf(progress,sizeof progress,
+            "\"water_progress\":[%u,%u,%u,%u,%u,%.3f,%.3f,%u,%.2f,%.4f,%.4f,%.4f,%s,%u],",
+            trial.water.id,(unsigned)trial.sequence.state,trial.yaw_probe.step,wait,rest,
+            F(trial.water.gain),F(trial.water.effective),trial.water.updates,F(1000*trial.water.trim_n),
+            F(motion.depth_m),F(motion.depth_target_m),F(motion.depth_rate_mps),
+            yes(motion.active && motion.depth_valid && motion.session_id==trial.water.session),trial.water.wrist);
+        if(used<0 || (size_t)used>=sizeof progress)
+            return httpd_resp_send_err(req,HTTPD_500_INTERNAL_SERVER_ERROR,"Water overflow");
+    }else if(!trial.water.id && pool_trial_probe(trial.sequence.trial_id) && !recovery[0] &&
+       (trial.sequence.state==POOL_TRIAL_WAIT_PLACEMENT ||
+        (trial.yaw_probe.session==motion.session_id && (!motion.active || trial.sequence.state==POOL_TRIAL_RUNNING)))){
+        uint64_t start=trial.sequence.armed_us/1000+(uint64_t)(POOL_TRIAL_PLACEMENT_WAIT_S*1000);
+        unsigned wait=trial.sequence.state==POOL_TRIAL_WAIT_PLACEMENT && now<start?(unsigned)(start-now):0;
+        int used=snprintf(progress,sizeof progress,"\"%s\":[%u,\"%s\",%u,%u],",
+            trial.sequence.trial_id==POOL_TRIAL_YAW_PROBE?"probe_progress":
+            trial.sequence.trial_id==POOL_TRIAL_SHORT_PROBE?"short_progress":"neutral_progress",
+            (unsigned)trial.sequence.state,trial.yaw_probe.axis==U_EQ?"EQ":"DW",trial.yaw_probe.step,wait);
+        if(used<0 || (size_t)used>=sizeof progress)
+            return httpd_resp_send_err(req,HTTPD_500_INTERNAL_SERVER_ERROR,"Probe overflow");
+    }
     int n=snprintf(body,sizeof(body),
         "{\"protocol\":\"dumbo_telemetry_v1\",\"format\":\"compact1\",\"device_id\":\"%s\",\"boot_id\":%"PRIu32
         ",\"version\":\"%s\",\"server_ms\":%"PRIu64",\"rssi_dbm\":%d,\"mode\":\"%s\",\"control_revision\":%"PRIu32
@@ -60,6 +107,8 @@ static esp_err_t telemetry_get(httpd_req_t *req)
         "\"imu\":[%s,%s,%"PRIu64",[%.2f,%.2f,%.2f],[%.2f,%.2f,%.2f],%.2f,\"%s\"],"
         "\"actuators\":[%s,%u,%u,[%u,%u,%u,%u,%u],\"%s\"],"
         "\"motion\":[%s,%"PRIu32",%"PRIu64",%.3f,%.3f,%.3f,%s,\"%s\",%"PRIu32"],"
+        "\"yaw_cycle\":[%s,%.3f,%.3f,%.4f,%s,%u,%.3f,%.3f,%.3f,%u,%.5f,%.5g],"
+        "%s%s"
         "\"sweep\":[%s,%"PRIu32",%"PRIu32",%u,%.1f,%.3f,\"%s\"],"
         "\"leds\":[\"%s\",\"%s\",[%u,%u,%u],[%u,%u,%u]],"
         "\"eyes\":[[%s,%s],[%.1f,%.1f]],\"pool_sample\":[\"%s\",%"PRIu32",%"PRIu64",[%"PRIu32",%"PRIu32",%"PRIu32"]],"
@@ -76,6 +125,11 @@ static esp_err_t telemetry_get(httpd_req_t *req)
         yes(control.pwm_enabled),servo.pwm_frequency_hz,servo.servo,group.pulse_us[0],group.pulse_us[1],group.pulse_us[2],group.pulse_us[3],group.pulse_us[4],servo.reason?servo.reason:"idle",
         yes(motion.active),motion.session_id,motion.active&&now>=motion.started_ms?now-motion.started_ms:0,
         F(motion.current_frequency_hz),F(motion.config.frequency_hz),F(motion.phase_rad),yes(motion.saturated),motion.reason?motion.reason:"idle",motion.missed_deadlines,
+        yes(pose && motion.active && motion.heading_valid),F(motion.target_yaw_deg),F(motion.yaw_error_deg),
+        F(motion.config.unified_yaw_response_dps),yes(!motion.config.unified_yaw_disable_eq),
+        yc->state,F(yc->target_dps),F(yc->mean_rate_dps),F(yc->bias_dps),yc->updates,
+        F(yc->command),F(motion.unified.forward_fraction),
+        recovery,progress,
         yes(sweep.active),sweep.session_id,sweep.revision,sweep.servo,F(sweep.position),F(sweep.half_period_s),sweep.reason?sweep.reason:"idle",
         leds.state?leds.state:"idle",leds.battery_state?leds.battery_state:"unknown",leds.onboard_rgb[0],leds.onboard_rgb[1],leds.onboard_rgb[2],leds.external_rgb[0],leds.external_rgb[1],leds.external_rgb[2],
         yes(eyes.eyes[0].online),yes(eyes.eyes[1].online),F(eyes.eyes[0].frame_hz),F(eyes.eyes[1].frame_hz),

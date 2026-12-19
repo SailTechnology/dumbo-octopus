@@ -93,7 +93,14 @@ static int httpd_resp_set_hdr(httpd_req_t *r,const char *k,const char *v) { retu
 static int httpd_resp_set_status(httpd_req_t *r,const char *s) { r->status=atoi(s); return ESP_OK; }
 static int httpd_resp_sendstr(httpd_req_t *r,const char *s) { snprintf(r->response,sizeof(r->response),"%s",s); return ESP_OK; }
 static int httpd_resp_send_err(httpd_req_t *r,int s,const char *v) { r->status=s;return httpd_resp_sendstr(r,v); }
-static int httpd_register_uri_handler(httpd_handle_t s,const httpd_uri_t *r) { return ESP_OK; }
+static httpd_uri_t ota_routes[3];
+static int httpd_register_uri_handler(httpd_handle_t s,const httpd_uri_t *r)
+{
+    if(!strcmp(r->uri,"/api/ota"))ota_routes[r->method==HTTP_GET?0:1]=*r;
+    else if(!strcmp(r->uri,"/api/ota/confirm"))ota_routes[2]=*r;
+    else return ESP_FAIL;
+    return ESP_OK;
+}
 #include "../main/ota_update.c"
 static void fresh(int state)
 {
@@ -127,6 +134,12 @@ int main(void)
     assert(ota_update_boot_init()!=ESP_OK&&rollback_calls==1);
     fresh(ESP_OTA_IMG_VALID);
     assert(ota_update_register(NULL)==ESP_OK && schedule_restart()==ESP_OK);
+    assert(ota_routes[0].method==HTTP_GET && ota_routes[0].handler==ota_get);
+    assert(ota_routes[1].method==HTTP_POST && ota_routes[1].handler==ota_post);
+    assert(ota_routes[2].method==HTTP_POST && ota_routes[2].handler==ota_confirm);
+    httpd_req_t probe={.status=200};
+    assert(ota_routes[0].handler(&probe)==ESP_OK && strstr(probe.response,"\"authentication_required\":true"));
+    ota_routes[1].handler(&probe);assert(probe.status==401);
     now_us=deadline_us;
     timers[0].callback(NULL);
     now_us+=OTA_RESTART_FALLBACK_US;

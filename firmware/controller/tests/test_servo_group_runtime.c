@@ -153,10 +153,324 @@ static void test_pool_center(void)
 }
 static void start(void) {fresh(1);assert(servo_group_command(true,center,1500)==ESP_OK);}
 
-static void test_pool_forward(void)
+static motion_config_t probe_fixture(motion_config_t c)
+{
+    c.unified_yaw_recheck=c.unified_yaw_recovery=c.unified_heading_gate=false;
+    c.unified_adaptation=c.inertial_assist=false;
+    c.unified_yaw_response_dps=0;c.unified_frequency_max_hz=1.5f;
+    c.unified_identification_mode=U_IDENTIFICATION_DEPTH;
+    unified_seed(1,c.unified_identification_gait);c.unified_identification_gait[U_F]=1;
+    assert(yaw_probe_config(&c));return c;
+}
+
+static void probe_tick(unsigned dt)
+{
+    fresh(dt);test_depth.sample_time_ms=test_nav.updated_ms=test_now;tick();
+}
+
+static void test_short_water(motion_config_t c)
+{
+    const motion_config_t backup=s_motion.config;
+    c.unified_yaw_disable_eq=true;c.unified_yaw_disable_dw=false;
+    yaw_probe_result_t *r=&s_pool_trial.yaw_probe;
+    for(unsigned k=0;k<8;k++){
+        unsigned id=(k==0 || k==4 || k==7)?7:6;
+        fresh(10001);assert(servo_pool_trial_start(id,&c,NULL)==ESP_OK);
+        assert(servo_motion_start(&c)==ESP_ERR_INVALID_STATE);
+        assert(servo_group_command(true,center,500)==ESP_ERR_INVALID_STATE);
+        assert(servo_parameters_save(s_motion.parameter_revision)==ESP_ERR_INVALID_STATE);
+        assert(r->profile==(id==6?YP_SHORT:YP_NEUTRAL));
+        assert((r->previous_session!=0)==(k==2 || k==3));
+        test_nav.attitude_quaternion[0]=1;test_nav.attitude_quaternion[3]=0;
+        test_nav.gyro_rps[2]=0;probe_tick(20000);
+        assert(s_motion.active && !s_motion.config.forward_force_n);
+        float angle=0,omega=0,peak=0;
+        for(unsigned n=0;n<2400 && s_motion.active;n++){
+            const float cmd=s_motion.unified.q[U_DW]/.02f;
+            assert(s_motion.unified.q[U_EQ]==0 && fabsf(cmd)<=1.001f);
+            assert(s_motion.unified.target[4]==0);
+            if(r->step<2 || id==7)assert(cmd==0);
+            peak=fmaxf(peak,fabsf(cmd));
+            if(k==6 && n==800){servo_test_stop("manual_stop");break;}
+            float target=k==5?9:(k==3?-10:10)*cmd;
+            omega+=(target-omega)*.005f/.28f;angle+=omega*.005f;
+            test_nav.attitude_quaternion[0]=cos(angle*MOTION_PI/360);
+            test_nav.attitude_quaternion[3]=sin(angle*MOTION_PI/360);
+            test_nav.gyro_rps[2]=omega*MOTION_PI/180;
+            if(k==7 && n==400)test_nav.raw_gyro_rps[1]=5;
+            probe_tick(5);
+        }
+        test_nav.raw_gyro_rps[1]=0;
+        if(k<6){
+            assert(s_pool_trial.sequence.state==POOL_TRIAL_CENTERING && !r->paired_response);
+            for(unsigned n=0;n<400;n++)probe_tick(5);
+            assert(s_pool_trial.sequence.state==POOL_TRIAL_COMPLETE);
+            assert(r->stop_revision==s_motion.parameter_revision);
+            if(id==7)assert(!peak && r->state==YP_STABLE && r->step==6 && !r->response);
+            else if(k==5)assert(!peak && r->state==YP_REJECT && r->reason==YP_BASELINE && r->step==2);
+            else if(k==3)assert(r->state==YP_REJECT && r->reason==YP_PREDICTION);
+            else assert(peak>.99f && r->state==YP_ESTIMATE && r->step==8 && fabsf(r->response-10)<.4f);
+            assert((k==2)==(r->paired_response>0));
+        }else assert(r->state==YP_ABORT && !r->stop_revision && !r->paired_response);
+        all_stopped();assert(!s_yaw_probe_owner && parameter_equal(&backup,&s_motion.config));
+        assert(servo_pool_trial_start(6,&c,NULL)==ESP_ERR_INVALID_STATE);
+    }
+    puts("PASS trial 6/7: neutral, short DW pair, reversal, early rejection, abort and restore");
+}
+
+static void test_water_pair(motion_config_t c)
+{
+    const motion_config_t backup=s_motion.config;
+    const bool saved=s_motion.parameters_saved;
+    const float zero[3]={0};
+    yaw_probe_result_t *r=&s_pool_trial.yaw_probe;
+    assert(servo_pool_trial_start(5,&c,NULL)==ESP_OK);
+    assert(!servo_installation_idle() && s_yaw_probe_owner);
+    assert(servo_motion_start(&c)==ESP_ERR_INVALID_STATE);
+    assert(servo_pool_trial_start(1,&backup,NULL)==ESP_ERR_INVALID_STATE);
+    assert(servo_test_claim_channel(0)==ESP_ERR_INVALID_STATE);
+    assert(servo_group_command(true,center,500)==ESP_ERR_INVALID_STATE);
+    assert(servo_test_command(true,1500,500)==ESP_ERR_INVALID_STATE);
+    assert(servo_group_set_current_protection(false)==ESP_ERR_INVALID_STATE);
+    assert(servo_imu_mount_save(zero)==ESP_ERR_INVALID_STATE);
+    assert(servo_parameters_apply(&backup,s_motion.parameter_revision)==ESP_ERR_INVALID_STATE);
+    assert(servo_parameters_save(s_motion.parameter_revision)==ESP_ERR_INVALID_STATE);
+    assert(servo_parameters_apply_save(&backup,s_motion.parameter_revision)==ESP_ERR_INVALID_STATE);
+    servo_test_stop("manual_stop");all_stopped();
+    assert(r->state==YP_ABORT && !r->stop_revision && parameter_equal(&s_motion.config,&backup));
+    for(unsigned k=0;k<7;k++){
+        fresh(10001);
+        if(k==2)c.unified_depth_kp+=.05f;
+        assert(servo_pool_trial_start(5,&c,NULL)==ESP_OK);
+        if(k==1)assert(r->previous_session && r->previous_response<0);
+        else if(k==2 || k>=4)assert(!r->previous_session);
+        test_nav.attitude_quaternion[0]=1;test_nav.attitude_quaternion[3]=0;
+        test_nav.gyro_rps[2]=0;
+        probe_tick(19995);all_stopped();probe_tick(5);
+        assert(s_motion.active && r->session==s_motion.session_id && !motion_set_frequency(&s_motion,1.2f));
+        assert(!motion_pool_request(&s_motion,r->session,r->revision,test_now,test_now,1.1f));
+        float angle=0,omega=0;
+        for(unsigned n=0;n<6001 && s_motion.active;n++){
+            float cmd=s_motion.unified.q[U_EQ]/4;
+            assert(fabsf(cmd)<=1.001f && !s_motion.unified.forward_request_n);
+            omega+=(-10*cmd-omega)*.005f/.28f;angle+=omega*.005f;
+            test_nav.attitude_quaternion[0]=cos(angle*MOTION_PI/360);
+            test_nav.attitude_quaternion[3]=sin(angle*MOTION_PI/360);
+            test_nav.gyro_rps[2]=omega*MOTION_PI/180;
+            if(k==4 && n==700){servo_test_stop("manual_stop");break;}
+            if(k==5 && n==700)test_nav.raw_gyro_rps[1]=5;
+            if(k==6 && n==700)s_pool_trial.sequence.stage_start_us=test_now*1000-30000000;
+            probe_tick(5);
+        }
+        test_nav.raw_gyro_rps[1]=0;
+        if(k<=3){
+            assert(!s_motion.active && s_state.enabled && s_pool_trial.sequence.state==POOL_TRIAL_CENTERING);
+            assert(r->state==YP_ESTIMATE && fabsf(r->response+10)<.6f && !r->paired_response);
+            for(unsigned n=0;n<399;n++)probe_tick(5);
+            assert(s_state.enabled && !r->stop_revision);
+            if(k==3){fresh(5);test_power.adc_valid[0]=false;tick();}
+            else probe_tick(5);
+        }
+        all_stopped();
+        assert(!s_yaw_probe_owner && parameter_equal(&backup,&s_motion.config) && saved==s_motion.parameters_saved);
+        if(k<=2){
+            assert(s_pool_trial.sequence.state==POOL_TRIAL_COMPLETE && r->stop_revision==s_motion.parameter_revision);
+            assert((k==1)==(r->paired_response<0));
+        }else{
+            assert(r->state==YP_ABORT && !r->stop_revision && !r->paired_response);
+            if(k==6)assert(r->reason==YP_TIMEOUT);
+        }
+        fresh(9999);assert(servo_pool_trial_start(5,&c,NULL)==ESP_ERR_INVALID_STATE);
+    }
+    puts("PASS trial 5: paired polarity, interlocks, restoration, power, IMU, stop and timeout");
+}
+
+static esp_err_t water_start(unsigned id,unsigned wrist)
+{
+    return servo_water_start(id,wrist,70,wrist==WATER_OPEN?520:0,s_motion.parameter_revision,s_motion.session_id);
+}
+
+static void test_water_k(unsigned wrist)
+{
+    unsigned other=3-wrist;
+    unsigned extra=wrist==WATER_OPEN?520:0;
+    assert(servo_water_start(WATER_HOLD,WATER_OPEN,70,0,s_motion.parameter_revision,s_motion.session_id)==ESP_ERR_INVALID_ARG);
+    assert(servo_water_start(WATER_HOLD,WATER_OPEN,70,681,s_motion.parameter_revision,s_motion.session_id)==ESP_ERR_INVALID_ARG);
+    assert(servo_water_start(WATER_HOLD,WATER_FOLDED,70,1,s_motion.parameter_revision,s_motion.session_id)==ESP_ERR_INVALID_ARG);
+    assert(water_start(WATER_HOLD,0)==ESP_ERR_INVALID_ARG);
+    assert(water_start(WATER_HOLD,3)==ESP_ERR_INVALID_ARG);
+    float limit=wrist==WATER_OPEN?37.5f:47.5f;
+    float corner[4]={limit,40,-limit,-40};
+    assert(water_angles_allowed(wrist,corner) && !water_angles_allowed(0,corner));
+    uint16_t pulse[5]={1500,1500,(uint16_t)lroundf(s_motion.config.center_us[2]+s_motion.config.trim_us[2]),1500,1500};
+    assert(water_pulses_allowed(wrist,&s_motion.config,pulse));
+    ++pulse[2];assert(!water_pulses_allowed(wrist,&s_motion.config,pulse));--pulse[2];
+    pulse[1]=1960;
+    assert(water_pulses_allowed(wrist,&s_motion.config,pulse)==(wrist==WATER_FOLDED));
+    for(unsigned i=0;i<4;++i){
+        float old=corner[i];corner[i]*=1.0001f;
+        assert(!water_angles_allowed(wrist,corner));
+        corner[i]=NAN;assert(!water_angles_allowed(wrist,corner));corner[i]=old;
+    }
+    assert(water_hz(false,250,0)==1.5f && water_hz(true,250,0)==1.5f);
+    for(int j=80;j<=150;++j)for(int f=0;f<=1;f++){
+        float hz=.01f*j;
+        assert(fabsf(water_hz(f,water_lift_mn(f,hz,.2f),.2f)-hz)<1.e-5f);
+    }
+    motion_config_t original=s_motion.config;
+    yaw_probe_result_t *p=&s_pool_trial.yaw_probe;
+    water_result_t *r=&s_pool_trial.water;
+    unsigned cases[]={WATER_ZERO,WATER_HOLD,WATER_FORWARD,WATER_PAIR,WATER_PAIR,WATER_LOCK,
+                     WATER_PAIR,WATER_PAIR,WATER_HOLD,WATER_FORWARD,WATER_HOLD,
+                     WATER_FORWARD,WATER_HOLD,WATER_HOLD,WATER_ZERO,WATER_FORWARD,WATER_HOLD,
+                     WATER_HOLD,WATER_HOLD};
+    for(unsigned k=0;k<sizeof cases/sizeof *cases;++k){
+        unsigned id=cases[k];
+        test_nav.attitude_quaternion[0]=1;test_nav.attitude_quaternion[3]=0;
+        test_nav.gyro_rps[2]=0;test_depth.depth_m=1;probe_tick(10002);
+        test_depth.config.rate_hz=5;test_depth.measured_rate_hz=10;
+        assert(water_start(WATER_HOLD,wrist)==ESP_ERR_INVALID_STATE);
+        test_depth.config.rate_hz=10;test_depth.measured_rate_hz=7.99;
+        assert(water_start(WATER_HOLD,wrist)==ESP_ERR_INVALID_STATE);
+        test_depth.measured_rate_hz=10;
+        if(id!=WATER_LOCK)assert(water_start(WATER_LOCK,wrist)==ESP_ERR_INVALID_STATE);
+        else {
+            assert(water_pair_ready(p));
+            test_depth.config.rate_hz=20;
+            assert(water_start(id,wrist)==ESP_ERR_INVALID_STATE);
+            test_depth.config.rate_hz=10;
+            assert(water_start(id,other)==ESP_ERR_INVALID_STATE);
+            assert(servo_water_start(id,wrist,71,extra,s_motion.parameter_revision,s_motion.session_id)==ESP_ERR_INVALID_STATE);
+            if(extra)assert(servo_water_start(id,wrist,70,extra-1,s_motion.parameter_revision,s_motion.session_id)==ESP_ERR_INVALID_STATE);
+        }
+        assert(servo_water_start(id,wrist,70,extra,s_motion.parameter_revision+1,s_motion.session_id)==ESP_ERR_INVALID_STATE);
+        uint32_t prior_revision=s_motion.parameter_revision;
+        assert(water_start(id,wrist)==ESP_OK && s_water_owner);
+        assert(s_motion.parameter_revision==prior_revision+1);
+        assert(r->wrist==wrist && r->w4_extra_um==extra && s_motion.config.unified_frequency_max_hz==1.5f);
+        assert(servo_parameters_save(s_motion.parameter_revision)==ESP_ERR_INVALID_STATE);
+        assert(servo_pool_trial_start(1,&original,NULL)==ESP_ERR_INVALID_STATE);
+        assert(servo_group_set_current_protection(false)==ESP_ERR_INVALID_STATE);
+        assert(water_start(id,other)==ESP_ERR_INVALID_STATE);
+        probe_tick(19995);all_stopped();probe_tick(5);
+        assert(s_motion.active && s_motion.session_id==r->session);
+        assert(s_motion.parameter_revision==prior_revision+2);
+        assert(servo_motion_set_frequency(s_motion.session_id,1.1f)==ESP_ERR_INVALID_STATE);
+        float angle=0,omega=0,peak=0,peak_hz=0;
+        unsigned segments=0;
+        int last=0;
+        for(unsigned n=0;n<4000 && s_motion.active;n++){
+            const float *q=s_motion.unified.q;
+            float u=q[U_EQ]/YAW_K_EQ_DEG;
+            if(id==WATER_PAIR){
+                if(n<1400)assert(u==0 && p->step<2);
+                if(fabsf(u)>.95f && (u>0?1:-1)!=last){
+                    last=u>0?1:-1;
+                    assert(last==((segments%2==0)!=yaw_probe_reverse(p)?1:-1));
+                    segments++;
+                }
+                assert(n<3800);
+            }
+            if(n){
+                assert(fabsf(u)<=1.001f && fabsf(q[U_DW]-YAW_K_DW*u)<.0001f);
+                assert(q[U_W]==(id==WATER_FORWARD?water_warp(wrist,q[U_F]):0));
+                assert(q[U_A]==water_amplitude(wrist,id) && q[U_B]==40);
+                assert(water_angles_allowed(wrist,s_motion.unified.angles_deg));
+                assert(motion_range(q[U_F],.8f,1.5f));
+                if(id!=WATER_PAIR && id!=WATER_LOCK)assert(u==0);
+                peak_hz=fmaxf(peak_hz,q[U_F]);peak=fmaxf(peak,fabsf(u));
+            }
+            if(k==8 && n==300){servo_test_stop("manual_stop");break;}
+            if(k==9 && n==300)test_nav.raw_gyro_rps[0]=5;
+            if(k==10 && n==300)test_depth.valid=false;
+            if(k==11 && n==300)s_motion.unified.q[U_A]=limit+1;
+            if(k==12 && n==300)r->wrist=other;
+            if(k==13 && n>=300)test_depth.depth_m=1.5;
+            if(k==14 && n==300)r->w4_extra_um++;
+            if(k==15 && n==300)test_depth.measured_rate_hz=6;
+            if(k==16 && n==300)test_depth.config.rate_hz=50;
+            if(k>=17 && n==300){
+                fresh(5);
+                test_depth.sample_time_ms=test_nav.updated_ms=test_now;
+                if(k==17)test_power.channels[0].current_a=5.5f;
+                else test_power.midpoint_v=3.5f;
+                tick();
+                assert(!s_motion.active && s_state.locked_out);
+                break;
+            }
+            if(k==1 && n==230)test_depth.depth_m=1.5;
+            if(k==1 && n==231){assert(s_motion.depth_rejected);test_depth.depth_m=1;}
+            if(k==1 && n>=400 && n<800)test_depth.depth_m+=.00005;
+            float kick=id==WATER_LOCK && n>=600 && n<800?18:0;
+            omega+=(((k==6 || k==7)?-10:10)*u-omega)*.005f/.28f;
+            angle+=(omega+kick)*.005f;
+            test_nav.attitude_quaternion[0]=cos(angle*MOTION_PI/360);
+            test_nav.attitude_quaternion[3]=sin(angle*MOTION_PI/360);
+            test_nav.gyro_rps[2]=(omega+kick)*MOTION_PI/180;
+            probe_tick(5);
+        }
+        test_nav.raw_gyro_rps[0]=0;test_depth.valid=true;
+        if(k<8){
+            assert(s_pool_trial.sequence.state==POOL_TRIAL_CENTERING);
+            assert(s_water_return_ms);
+            for(unsigned i=0;i<WATER_RETURN_MS/5;++i){
+                uint16_t prev[5];memcpy(prev,s_group.pulse_us,sizeof prev);
+                probe_tick(5);
+                assert(water_pulses_allowed(wrist,&s_motion.config,s_group.pulse_us));
+                for(unsigned j=0;j<5;j++)assert(abs((int)prev[j]-(int)s_group.pulse_us[j])<=18);
+            }
+            assert(!s_water_return_ms && s_state.enabled && s_state.deadline_ms==test_now+2000);
+            for(unsigned j=0;j<5;++j)
+                assert(s_group.pulse_us[j]==lroundf(s_motion.config.center_us[j]+s_motion.config.trim_us[j]));
+            for(unsigned i=0;i<400;++i)probe_tick(5);
+            assert(s_pool_trial.sequence.state==POOL_TRIAL_COMPLETE);
+            if(k==0)assert(p->state==YP_STABLE && !p->paired_response);
+            if(k==1)assert(peak_hz>1.02f && r->trim_n>0);
+            if(id==WATER_PAIR){
+                assert(p->state==YP_ESTIMATE && p->axis==YAW_AXIS_K && peak>.99f);
+                assert(segments==3 && p->step==10 && yaw_probe_length(p)==10);
+            }
+            if(k==4)assert(fabsf(p->paired_response-10)<.5f);
+            if(k==5)assert(fabsf(angle)<1 && peak>.35f && fabsf(r->anchor-10)<.5f);
+            if(k==7)assert(p->paired_response< -9 && !water_pair_ready(p));
+        }else assert(s_pool_trial.sequence.state==POOL_TRIAL_FAILED ||
+                     s_pool_trial.sequence.state==POOL_TRIAL_CANCELLED);
+        all_stopped();assert(!s_water_owner && parameter_equal(&original,&s_motion.config));
+        assert(s_motion.parameter_revision==prior_revision+3);
+        if(k==11 || k==14)assert(!strcmp(s_pool_trial.sequence.reason,"water_clearance"));
+        if(k==12)assert(!strcmp(s_pool_trial.sequence.reason,"water_wrist"));
+        if(k==13)assert(!strcmp(s_pool_trial.sequence.reason,"water_sensor"));
+        if(k==8)assert(!strcmp(s_pool_trial.sequence.reason,"manual_stop"));
+        if(k==15 || k==16)assert(!strcmp(s_pool_trial.sequence.reason,"water_pressure"));
+        if(k>=17){
+            assert(!strcmp(s_pool_trial.sequence.reason,k==17?"hard_overcurrent":"battery_low_pwm_stop"));
+            reset();
+        }
+        assert(water_start(id,wrist)==ESP_ERR_INVALID_STATE);
+    }
+    water_work_t w={0};
+    water_result_t fit={.anchor=10,.gain=10};
+    for(int i=0;i<10;i++)assert(water_fit(&w,&fit,.5f,6));
+    assert(fit.gain==10 && !fit.updates);
+    for(int i=0;i<6;i++)assert(water_fit(&w,&fit,i%2?.5f:-.5f,(i%2?6:-6)+1));
+    assert(fit.gain==10.5f && fit.updates==1);
+    for(int i=0;i<6;i++)assert(water_fit(&w,&fit,i%2?.5f:-.5f,i%2?-6:6)==(i<5));
+    puts("PASS K4 wrist bounds, depth, cruise, measured pair, disturbance lock, reverse rejection and aborts");
+}
+
+static void test_pool_forward(bool corrected)
 {
     motion_config_t c=motion_defaults();
     c.controller_id=3;c.stabilize=c.depth_hold=c.autonomous=true;
+    if(corrected) {
+        const int order[4]={1,0,4,3};
+        for(unsigned i=0;i<4;i++){c.direction[i]=-1;c.channel[i]=order[i];}
+        c.unified_bench_frame=c.unified_heading_gate=true;
+        const float demands[2]={.12f,.27f};
+        assert(servo_pool_trial_start(3,&c,demands)==ESP_ERR_INVALID_STATE);
+        assert(s_motion.config.direction[0]!=-1 || s_motion.config.channel[0]!=1);
+        assert(servo_parameters_apply(&c,s_motion.parameter_revision)==ESP_OK);
+    }
     test_nav.sensor_ready=true;test_nav.samples=1;test_nav.driver_error=ESP_OK;
     test_nav.attitude_quaternion[0]=1;
     test_depth_override=true;test_depth.valid=test_depth.zeroed=true;
@@ -171,7 +485,12 @@ static void test_pool_forward(void)
         }
         if(i<4) {
             assert(s_motion.active&&s_pool_trial.sequence.state==POOL_TRIAL_RUNNING);
-            assert(fabsf(s_motion.config.forward_force_n+(i<2?.12f:.27f))<1e-6f);
+            float target=(corrected?1:-1)*(i<2?.12f:.27f);
+            assert(fabsf(s_motion.config.forward_force_n-target)<1e-6f);
+            if(i==1||i==3) {
+                assert(fabsf(s_motion.unified.target[4]-target)<1e-6f);
+                if(corrected)assert(s_motion.unified.q[U_B]==40);
+            }
             assert(s_motion.config.yaw_rate_dps==0);
         }else if(i==4) {
             assert(!s_motion.active&&s_state.enabled&&s_pool_trial.sequence.state==POOL_TRIAL_CENTERING);
@@ -179,8 +498,75 @@ static void test_pool_forward(void)
             all_stopped();assert(s_pool_trial.sequence.state==POOL_TRIAL_COMPLETE);
         }
     }
+    if(corrected){
+        c.unified_yaw_disable_dw=c.unified_yaw_recovery=c.unified_yaw_recheck=true;
+        c.unified_yaw_response_dps=-12;c.unified_depth_kp=.8f;
+        assert(motion_config_valid(&c));
+        assert(servo_motion_start(&c)==ESP_ERR_INVALID_STATE);
+        assert(servo_parameters_apply(&c,s_motion.parameter_revision)==ESP_ERR_INVALID_ARG);
+        assert(servo_parameters_apply_save(&c,s_motion.parameter_revision)==ESP_ERR_INVALID_ARG);
+        assert(servo_pool_trial_start(2,&c,NULL)==ESP_ERR_INVALID_ARG);
+        assert(servo_pool_trial_start(4,&c,NULL)==ESP_ERR_INVALID_ARG);
+        for(int trial=1;trial<=3;trial+=2){
+            fresh(1);assert(servo_pool_trial_start(trial,&c,forces)==ESP_OK);
+            assert(s_motion.config.unified_yaw_recheck && !s_motion.active);
+            assert(!servo_installation_idle());
+            const servo_program_config_t shape={1000,1800,3000,1480,1520,false};
+            const float limits[5]={1,1,1,1,1},mount[3]={0};
+            assert(servo_test_command(true,1500,500)==ESP_ERR_INVALID_STATE);
+            assert(servo_group_command(true,center,500)==ESP_ERR_INVALID_STATE);
+            assert(servo_group_test_start()==ESP_ERR_INVALID_STATE);
+            assert(servo_program_start(0,&shape,1,1,0,0,s_program.revision)==ESP_ERR_INVALID_STATE);
+            assert(servo_group_set_external_supply(true)==ESP_ERR_INVALID_STATE);
+            assert(servo_group_set_current_protection(false)==ESP_ERR_INVALID_STATE);
+            assert(servo_group_configure(limits,100)==ESP_ERR_INVALID_STATE);
+            assert(servo_imu_mount_save(mount)==ESP_ERR_INVALID_STATE);
+            assert(servo_group_set_pwm_frequency(200)==ESP_ERR_INVALID_STATE);
+            all_stopped();
+            motion_config_t normal=c;normal.unified_yaw_recheck=false;
+            assert(servo_parameters_apply(&normal,s_motion.parameter_revision)==ESP_ERR_INVALID_STATE);
+            assert(servo_parameters_save(s_motion.parameter_revision)==ESP_ERR_INVALID_STATE);
+            assert(servo_motion_start(&normal)==ESP_ERR_INVALID_STATE);
+            assert(servo_pool_trial_start(1,&normal,NULL)==ESP_ERR_INVALID_STATE);
+            assert(servo_pool_trial_start(1,&c,NULL)==ESP_ERR_INVALID_STATE);
+            fresh(20000);test_depth.sample_time_ms=test_nav.updated_ms=test_now;tick();
+            assert(s_motion.active && s_motion.config.unified_yaw_recheck);
+            assert(!motion_set_frequency(&s_motion,1.1f));
+            if(trial==3){
+                s_group.protection.enabled=false;
+                fresh(5);test_depth.sample_time_ms=test_nav.updated_ms=test_now;tick();
+                assert(s_pool_trial.sequence.state==POOL_TRIAL_FAILED);
+                s_group.protection.enabled=true;
+            }else servo_test_stop("manual_stop");
+            all_stopped();assert(!s_motion.config.unified_yaw_recheck);
+        }
+        assert(servo_pool_trial_start(1,&c,NULL)==ESP_OK);
+        servo_test_stop("manual_stop");all_stopped();
+        assert(!s_motion.config.unified_yaw_recheck);
+        test_water_pair(probe_fixture(c));
+        test_short_water(probe_fixture(c));
+        test_water_k(WATER_FOLDED);
+        test_water_k(WATER_OPEN);
+        fresh(10002);
+    }
     test_depth_override=false;memset(&test_nav,0,sizeof(test_nav));
     puts("PASS forward trial 30+30 s, empirical direction, neutral 2 s, PWM stop");
+}
+
+static void test_identification_pool_entry(void)
+{
+    motion_config_t c=motion_defaults();
+    c.controller_id=3;c.stabilize=c.depth_hold=c.autonomous=true;
+    c.unified_adaptation=false;c.unified_identification_mode=U_IDENTIFICATION_DEPTH;
+    const float forces[POOL_TRIAL_FORWARD_LEVELS]={.12f,.27f};
+    assert(motion_config_valid(&c));
+    pool_trial_sequence_t before=s_pool_trial.sequence;
+    fresh(1);assert(servo_pool_trial_start(3,&c,forces)==ESP_ERR_INVALID_ARG);
+    all_stopped();assert(memcmp(&s_pool_trial.sequence,&before,sizeof before)==0);
+    assert(servo_pool_trial_start(1,&c,NULL)==ESP_OK);
+    assert(s_motion.config.unified_identification_mode==U_IDENTIFICATION_DEPTH);
+    pool_trial_cancel(&s_pool_trial.sequence);servo_test_stop("manual_stop");all_stopped();
+    puts("PASS identification rejects forward trial and permits depth-only hold trial");
 }
 
 static void test_depth_outlier_runtime(void)
@@ -219,6 +605,73 @@ static void test_depth_outlier_runtime(void)
     assert(!s_motion.active&&!strcmp(s_motion.reason,"motion_depth_stale"));
     all_stopped();
     test_depth_override=false;memset(&test_nav,0,sizeof(test_nav));
+}
+
+static void test_fixed_yaw_trial(void)
+{
+    motion_config_t before=s_motion.config,c=motion_defaults();
+    c.unified_identification_mode=U_IDENTIFICATION_FIXED;
+    c.controller_id=3;c.stabilize=true;c.depth_hold=false;
+    c.unified_adaptation=false;c.unified_bench_frame=true;c.unified_yaw_disable_dw=true;
+    c.unified_identification_gait[U_EQ]=4;
+    const unsigned ch[4]={1,0,4,3};
+    for(unsigned i=0;i<4;i++){c.channel[i]=ch[i];c.direction[i]=-1;}
+    assert(motion_config_valid(&c));
+    fresh(5);test_nav.sensor_ready=true;test_nav.samples=1;test_nav.driver_error=ESP_OK;
+    test_nav.attitude_quaternion[0]=1;test_nav.updated_ms=test_now;
+    s_motion.config=c;s_motion.config.direction[0]=1;
+    assert(servo_motion_start(&c)==ESP_ERR_INVALID_STATE);all_stopped();
+    s_motion.config=c;
+    assert(servo_motion_start(&c)==ESP_OK);
+    for(unsigned ms=5;ms<=8000;ms+=5){
+        fresh(5);test_nav.updated_ms=test_now;tick();
+        assert(s_motion.active==(ms<6000));
+        if(ms>=6000 && ms<8000){
+            assert(s_state.enabled && !strcmp(s_state.reason,"motion_centering"));
+            for(unsigned j=0;j<5;j++)assert(s_group.pulse_us[j]==c.center_us[j]);
+        }
+    }
+    all_stopped();assert(!strcmp(s_state.reason,"motion_complete"));
+    assert(servo_motion_start(&c)==ESP_ERR_INVALID_STATE);all_stopped();
+    fresh(10000);test_nav.updated_ms=test_now;
+    assert(servo_motion_start(&c)==ESP_OK);
+    test_nav.sensor_ready=false;fresh(5);tick();all_stopped();
+    assert(!strcmp(s_state.reason,"identification_imu_invalid"));
+    s_motion.config=before;memset(&test_nav,0,sizeof(test_nav));
+    puts("PASS fixed yaw trial gated installation, 6 s, 2 s neutral, immediate fault stop");
+}
+
+static void test_direction_check(void)
+{
+    fresh(5);
+    uint32_t param=s_motion.parameter_revision;
+    assert(servo_air_direction(5,s_program.revision,param)==ESP_ERR_INVALID_ARG);
+    assert(servo_air_direction(0,s_program.revision,param+1)==ESP_ERR_INVALID_STATE);
+    for(unsigned k=0;k<5;k++){
+        unsigned center_us=(unsigned)lroundf(s_motion.config.center_us[k]+s_motion.config.trim_us[k]);
+        uint32_t revision=s_program.revision;
+        fresh(5);assert(servo_air_direction(k,revision,param)==ESP_OK);
+        assert(servo_program_set_speed(s_program.session_id,s_program.revision,.2,.2,0,0)==ESP_ERR_INVALID_STATE);
+        assert(servo_air_direction(k,s_program.revision,param)==ESP_ERR_INVALID_STATE);
+        for(unsigned ms=5;ms<AIR_DIRECTION_MS;ms+=5){
+            fresh(5);tick();
+            assert(s_program.active && s_program.pulse_us>=center_us && s_program.pulse_us<=center_us+20);
+            if(ms<=400 || ms>=1400)assert(s_program.pulse_us==center_us);
+            if(ms>=600 && ms<=1200)assert(s_program.pulse_us==center_us+20);
+            for(unsigned j=0;j<5;j++)assert((duties[s_channels[j]]!=0)==(j==k));
+        }
+        fresh(5);tick();all_stopped();
+        assert(!strcmp(s_program.reason,"air_complete"));
+        assert(servo_air_direction(k,revision,param)==ESP_ERR_INVALID_STATE);
+    }
+    assert(servo_air_direction(0,s_program.revision,param)==ESP_OK);
+    fresh(120);tick();all_stopped();assert(!strcmp(s_program.reason,"servo_program_timing_fault"));
+    assert(servo_air_direction(1,s_program.revision,param)==ESP_OK);
+    servo_test_stop("manual");all_stopped();fresh(5);tick();all_stopped();
+    assert(servo_group_set_current_protection(false)==ESP_OK);
+    assert(servo_air_direction(0,s_program.revision,param)==ESP_ERR_INVALID_STATE);
+    assert(servo_group_set_current_protection(true)==ESP_OK);
+    puts("PASS air direction single channel local deadline and rejection");
 }
 
 static void test_onboard_program(void)
@@ -390,9 +843,10 @@ int main(void)
     assert(s_motion.config.yaw_rate_dps==0.0f);
     assert(s_pool_trial.forward_force_n[0]==.12f&&s_pool_trial.forward_force_n[1]==.27f);
     pool_trial_cancel(&s_pool_trial.sequence);servo_test_stop("manual_stop");all_stopped();
+    test_identification_pool_entry();
     test_depth_outlier_runtime();
     test_pool_center();
-    test_pool_forward();
+    test_pool_forward(false);test_pool_forward(true);
     fresh(1);assert(servo_test_command_channel(0,true,1500,0)==ESP_OK);
     assert(duties[s_channels[0]]==(1500U*16384U+2500U)/5000U);
     servo_test_stop("manual_stop");all_stopped();
@@ -581,6 +1035,8 @@ int main(void)
     assert(!strcmp(s_state.reason,"group_test_timing_fault"));
     fresh(1);assert(servo_group_test_start()==ESP_OK);fresh(20);test_power.channels[2].current_a=6;tick();all_stopped();reset();
     test_onboard_program();
+    test_direction_check();
+    test_fixed_yaw_trial();
     test_control_service();
     puts("PASS parameter CAS/persistence/no-auto-start/live phase; default-enabled 5 A on all channels; low-cell prestart/runtime PWM stop, latched reset and no sleep; OTA lock and inertial gating");
     return 0;

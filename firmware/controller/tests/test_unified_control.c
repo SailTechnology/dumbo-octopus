@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <time.h>
 #include "motion_control.h"
+#include "yaw_probe.h"
 
 static void model_and_motion(void)
 {
@@ -264,25 +265,24 @@ static void hover_heading_hold_checks(void)
     c.unified_depth_kp=.8f;c.unified_depth_ki=.03f;c.unified_depth_kd=1.5f;
     c.unified_net_weight_n=.09f;
     c.unified_yaw_kp=.0014f;c.unified_yaw_ki=0;c.unified_yaw_kd=.0015f;
-    assert(unified_hover_hold(&c));
     const float errors[]={-180,-179,-120,-90,-30,0,30,90,120,179,180};
     for(unsigned i=0;i<sizeof errors/sizeof *errors;i++) {
         unified_state_t s={0};
-        float feedback=unified_hover_yaw_feedback(&s,errors[i]);
+        float feedback=unified_yaw_feedback(&s,errors[i]);
         assert(fabsf(feedback)<=1 && feedback*errors[i]>=0);
         if(fabsf(errors[i])>=90)assert(fabsf(feedback)>.999f);
         if(fabsf(errors[i])<=90)
             assert(fabsf(feedback-sinf(errors[i]*.01745329252f))<1e-6f);
     }
     unified_state_t wrap={0};
-    assert(unified_hover_yaw_feedback(&wrap,179)>.999f);
-    assert(unified_hover_yaw_feedback(&wrap,-179)>.999f);
-    assert(unified_hover_yaw_feedback(&wrap,-174)<-.999f);
-    assert(unified_hover_yaw_feedback(&wrap,179)<-.999f);
-    assert(unified_hover_yaw_feedback(&wrap,174)>.999f);
-    unified_reset(&wrap,&c);assert(wrap.hover_yaw_feedback==0);
-    assert(unified_hover_yaw_feedback(&wrap,-180)<-.999f);
-    assert(unified_hover_yaw_feedback(&wrap,360)==0);
+    assert(unified_yaw_feedback(&wrap,179)>.999f);
+    assert(unified_yaw_feedback(&wrap,-179)>.999f);
+    assert(unified_yaw_feedback(&wrap,-174)<-.999f);
+    assert(unified_yaw_feedback(&wrap,179)<-.999f);
+    assert(unified_yaw_feedback(&wrap,174)>.999f);
+    unified_reset(&wrap,&c);assert(wrap.yaw_feedback==0);
+    assert(unified_yaw_feedback(&wrap,-180)<-.999f);
+    assert(unified_yaw_feedback(&wrap,360)==0);
 
     const float rpy[3]={0},zero_rate[3]={0};
     for(int sign=-1;sign<=1;sign+=2) {
@@ -321,6 +321,203 @@ static void hover_heading_hold_checks(void)
     for(unsigned n=2;n<=100;n++)assert(motion_advance(&m,1000+5*n,true,q,gyro));
     assert(fabsf(m.target_yaw_deg-42)<.01f && fabsf(m.yaw_error_deg-30)<.01f);
     assert(m.unified.target[3]>.00069f && m.unified.target[3]<.00071f);
+}
+
+static void yaw_transition_and_warp_checks(void)
+{
+    motion_config_t c=motion_defaults();c.controller_id=3;c.stabilize=c.depth_hold=true;
+    c.unified_adaptation=false;c.unified_yaw_ki=0;
+    const float rpy[3]={30,20,0},rate[3]={0,10,20};
+    const float thrust[]={-.12f,-.030001f,-.03f,-.00002f,0,.00002f,.03f,.030001f,.12f};
+    float reference=0;
+    for(unsigned i=0;i<sizeof thrust/sizeof *thrust;i++) {
+        c.forward_force_n=thrust[i];unified_state_t s={0};
+        for(unsigned n=0;n<400;n++) {
+            float error=n%2?179:-179;
+            assert(unified_update(&s,&c,.005f,true,rpy,rate,error,true,0,0,0,0));
+            assert(fabsf(s.q[U_W])+fabsf(s.q[U_DW])<=UNIFIED_SIDE_WARP_LIMIT+1e-6f);
+        }
+        if(i==0)reference=s.target[3];
+        assert(fabsf(s.target[3]-reference)<1e-7f);
+        assert(s.yaw_feedback<-.999f);
+        assert(fabsf(s.filtered_yaw_rate_dps-unified_heading_rate_dps(rpy,rate))<.02f);
+    }
+    c.forward_force_n=0;unified_allocation_problem_t a={0},b={0};
+    unified_problem(&a,&c);c.forward_force_n=.00002f;unified_problem(&b,&c);
+    for(unsigned i=0;i<UQ_COUNT;i++) {
+        assert(fabsf(a.low[i]-b.low[i])<.02f);
+        assert(fabsf(a.high[i]-b.high[i])<.02f);
+    }
+    c.forward_force_n=.03f;unified_problem(&a,&c);
+    c.forward_force_n=.030001f;unified_problem(&b,&c);
+    assert(fabsf(a.high[U_B]-b.high[U_B])<.001f);
+    c.yaw_rate_dps=.00002f;unified_problem(&a,&c);
+    for(unsigned i=0;i<UQ_COUNT;i++)assert(a.low[i]==b.low[i] && a.high[i]==b.high[i]);
+
+    c.forward_force_n=.12f;unified_problem(&a,&c);
+    for(int wi=-10;wi<=10;wi++)for(int di=-10;di<=10;di++) {
+        float q[UQ_COUNT],again[UQ_COUNT];memcpy(q,a.start,sizeof q);
+        q[U_W]=wi*.08f;q[U_DW]=di*.08f;unified_project(&a,q);
+        assert(fabsf(q[U_W]+q[U_DW])<=UNIFIED_SIDE_WARP_LIMIT+1e-6f);
+        assert(fabsf(q[U_W]-q[U_DW])<=UNIFIED_SIDE_WARP_LIMIT+1e-6f);
+        memcpy(again,q,sizeof again);unified_project(&a,again);
+        for(unsigned i=0;i<UQ_COUNT;i++)assert(fabsf(q[i]-again[i])<1e-5f);
+        unified_allocation_problem_t local=a;unified_local_bounds(&local,q);
+        for(int sign=-1;sign<=1;sign+=2) {
+            memcpy(again,q,sizeof again);again[U_W]=sign;again[U_DW]=-sign;
+            unified_project(&local,again);
+            for(unsigned i=0;i<UQ_COUNT;i++)
+                assert(again[i]>=local.low[i]-1e-5f && again[i]<=local.high[i]+1e-5f);
+            assert(fabsf(again[U_W])+fabsf(again[U_DW])<=UNIFIED_SIDE_WARP_LIMIT+1e-6f);
+        }
+    }
+    /* Abrupt live thrust changes still interpolate between feasible endpoints. */
+    unified_state_t s={0};
+    for(unsigned n=0;n<600;n++) {
+        c.forward_force_n=n<200?.12f:n<400?-.12f:0;
+        assert(unified_update(&s,&c,.005f,true,rpy,rate,120,true,0,0,0,0));
+        assert(fabsf(s.q[U_W])+fabsf(s.q[U_DW])<=UNIFIED_SIDE_WARP_LIMIT+1e-6f);
+    }
+    float invalid[3]={NAN,0,0};
+    assert(!unified_update(&s,&c,.005f,true,invalid,rate,0,true,0,0,0,0));
+    assert(!unified_update(&s,&c,.005f,true,rpy,invalid,0,true,0,0,0,0));
+    assert(!unified_update(&s,&c,.005f,true,rpy,rate,NAN,true,0,0,0,0));
+    float q[UQ_COUNT],w[6];memcpy(q,a.start,sizeof q);q[U_W]=.45f;q[U_DW]=.10f;
+    assert(unified_model(q,c.gait_mode,w)&U_MODEL_EXTRAPOLATED);
+    printf("PASS identical heading feedback across thrust modes, antipode noise, continuous bounds, 441 global/local warp projections and live transitions\n");
+}
+
+static void eq_prior_comparison_checks(void)
+{
+    motion_config_t c=motion_defaults(),baseline=c;
+    c.controller_id=3;c.stabilize=c.depth_hold=true;c.unified_adaptation=false;
+    c.unified_yaw_kp=.0032f;c.unified_yaw_ki=0;c.unified_yaw_kd=.003f;
+    c.unified_frequency_max_hz=1.5f;c.unified_net_weight_n=.09f;
+    baseline=c;c.unified_yaw_disable_eq=true;
+    assert(!parameter_live_compatible(&c,&baseline));
+    unified_allocation_problem_t p={0};unified_problem(&p,&c);
+    p.angle_low[0]=-.5f;p.angle_high[0]=.5f;
+    for(int sign=-1;sign<=1;sign+=2) {
+        float q[UQ_COUNT];memcpy(q,p.start,sizeof q);q[U_RB]=sign*5;
+        unified_project(&p,q);
+        assert(q[U_EQ]==0 && fabsf(q[U_RB])<=.5f);
+        assert(q[U_A]==0 && q[U_DA]==0);
+    }
+    const float rpy[3]={0},rate[3]={0};
+    for(int sign=-1;sign<=1;sign+=2) {
+        unified_state_t s={0};
+        for(unsigned n=0;n<600;n++)
+            assert(unified_update(&s,&c,.005f,true,rpy,rate,sign*90,true,0,0,0,0));
+        assert(s.q[U_EQ]==0);
+        assert(sign*s.q[U_DW]>.099f);
+        assert(sign*s.target[3]>.0031f && sign*s.wrench[5]>0);
+        assert(sign*s.residual[3]>.0003f && (s.flags&U_YAW_RESIDUAL));
+        assert(fabsf(s.wrench[2]-.09f)<.008f);
+        printf("EQ disabled sign=%d EQ=%g DW=%g target=%g proxy yaw=%g residual=%g\n",
+            sign,s.q[U_EQ],s.q[U_DW],s.target[3],s.wrench[5],s.residual[3]);
+    }
+}
+
+static void gait_identification_checks(void)
+{
+    motion_config_t c=motion_defaults();c.controller_id=3;c.stabilize=true;
+    c.depth_hold=false;c.unified_adaptation=false;c.unified_identification_mode=U_IDENTIFICATION_FIXED;
+    assert(motion_config_valid(&c));
+    motion_config_t live=c;c.unified_identification_gait[U_DW]=.05f;
+    assert(!parameter_live_compatible(&c,&live));
+    const float rate[3]={0};unified_state_t a={0},b={0};
+    for(unsigned n=0;n<240;n++) {
+        float rpy_a[3]={0,0,0},rpy_b[3]={7,-5,0};
+        assert(unified_update(&a,&c,.005f,true,rpy_a,rate,90,false,0,0,0,0));
+        assert(unified_update(&b,&c,.005f,true,rpy_b,rate,-175,false,0,0,0,0));
+    }
+    assert(a.flags&U_IDENTIFICATION);
+    for(unsigned i=0;i<UQ_COUNT;i++) {
+        assert(fabsf(a.q[i]-c.unified_identification_gait[i])<1e-5f);
+        assert(fabsf(a.q[i]-b.q[i])<1e-5f);
+    }
+    assert(!(a.flags&(U_YAW_RESIDUAL|U_ATTITUDE_RESIDUAL|U_ESTIMATOR_UNEXCITED)));
+    assert(a.yaw_integral_moment==0&&!a.roll_braking);
+
+    c.unified_identification_mode=U_IDENTIFICATION_DEPTH;c.depth_hold=true;
+    c.unified_frequency_max_hz=1.5f;c.unified_identification_gait[U_F]=1.0f;
+    c.unified_identification_gait[U_DW]=.05f;c.unified_identification_gait[U_EQ]=-6;
+    assert(motion_config_valid(&c));
+    unified_state_t s={0};float max_step=0,last_f=c.unified_identification_gait[U_F];
+    for(unsigned n=0;n<500;n++) {
+        assert(unified_update(&s,&c,.005f,true,(float[3]){0},rate,135,true,.08f,0,0,0));
+        max_step=fmaxf(max_step,fabsf(s.q[U_F]-last_f));last_f=s.q[U_F];
+        for(unsigned i=0;i<UQ_COUNT;i++)if(i!=U_F)
+            assert(fabsf(s.q[i]-c.unified_identification_gait[i])<1e-5f);
+        assert(fabsf(s.q[U_W])+fabsf(s.q[U_DW])<=UNIFIED_SIDE_WARP_LIMIT+1e-6f);
+    }
+    assert(s.flags&U_IDENTIFICATION);
+    assert(s.q[U_F]>c.unified_identification_gait[U_F]);
+    assert(max_step<=.0051f);
+    assert(!(s.flags&(U_YAW_RESIDUAL|U_ATTITUDE_RESIDUAL|U_ESTIMATOR_UNEXCITED)));
+    assert(s.estimator.count==0 && s.estimator.updates==0);
+    assert(s.yaw_integral_moment==0 && s.attitude_integral[0]==0 && s.attitude_integral[1]==0);
+    motion_config_t capped=c;capped.unified_frequency_max_hz=1.05f;
+    assert(motion_config_valid(&capped) && parameter_live_compatible(&c,&capped));
+    unified_state_t recapped=s;recapped.q[U_F]=recapped.goal[U_F]=1.4f;
+    recapped.accumulator=UNIFIED_ALLOCATION_S;
+    for(unsigned n=0;n<80;n++) {
+        assert(unified_update(&recapped,&capped,.005f,true,(float[3]){0},rate,0,true,1,0,0,0));
+        assert(recapped.goal[U_F]<=capped.unified_frequency_max_hz+1e-6f);
+    }
+    assert(recapped.q[U_F]<=capped.unified_frequency_max_hz+1e-6f);
+    recapped=s;recapped.q[U_F]=recapped.goal[U_F]=1.4f;
+    recapped.accumulator=UNIFIED_ALLOCATION_S;recapped.depth_held=true;
+    assert(unified_update(&recapped,&capped,.005f,true,(float[3]){0},rate,0,true,1,0,0,0));
+    assert(recapped.goal[U_F]<=capped.unified_frequency_max_hz+1e-6f);
+    float phase=s.phase;
+    float expected=fmodf(phase+6.28318530718f*s.q[U_F]*.005f,6.28318530718f);
+    s.depth_held=true;
+    assert(unified_update(&s,&c,.005f,true,(float[3]){0},rate,0,true,.08f,0,0,0));
+    assert(fabsf(remainderf(s.phase-expected,6.28318530718f))<.001f);
+    float integral=s.depth_integral_force;
+    for(unsigned n=0;n<60;n++)
+        assert(unified_update(&s,&c,.005f,true,(float[3]){0},rate,0,true,.08f,0,0,0));
+    assert(s.depth_integral_force==integral && (s.flags&U_DEPTH_HELD));
+    float held_frequency=s.q[U_F];phase=s.phase;
+    assert(unified_update(&s,&c,.005f,false,(float[3]){0},rate,0,true,0,0,0,0));
+    assert(s.phase==phase && s.q[U_F]==held_frequency && (s.flags&U_IMU_HELD));
+    unified_state_t invalid={0};
+    assert(!unified_update(&invalid,&c,.005f,true,(float[3]){0},rate,0,false,0,0,0,0));
+    c.unified_identification_gait[U_DW]=.46f;
+    assert(!motion_config_valid(&c));
+    c.unified_identification_gait[U_DW]=.05f;
+    c.unified_yaw_disable_eq=true;
+    assert(!motion_config_valid(&c));
+    c.unified_yaw_disable_eq=false;
+    motion_config_t good=c;
+    for(unsigned i=0;i<UQ_COUNT;i++) {
+        c=good;c.unified_identification_gait[i]=NAN;assert(!motion_config_valid(&c));
+        c=good;c.unified_identification_gait[i]=INFINITY;assert(!motion_config_valid(&c));
+    }
+    c=good;c.forward_force_n=.001f;assert(!motion_config_valid(&c));
+    c=good;c.yaw_rate_dps=1;assert(!motion_config_valid(&c));
+    c=good;c.unified_adaptation=true;assert(!motion_config_valid(&c));
+    c=good;c.depth_hold=false;assert(!motion_config_valid(&c));
+    c=good;c.unified_identification_gait[U_W]=.42f;assert(!motion_config_valid(&c));
+    c=good;c.max_us[c.channel[0]]=c.center_us[c.channel[0]]+100;
+    assert(!motion_config_valid(&c));
+    c=good;
+    for(int sign=-1;sign<=1;sign+=2) {
+        c.unified_identification_mode=U_IDENTIFICATION_FIXED;c.depth_hold=false;
+        c.unified_identification_gait[U_DW]=sign*.05f;
+        c.unified_identification_gait[U_EQ]=sign*6;
+        assert(motion_config_valid(&c));unified_state_t fixed={0};
+        for(unsigned n=0;n<200;n++) {
+            assert(unified_update(&fixed,&c,.005f,true,(float[3]){0},rate,sign*179,false,0,0,0,0));
+            for(unsigned i=0;i<UQ_COUNT;i++)
+                assert(fixed.q[i]==c.unified_identification_gait[i]);
+        }
+        assert(fixed.ramp==1 && fixed.estimator.updates==0);
+    }
+    c.unified_yaw_disable_eq=false;c.unified_identification_mode=0;
+    assert(motion_config_valid(&c));
+    puts("PASS fixed-gait and depth-frequency identification, isolated yaw/attitude inputs, locked gait shape and rejection gates");
 }
 
 static void depth_attitude_closed_loop(void)
@@ -375,12 +572,383 @@ static void estimator_checks(void)
     printf("unexcited estimator updates=%u scale=%g load=%g sigma=%g/%g\n",s.estimator.updates,s.estimator.theta[3],s.estimator.theta[4],s.estimator.sigma[3],s.estimator.sigma[4]);
 }
 
+static void signed_frame_checks(void)
+{
+    motion_config_t c=motion_defaults();
+    assert(!c.unified_bench_frame&&!c.unified_heading_gate&&!c.unified_yaw_disable_dw);
+    c.stabilize=c.depth_hold=true;c.controller_id=3;c.unified_bench_frame=true;
+    c.unified_net_weight_n=.09f;c.unified_frequency_max_hz=1.5f;
+    assert(!motion_config_valid(&c));
+    const int order[4]={1,0,4,3};
+    for(unsigned i=0;i<4;i++){c.direction[i]=-1;c.channel[i]=order[i];}
+    assert(motion_config_valid(&c));
+    motion_config_t bad=c;
+    for(unsigned i=0;i<4;i++) {
+        int ch=c.channel[i];
+        bad=c;bad.direction[i]=1;assert(!motion_config_valid(&bad));
+        bad=c;bad.channel[i]=2;assert(!motion_config_valid(&bad));
+        bad=c;bad.pwm_half_span_us[i]=990;assert(!motion_config_valid(&bad));
+        bad=c;bad.trim_us[ch]=1;assert(!motion_config_valid(&bad));
+        bad=c;bad.center_us[ch]=1501;assert(!motion_config_valid(&bad));
+        bad=c;bad.min_us[ch]=900;assert(!motion_config_valid(&bad));
+        bad=c;bad.max_us[ch]=2100;assert(!motion_config_valid(&bad));
+    }
+    bad=c;bad.gait_mode=0;assert(!motion_config_valid(&bad));
+    bad=c;bad.flap_total_deg=118;assert(!motion_config_valid(&bad));
+    bad=c;bad.unified_frequency_max_hz=.7f;assert(!motion_config_valid(&bad));
+    bad=c;bad.depth_hold=false;assert(!motion_config_valid(&bad));
+    bad=c;bad.unified_bench_frame=false;assert(!parameter_live_compatible(&c,&bad));
+    bad=c;bad.unified_heading_gate=true;assert(!parameter_live_compatible(&c,&bad));
+    bad=c;bad.unified_yaw_disable_dw=true;assert(!parameter_live_compatible(&c,&bad));
+    bad.unified_yaw_disable_eq=true;assert(!motion_config_valid(&bad));
+    bad=c;bad.unified_identification_mode=U_IDENTIFICATION_DEPTH;
+    bad.unified_yaw_disable_dw=true;bad.unified_identification_gait[U_DW]=.01f;
+    assert(!motion_config_valid(&bad));
+    bad.unified_identification_gait[U_DW]=0;assert(motion_config_valid(&bad));
+    bad.unified_heading_gate=true;assert(!motion_config_valid(&bad));
+
+    float q[UQ_COUNT]={1,-.30f,0,0,0,0,0,0,45,-30,40,0},w[6],old[6];
+    unified_model_in_frame(q,1,true,w);unified_model(q,1,old);
+    assert(fabsf(w[0]-.033867362f)<1e-6f && fabsf(old[0]+.059170338f)<1e-6f);
+    float rate[3]={0},rpy[3]={0};
+    unified_state_t s={0};unified_reset(&s,&c);
+    memcpy(s.q,q,sizeof q);c.unified_adaptation=true;
+    unified_estimator_sample(&s,&c,.05f,rate,0,true);
+    assert(s.estimator.count==1 && fabsf(s.estimator.sum_w[0]-w[0])<1e-7f);
+    c.unified_adaptation=false;
+    /* A mixed waveform checks that second harmonic timing and phase are not negated. */
+    const float mixed[UQ_COUNT]={1,.14f,.12f,-.08f,-.11f,5,-4,3,45,-30,40,0};
+    const float ref[UQ_COUNT]={1,-.14f,.12f,.08f,-.11f,-5,4,-3,45,-30,40,0};
+    unified_model_in_frame(mixed,1,true,w);unified_model(ref,1,old);
+    for(int axis=0;axis<3;axis++)assert(fabsf(w[axis]-old[axis])<1e-7f);
+    for(int i=0;i<200;i++) {
+        float a[4],b[4];unified_angles(mixed,i*.0314159265f,a);
+        unified_angles(ref,i*.0314159265f+MOTION_PI,b);
+        for(int j=0;j<4;j++)assert(fabsf(a[j]+b[j])<.0001f);
+    }
+    c.unified_identification_mode=U_IDENTIFICATION_DEPTH;
+    memcpy(c.unified_identification_gait,mixed,sizeof mixed);
+    assert(motion_config_valid(&c));
+    memset(&s,0,sizeof s);
+    for(int i=0;i<300;i++){
+        assert(unified_update(&s,&c,.005f,true,rpy,rate,170,true,.005f,0,0,0));
+        float t[UQ_COUNT];memcpy(t,ref,sizeof t);t[U_F]=s.q[U_F];unified_model(t,1,old);
+        for(int j=0;j<3;j++)assert(fabsf(s.wrench[j]-old[j])<1e-6f);
+    }
+    c.unified_identification_mode=0;c.unified_heading_gate=true;
+    c.forward_force_n=.12f;c.unified_yaw_disable_dw=true;
+    assert(unified_forward_fraction(0)==1 && fabsf(unified_forward_fraction(45)-.5f)<1e-5f);
+    assert(unified_forward_fraction(-90)==0 && unified_forward_fraction(180)==0);
+    for(int ch=0;ch<2;ch++)for(int sign=-1;sign<=1;sign+=2) {
+        c.unified_yaw_disable_dw=ch==0;c.unified_yaw_disable_eq=ch==1;
+        assert(motion_config_valid(&c));
+        memset(&s,0,sizeof s);
+        for(int i=0;i<600;i++) {
+            float error=(i%2?179:-179)*sign;
+            assert(unified_update(&s,&c,.005f,true,rpy,rate,error,true,0,0,0,0));
+            assert(s.target[4]==0 && s.forward_request_n==.12f && s.forward_fraction==0);
+            assert(s.q[ch==0?U_DW:U_EQ]==0 && s.q[U_B]==40);
+            assert(fabsf(s.q[U_W])+fabsf(s.q[U_DW])<=.45001f);
+            assert(fabsf(s.target[3])>.001f && fabsf(s.target[2]-.09f)<1e-6f);
+            unified_model_in_frame(s.q,1,true,w);
+            for(int j=0;j<6;j++)assert(fabsf(s.wrench[j]-w[j])<1e-6f);
+        }
+        assert(fabsf(s.q[ch==0?U_EQ:U_DW])>.01f);
+        for(int i=0;i<300;i++)assert(unified_update(&s,&c,.005f,true,rpy,rate,0,true,0,0,0,0));
+        assert(s.target[4]==.12f && s.forward_fraction==1);
+    }
+    puts("PASS opt-in force frame, calibrated wiring gates, adaptive and ID path, separate active drives and heading gate");
+}
+
+/* A deliberately simple first-order rate plant. Its gain, lag and drift
+ * are test fixtures, NOT values inferred from the existing tank data. */
+static void yaw_plant_checks(void)
+{
+    for(unsigned dw=0;dw<2;dw++)for(unsigned forward=0;forward<2;forward++){
+        float mean[2]={0};
+        for(unsigned trim=0;trim<2;trim++){
+            motion_config_t c=motion_defaults();
+            c.controller_id=3;c.stabilize=c.depth_hold=c.unified_bench_frame=c.unified_heading_gate=true;
+            c.unified_yaw_autotrim=trim;c.unified_adaptation=false;
+            c.unified_yaw_disable_dw=!dw;c.unified_yaw_disable_eq=dw;
+            c.unified_yaw_response_dps=dw?-12:12;c.forward_force_n=forward?.06f:0;
+            c.unified_net_weight_n=.09f;c.unified_frequency_max_hz=1.5f;
+            const int order[4]={1,0,4,3};
+            for(unsigned i=0;i<4;i++){c.channel[i]=order[i];c.direction[i]=-1;}
+            assert(motion_config_valid(&c));
+            unified_state_t s={0};
+            float heading=-179,rate=0,dt=.005f;
+            for(unsigned k=0;k<12000;k++){
+                float rpy[3]={0,0,heading},gyro[3]={0,0,rate};
+                assert(unified_update(&s,&c,dt,true,rpy,gyro,-heading,true,0,0,0,0));
+                float response=c.unified_yaw_response_dps*s.q[yaw_axis(&c)]/yaw_unit(&c);
+                rate+=(response+2-rate)*dt/.4f;
+                heading=remainderf(heading+rate*dt,360);
+                if(k>=10000)mean[trim]+=fabsf(heading)/2000;
+                if(k==1800)assert(heading>-130 && heading<-35);
+                if(k>=7000)assert(fabsf(heading)<8);
+                if(k<800)assert(s.forward_fraction==0);
+                assert(fabsf(s.yaw_cycle.bias_dps)<=3.0001f);
+            }
+            printf("synthetic %s forward=%u trim=%u final10_mean_abs_deg=%.4f bias=%.4f updates=%u\n",
+                dw?"DW":"EQ",forward,trim,mean[trim],s.yaw_cycle.bias_dps,s.yaw_cycle.updates);
+            if(trim)assert(s.yaw_cycle.updates>0);
+            else assert(!s.yaw_cycle.updates);
+        }
+        assert(mean[1]<.5f*mean[0]);
+    }
+}
+
+static void cycle_yaw_checks(void)
+{
+    motion_config_t c=motion_defaults();
+    c.controller_id=3;c.stabilize=c.depth_hold=true;
+    c.unified_bench_frame=c.unified_heading_gate=true;
+    c.unified_frequency_max_hz=1.5f;c.unified_net_weight_n=.09f;c.unified_adaptation=false;
+    const int order[4]={1,0,4,3};
+    for(unsigned i=0;i<4;i++){c.channel[i]=order[i];c.direction[i]=-1;}
+    assert(c.unified_yaw_response_dps==0 && !c.unified_yaw_autotrim);
+    c.unified_yaw_autotrim=true;assert(!motion_config_valid(&c));
+    c.unified_yaw_response_dps=-10;assert(!motion_config_valid(&c));
+    c.unified_yaw_disable_eq=true;assert(motion_config_valid(&c));
+    motion_config_t bad=c;bad.unified_yaw_response_dps=-2;
+    assert(!motion_config_valid(&bad) && !parameter_live_compatible(&bad,&c));
+    bad=c;bad.unified_heading_gate=false;assert(!motion_config_valid(&bad));
+    bad=c;bad.unified_bench_frame=false;assert(!motion_config_valid(&bad));
+    for(int eq=0;eq<2;eq++)for(int sign=-1;sign<=1;sign+=2) {
+        c.unified_yaw_disable_eq=!eq;c.unified_yaw_disable_dw=eq;
+        c.unified_yaw_response_dps=sign*10;c.forward_force_n=.12f;
+        unified_state_t s={0};float level[3]={0};
+        for(int j=0;j<1800;j++){
+            assert(unified_update(&s,&c,.005f,true,level,level,75,true,0,0,0,0));
+            assert(fabsf(s.q[eq?U_DW:U_EQ])<1e-5f);
+            assert(fabsf(s.q[yaw_axis(&c)])<=yaw_unit(&c)+1e-5f);
+            assert(fabsf(s.q[U_W])+fabsf(s.q[U_DW])<=.45001f);
+            assert(s.target[3]==0 && s.residual[3]==0 && s.yaw_integral_moment==0);
+        }
+        assert(s.q[yaw_axis(&c)]*sign>.99f*yaw_unit(&c));
+        assert(s.yaw_cycle.state==YC_STALLED && s.forward_fraction==0 && s.yaw_cycle.updates==0);
+        for(int j=0;j<100;j++)
+            assert(unified_update(&s,&c,.005f,true,level,level,j%2?-179:179,true,0,0,0,0));
+        assert(s.q[yaw_axis(&c)]*sign>.99f*yaw_unit(&c));
+        float brake[3]={0,0,25};
+        for(int j=0;j<240;j++)
+            assert(unified_update(&s,&c,.005f,true,level,brake,0,true,0,0,0,0));
+        assert(s.q[yaw_axis(&c)]*sign<0);
+    }
+    c.forward_force_n=0;
+    yaw_cycle_t v={0};float q[UQ_COUNT]={1,0,0,0,0,0,0,0,45,-30,40,0};
+    for(int j=0;j<=4000;j++) {
+        float heading=remainderf(178+.01f*j,360);
+        yaw_cycle_sample(&v,&c,(j%200)*.0314159265f,q,.005f,heading,2,0,true,true);
+        if(j<800)assert(v.updates==0);
+    }
+    assert(v.updates>=5 && v.bias_dps>1.4f && v.bias_dps<=2.5f);
+    float bias=v.bias_dps;
+    for(int j=0;j<1600;j++)
+        yaw_cycle_sample(&v,&c,(j%200)*.0314159265f,q,.005f,.01f*j,-20,0,true,true);
+    assert(v.bias_dps==bias && v.state==YC_REJECT);
+    v.sensor_rejected=true;yaw_cycle_sample(&v,&c,0,q,.005f,0,0,0,true,true);
+    assert(!v.open && v.state==YC_WAIT);
+    c.forward_force_n=.12f;yaw_cycle_sample(&v,&c,0,q,.005f,0,0,0,true,true);
+    assert(v.bias_dps==0);
+    puts("PASS bounded cycle trim, two yaw channels, both polarities, stall and braking");
+}
+
+static void recovery_checks(void)
+{
+    yaw_cycle_t a={.direction=1,.directed=true,.elapsed=1,.command_time=1,
+                   .effective_n=.12f,.start_n=.12f,.forward_n=.27f};
+    yaw_check_authority(&a,12,0,25);
+    assert(a.weak_cycles==1 && !a.lost);
+    a.direction=-1;a.command_time=-1;
+    yaw_check_authority(&a,12,0,-25);
+    assert(a.weak_cycles==1 && !a.lost);
+    yaw_check_authority(&a,12,0,-25);
+    assert(a.lost && a.losses==1 && a.capped && fabsf(a.limit_n-.06f)<1e-6f);
+    assert(yaw_recovery_gate(&a,-25,1,true)==0 && a.recovery==YR_HOLD);
+    yaw_check_authority(&a,12,-6,-18);
+    assert(a.lost && a.response_seen);
+    a.directed=false;
+    yaw_check_authority(&a,12,0,-18);
+    yaw_check_authority(&a,12,0,-8);
+    assert(a.lost && !a.response_seen);
+    yaw_discard(&a);
+    assert(a.lost && a.capped && !a.weak_cycles && !a.locked_cycles);
+    a.directed=true;
+    yaw_check_authority(&a,3,-2,-13);
+    assert(a.lost && a.response_seen);
+    yaw_check_authority(&a,12,-6,-7);
+    assert(a.lost && a.response_seen);
+    a.directed=false;
+    yaw_check_authority(&a,12,-1,-6);
+    assert(a.lost && a.losses==1 && !a.response_seen);
+    assert(yaw_recovery_gate(&a,0,1,true)==0);
+    /* A settled pair after the opt-in probe is the only re-entry path. */
+    motion_config_t armed=motion_defaults();
+    armed.unified_yaw_recovery=armed.unified_yaw_recheck=true;
+    armed.unified_yaw_response_dps=12;armed.forward_force_n=a.forward_n;
+    float actual[UQ_COUNT]={0};
+    a.effective_n=0;
+    a.check=(yaw_recheck_t){.state=YQ_SETTLE,.step=12,.ratio=.6f};
+    for(int i=0;i<=600;i++)
+        yaw_cycle_sample(&a,&armed,(i%200)*.03f,actual,.005f,0,0,0,true,true);
+    assert(!a.lost && a.check.state==YQ_PASS);
+    assert(yaw_recovery_gate(&a,13,1,false)==0);
+    assert(yaw_recovery_gate(&a,13,1,true)==.2f);
+    for(int i=0;i<4;i++)assert(yaw_recovery_gate(&a,0,1,true)<=.06f/.27f+1e-6f);
+    assert(a.recovery==YR_TRACK);
+    a.clean=true;a.directed=false;a.start_n=a.effective_n=.12f;
+    for(int i=0;i<3;i++)yaw_check_authority(&a,3,0,0);
+    assert(fabsf(a.limit_n-.06f)<1e-6f);
+    yaw_check_authority(&a,3,0,0);
+    assert(fabsf(a.limit_n-.065f)<1e-6f);
+    a.check.ratio=1;
+    for(int i=0;i<4;i++)yaw_check_authority(&a,3,0,0);
+    assert(fabsf(a.limit_n-.075f)<1e-6f);
+    for(int i=0;i<64;i++)yaw_check_authority(&a,3,0,0);
+    assert(fabsf(a.limit_n-.096f)<1e-6f);
+    assert(yaw_recovery_gate(&a,90,1,true)==0);
+    assert(yaw_recovery_gate(&a,86,1,true)==0);
+    assert(yaw_recovery_gate(&a,85,1,true)==.2f);
+    assert(yaw_recovery_gate(&a,86,1,true)>0 && a.recovery==YR_RESUME);
+    assert(yaw_recovery_gate(&a,-90,1,true)==0);
+    for(int eq=0;eq<2;eq++)for(int sign=-1;sign<=1;sign+=2){
+        motion_config_t c=motion_defaults();
+        c.controller_id=3;c.stabilize=c.depth_hold=true;c.unified_adaptation=false;
+        c.unified_bench_frame=c.unified_heading_gate=c.unified_yaw_recovery=true;
+        c.unified_cruise_refine=true;c.unified_frequency_max_hz=1.5f;c.unified_net_weight_n=.09f;
+        c.unified_yaw_disable_eq=!eq;c.unified_yaw_disable_dw=eq;
+        c.unified_yaw_response_dps=sign*12;c.forward_force_n=.27f;
+        const unsigned map[4]={1,0,4,3};
+        for(unsigned j=0;j<4;j++){c.channel[j]=map[j];c.direction[j]=-1;}
+        assert(motion_config_valid(&c));
+        unified_state_t s={0};float level[3]={0};
+        bool shaped=false;
+        for(int j=0;j<1800;j++){
+            assert(unified_update(&s,&c,.005f,true,level,level,j%2?179:-179,true,0,0,0,0));
+            assert(s.forward_fraction==0 && !s.yaw_cycle.refined);
+            assert(fabsf(s.goal[yaw_axis(&c)]-s.yaw_cycle.command)<1e-5f);
+            assert(s.allocation_evaluations<=80);
+            shaped|=s.yaw_cycle.recovery==YR_SHAPE;
+        }
+        assert(shaped && s.yaw_cycle.lost && s.yaw_cycle.losses==1 && !s.yaw_cycle.capped);
+        assert(s.q[yaw_axis(&c)]*sign<-.99f*yaw_unit(&c));
+        assert(unified_update(&s,&c,.005f,false,level,level,0,true,0,0,0,0));
+        s.yaw_cycle.sensor_rejected=true;
+        c.forward_force_n=.12f;
+        for(int j=0;j<240;j++)
+            assert(unified_update(&s,&c,.005f,true,level,level,0,true,0,0,0,0));
+        assert(s.yaw_cycle.lost && !s.yaw_cycle.weak_cycles && !s.yaw_cycle.response_seen);
+        s.yaw_cycle.sensor_rejected=false;
+        for(int j=0;j<900;j++)
+            assert(unified_update(&s,&c,.005f,true,level,level,0,true,0,0,0,0));
+        assert(s.yaw_cycle.lost && s.target[4]==0);
+    }
+    puts("PASS recovery latch, reversal, rechecked re-entry, cap, dropout and antipode");
+}
+
+static void recheck_checks(void)
+{
+    yaw_recheck_t t={.state=YQ_WAIT,.usable=true};
+    const float signs[6]={1,-1,1,-1,-1,1};
+    for(int i=0;i<2;i++)assert(!yaw_recheck_cycle(&t,0,0,0,1));
+    assert(t.state==YQ_RUN);
+    yaw_recheck_t initial=t;
+    for(unsigned i=0;i<12;i++){
+        float u=signs[i/2]*4;
+        assert(yaw_recheck_drive(&t,-12)==u);
+        assert(!yaw_recheck_cycle(&t,u,.8f*u,0,i%2?.8f:1.1f));
+    }
+    assert(t.state==YQ_SETTLE && t.step==12 && fabsf(t.ratio-.8f)<1e-5f);
+    assert(yaw_recheck_drive(&t,12)==0);
+    assert(!yaw_recheck_cycle(&t,0,0,0,1) && yaw_recheck_cycle(&t,0,0,0,1));
+    assert(t.state==YQ_PASS);
+    yaw_recheck_interrupt(&t,YF_REPEAT);
+    assert(t.state==YQ_FAIL && t.reason==YF_REPEAT);
+    for(int k=0;k<3;k++){
+        t=initial;
+        for(int i=0;i<12;i++){
+            float u=signs[i/2]*4;
+            float rate=k==0?0:k==1?-u:i<8?u:1;
+            assert(!yaw_recheck_cycle(&t,u,rate,0,1));
+        }
+        assert(t.state==YQ_FAIL && t.reason==YF_RESPONSE);
+    }
+    t=initial;t.step=12;
+    assert(!yaw_recheck_cycle(&t,0,0,0,1) && t.reason==YF_WINDOW);
+    for(unsigned state=YQ_WAIT;state<=YQ_SETTLE;state++){
+        t=initial;t.state=state;yaw_recheck_time(&t,31);
+        assert(t.state==YQ_FAIL && t.reason==YF_TIMEOUT);
+    }
+    motion_config_t c=motion_defaults();
+    c.unified_yaw_recheck=true;c.unified_yaw_response_dps=12;
+    c.forward_force_n=.12f;
+    for(unsigned k=0;k<4;k++){
+        yaw_cycle_t v={.check=initial,.lost=true,.forward_n=.12f};
+        float q[UQ_COUNT]={0};
+        if(k==0)v.check.state=YQ_WAIT;
+        if(k<2)v.forward_n=.27f;
+        yaw_cycle_sample(&v,&c,0,q,.005f,0,0,0,k!=2,k!=3);
+        assert(v.lost && v.check.state==YQ_FAIL);
+        assert(v.check.reason==(k<2?YF_GEAR:k==2?YF_INPUT:YF_BOUNDS));
+    }
+    puts("PASS recheck signed plateaus, braking, expiry, reversal, sensor and gear aborts");
+}
+
+static void probe_checks(void)
+{
+    unified_allocation_problem_t p={0};
+    float q[UQ_COUNT]={0},residual[5]={0},wrench[6]={0};
+    p.target[2]=.10f;p.target[4]=.27f;
+    assert(!yaw_cruise_refine(&p,q,residual,wrench,0) && !p.evaluations);
+    p.target[2]=.14f;p.target[4]=.20f;
+    assert(!yaw_cruise_refine(&p,q,residual,wrench,0) && !p.evaluations);
+    for(unsigned id=1;id<=2;id++){
+        yaw_probe_result_t r={.session=id};
+        yaw_probe_work_t w={0};
+        for(unsigned i=0;i<YAW_PROBE_CYCLES;i++){
+            float x=(yaw_probe_reverse(&r)?-1:1)*yaw_probe_level(i);
+            w.x[2][i]=x;w.y[i]=1-9*x;
+        }
+        yaw_probe_fit(&r,&w);
+        assert(r.state==YP_ESTIMATE && fabsf(r.response+9)<.01f && r.lag==.5f);
+        w.y[16]*=-1;
+        yaw_probe_fit(&r,&w);
+        assert(r.state==YP_REJECT && !r.response && r.train_rms<.01f && r.test_rms>2);
+    }
+    yaw_probe_result_t r={.session=7,.previous_session=6,.state=YP_ESTIMATE,.response=-9,.previous_response=-10};
+    yaw_probe_pair(&r);assert(r.paired_response==-9.5f);
+    r.previous_session=5;yaw_probe_pair(&r);assert(!r.paired_response);
+    r.previous_session=6;r.response=9;yaw_probe_pair(&r);assert(!r.paired_response);
+    r.response=-12.1f;yaw_probe_pair(&r);assert(!r.paired_response);
+    r.response=-12;yaw_probe_pair(&r);assert(r.paired_response==-11);
+    assert(!yaw_probe_abort(&r,YP_SENSOR));yaw_probe_pair(&r);assert(!r.paired_response);
+    yaw_probe_result_t first={.session=7,.response=10,.lag=.28f,.mean_hz=1,.state=YP_ESTIMATE,.axis=U_EQ};
+    yaw_probe_result_t next={.session=8,.profile=YP_SHORT,.step=8,.response=10,.mean_hz=1,.axis=U_EQ,.state=YP_ESTIMATE};
+    yaw_probe_previous(&next,&first);assert(!next.previous_session);
+    first.profile=YP_SHORT;first.axis=U_DW;yaw_probe_previous(&next,&first);assert(!next.previous_session);
+    first.axis=U_EQ;yaw_probe_previous(&next,&first);assert(next.previous_session==7);
+    next.prediction_rms=2.01f;yaw_probe_pair(&next);assert(!next.paired_response);
+    next.prediction_rms=1;next.mean_hz=1.06f;yaw_probe_pair(&next);assert(!next.paired_response);
+    next.mean_hz=1;yaw_probe_pair(&next);assert(next.paired_response==10);
+    next.profile=YP_NEUTRAL;yaw_probe_pair(&next);assert(!next.paired_response);
+    puts("PASS probe polarity, independent tail, adjacency and signed consistency");
+}
+
 int main(void)
 {
     setvbuf(stdout,NULL,_IONBF,0);
     clock_t start=clock();model_and_motion();allocator_checks();yaw_roll_prior_checks();integral_and_depth_filter_checks();
     priority_envelope_and_roll_checks();startup_ramp_checks();live_depth_path();heading_hold_path();
-    hover_heading_hold_checks();depth_attitude_closed_loop();estimator_checks();
+    hover_heading_hold_checks();yaw_transition_and_warp_checks();eq_prior_comparison_checks();
+    depth_attitude_closed_loop();gait_identification_checks();estimator_checks();
+    signed_frame_checks();
+    cycle_yaw_checks();
+    recovery_checks();
+    recheck_checks();
+    probe_checks();
+    yaw_plant_checks();
     printf("PASS unified model, depth outlier filter, saturation-safe integral, R66 envelope, soft-attitude priority, forward allocation, startup ramp, heading hold, hover yaw direction and damping, antipode hysteresis, depth closed loop, estimator observability; %.3fs host CPU\n",(double)(clock()-start)/CLOCKS_PER_SEC);
     return 0;
 }

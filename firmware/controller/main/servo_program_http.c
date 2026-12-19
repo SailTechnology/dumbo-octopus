@@ -20,11 +20,14 @@ cJSON *servo_program_json(void)
     cJSON_AddNumberToObject(o,"revision",s.revision);
     cJSON_AddNumberToObject(o,"session_id",s.session_id);
     cJSON_AddBoolToObject(o,"active",s.active && output.enabled);
-    cJSON_AddStringToObject(o,"mode","sweep");
+    cJSON_AddBoolToObject(o,"air_supported",true);
+    cJSON_AddBoolToObject(o,"pwm_enabled",output.enabled);
+    cJSON_AddBoolToObject(o,"driver_ok",output.last_error==ESP_OK);
+    cJSON_AddStringToObject(o,"mode",s.air_end_ms?"air_direction":"sweep");
     cJSON_AddNumberToObject(o,"servo",s.servo);
     cJSON_AddStringToObject(o,"reason",s.reason);
     cJSON_AddStringToObject(o,"execution","onboard");
-    cJSON_AddStringToObject(o,"link_policy","manual_stop");
+    cJSON_AddStringToObject(o,"link_policy",s.air_end_ms?"bounded_once":"manual_stop");
     cJSON_AddNumberToObject(o,"half_period_s",s.half_period_s);
     cJSON_AddNumberToObject(o,"half_period_up_s",s.half_period_s);
     cJSON_AddNumberToObject(o,"half_period_down_s",s.half_period_down_s);

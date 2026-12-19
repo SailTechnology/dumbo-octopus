@@ -32,13 +32,19 @@ static esp_err_t apply(const control_command_t *c)
         return servo_test_command_channel(c->args.servo.servo,c->op==CONTROL_SERVO_ENABLE,c->args.servo.pulse_us,0);
     case CONTROL_GROUP_ENABLE:case CONTROL_GROUP_MOVE:return servo_group_command(c->op==CONTROL_GROUP_ENABLE,c->args.pulses,0);
     case CONTROL_GROUP_TEST:return servo_group_test_start();
+    case CONTROL_AIR_DIRECTION:return servo_air_direction(c->args.air.servo,c->args.air.revision,
+        c->args.air.parameter_revision);
     case CONTROL_SWEEP_START:return servo_program_start(c->args.sweep.servo,&c->args.sweep.config,
         c->args.sweep.seconds,c->args.sweep.seconds_down,c->args.sweep.hold_a,c->args.sweep.hold_b,
         c->args.sweep.revision);
     case CONTROL_SWEEP_SPEED:return servo_program_set_speed(c->args.update.session,c->args.update.revision,
         c->args.update.value,c->args.update.value_down,c->args.update.hold_a,c->args.update.hold_b);
     case CONTROL_MOTION_START:return servo_motion_start(&c->args.parameters.config);
-    case CONTROL_POOL_TRIAL_START:return servo_pool_trial_start(c->args.pool_trial.trial_id,
+    case CONTROL_POOL_TRIAL_START:
+        if(water_profile(c->args.pool_trial.trial_id))
+            return servo_water_start(c->args.pool_trial.trial_id,c->args.pool_trial.wrist,c->args.pool_trial.weight_mn,
+                c->args.pool_trial.w4_extra_um,c->args.pool_trial.revision,c->args.pool_trial.session);
+        return servo_pool_trial_start(c->args.pool_trial.trial_id,
         &c->args.pool_trial.config,c->args.pool_trial.forward_force_n);
     case CONTROL_POOL_TRIAL_STOP:servo_test_stop("pool_trial_manual_stop");return ESP_OK;
     case CONTROL_MOTION_FREQUENCY:return servo_motion_set_frequency(c->args.update.session,(float)c->args.update.value);

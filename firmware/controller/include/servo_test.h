@@ -4,6 +4,8 @@
 #include "esp_err.h"
 #include "servo_current_guard.h"
 #include "motion_control.h"
+#include "yaw_probe.h"
+#include "r66_water.h"
 #include "servo_program.h"
 #include "pool_trial_sequence.h"
 
@@ -54,6 +56,10 @@ typedef struct {
     pool_trial_sequence_t sequence;
     float forward_force_n[POOL_TRIAL_FORWARD_LEVELS];
     bool depth_control_enabled;
+    yaw_probe_result_t yaw_probe;
+    water_result_t water;
+    unsigned water_pressure_hz;
+    uint64_t rest_until_ms;
 } servo_pool_trial_snapshot_t;
 
 esp_err_t servo_test_start(void);
@@ -84,11 +90,14 @@ esp_err_t servo_motion_start(const motion_config_t *config);
 esp_err_t servo_pool_trial_start(uint8_t trial_id, const motion_config_t *config,
                                  const float forward_force_n[POOL_TRIAL_FORWARD_LEVELS]);
 void servo_pool_trial_get(servo_pool_trial_snapshot_t *snapshot);
+esp_err_t servo_water_start(unsigned id,unsigned wrist,unsigned weight_mn,unsigned w4_extra_um,
+                            uint32_t revision,uint32_t session);
 esp_err_t servo_motion_refresh(uint32_t session_id);
 esp_err_t servo_motion_set_frequency(uint32_t session_id, float target_hz);
 esp_err_t servo_pool_frequency(uint32_t session_id, uint32_t revision, uint64_t sample_ms, float target_hz);
 
 void servo_program_get(servo_program_snapshot_t *snapshot);
+esp_err_t servo_air_direction(unsigned int servo, uint32_t revision, uint32_t parameter_revision);
 esp_err_t servo_program_start(unsigned int servo, const servo_program_config_t *config,
                               double half_period_up_s, double half_period_down_s,
                               double hold_a_s, double hold_b_s, uint32_t expected_revision);

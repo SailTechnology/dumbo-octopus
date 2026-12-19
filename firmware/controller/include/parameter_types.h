@@ -67,6 +67,17 @@ typedef struct {
     float unified_yaw_kp;
     float unified_yaw_ki;
     float unified_yaw_kd;
+    bool unified_yaw_disable_eq;
+    bool unified_yaw_disable_dw;
+    bool unified_bench_frame;
+    bool unified_heading_gate;
+    float unified_yaw_response_dps;
+    bool unified_yaw_autotrim;
+    bool unified_yaw_recovery;
+    bool unified_yaw_recheck;
+    bool unified_cruise_refine;
+    uint8_t unified_identification_mode;
+    float unified_identification_gait[12];
     float unified_antiwindup;
     bool unified_adaptation;
     float unified_mass_kg;
@@ -139,6 +150,17 @@ static inline motion_config_t parameter_defaults(void) {
         .unified_yaw_kp=0.004,
         .unified_yaw_ki=0.0004,
         .unified_yaw_kd=0.004,
+        .unified_yaw_disable_eq=false,
+        .unified_yaw_disable_dw=false,
+        .unified_bench_frame=false,
+        .unified_heading_gate=false,
+        .unified_yaw_response_dps=0,
+        .unified_yaw_autotrim=false,
+        .unified_yaw_recovery=false,
+        .unified_yaw_recheck=false,
+        .unified_cruise_refine=false,
+        .unified_identification_mode=0,
+        .unified_identification_gait={1,0,0,0,0,0,0,0,45,-30,40,0},
         .unified_antiwindup=0.5,
         .unified_adaptation=false,
         .unified_mass_kg=0.8343455,
@@ -252,6 +274,20 @@ static inline bool parameter_ranges_valid(const motion_config_t *c) {
     if(!isfinite((double)c->unified_yaw_kp) || (double)c->unified_yaw_kp < 0 || (double)c->unified_yaw_kp > 10) return false;
     if(!isfinite((double)c->unified_yaw_ki) || (double)c->unified_yaw_ki < 0 || (double)c->unified_yaw_ki > 10) return false;
     if(!isfinite((double)c->unified_yaw_kd) || (double)c->unified_yaw_kd < 0 || (double)c->unified_yaw_kd > 10) return false;
+    if(!isfinite((double)c->unified_yaw_response_dps) || (double)c->unified_yaw_response_dps < -60 || (double)c->unified_yaw_response_dps > 60) return false;
+    if(!isfinite((double)c->unified_identification_mode) || (double)c->unified_identification_mode < 0 || (double)c->unified_identification_mode > 2) return false;
+    if(!isfinite((double)c->unified_identification_gait[0]) || (double)c->unified_identification_gait[0] < -90 || (double)c->unified_identification_gait[0] > 90) return false;
+    if(!isfinite((double)c->unified_identification_gait[1]) || (double)c->unified_identification_gait[1] < -90 || (double)c->unified_identification_gait[1] > 90) return false;
+    if(!isfinite((double)c->unified_identification_gait[2]) || (double)c->unified_identification_gait[2] < -90 || (double)c->unified_identification_gait[2] > 90) return false;
+    if(!isfinite((double)c->unified_identification_gait[3]) || (double)c->unified_identification_gait[3] < -90 || (double)c->unified_identification_gait[3] > 90) return false;
+    if(!isfinite((double)c->unified_identification_gait[4]) || (double)c->unified_identification_gait[4] < -90 || (double)c->unified_identification_gait[4] > 90) return false;
+    if(!isfinite((double)c->unified_identification_gait[5]) || (double)c->unified_identification_gait[5] < -90 || (double)c->unified_identification_gait[5] > 90) return false;
+    if(!isfinite((double)c->unified_identification_gait[6]) || (double)c->unified_identification_gait[6] < -90 || (double)c->unified_identification_gait[6] > 90) return false;
+    if(!isfinite((double)c->unified_identification_gait[7]) || (double)c->unified_identification_gait[7] < -90 || (double)c->unified_identification_gait[7] > 90) return false;
+    if(!isfinite((double)c->unified_identification_gait[8]) || (double)c->unified_identification_gait[8] < -90 || (double)c->unified_identification_gait[8] > 90) return false;
+    if(!isfinite((double)c->unified_identification_gait[9]) || (double)c->unified_identification_gait[9] < -90 || (double)c->unified_identification_gait[9] > 90) return false;
+    if(!isfinite((double)c->unified_identification_gait[10]) || (double)c->unified_identification_gait[10] < -90 || (double)c->unified_identification_gait[10] > 90) return false;
+    if(!isfinite((double)c->unified_identification_gait[11]) || (double)c->unified_identification_gait[11] < -90 || (double)c->unified_identification_gait[11] > 90) return false;
     if(!isfinite((double)c->unified_antiwindup) || (double)c->unified_antiwindup < 0 || (double)c->unified_antiwindup > 20) return false;
     if(!isfinite((double)c->unified_mass_kg) || (double)c->unified_mass_kg < 0.01 || (double)c->unified_mass_kg > 20) return false;
     if(!isfinite((double)c->unified_net_weight_n) || (double)c->unified_net_weight_n < -10 || (double)c->unified_net_weight_n > 10) return false;
@@ -303,6 +339,28 @@ static inline bool parameter_live_compatible(const motion_config_t *a,const moti
     if(a->pwm_half_span_us[3] != b->pwm_half_span_us[3]) return false;
     if(a->flap_total_deg != b->flap_total_deg) return false;
     if(a->gait_mode != b->gait_mode) return false;
+    if(a->unified_yaw_disable_eq != b->unified_yaw_disable_eq) return false;
+    if(a->unified_yaw_disable_dw != b->unified_yaw_disable_dw) return false;
+    if(a->unified_bench_frame != b->unified_bench_frame) return false;
+    if(a->unified_heading_gate != b->unified_heading_gate) return false;
+    if(a->unified_yaw_response_dps != b->unified_yaw_response_dps) return false;
+    if(a->unified_yaw_autotrim != b->unified_yaw_autotrim) return false;
+    if(a->unified_yaw_recovery != b->unified_yaw_recovery) return false;
+    if(a->unified_yaw_recheck != b->unified_yaw_recheck) return false;
+    if(a->unified_cruise_refine != b->unified_cruise_refine) return false;
+    if(a->unified_identification_mode != b->unified_identification_mode) return false;
+    if(a->unified_identification_gait[0] != b->unified_identification_gait[0]) return false;
+    if(a->unified_identification_gait[1] != b->unified_identification_gait[1]) return false;
+    if(a->unified_identification_gait[2] != b->unified_identification_gait[2]) return false;
+    if(a->unified_identification_gait[3] != b->unified_identification_gait[3]) return false;
+    if(a->unified_identification_gait[4] != b->unified_identification_gait[4]) return false;
+    if(a->unified_identification_gait[5] != b->unified_identification_gait[5]) return false;
+    if(a->unified_identification_gait[6] != b->unified_identification_gait[6]) return false;
+    if(a->unified_identification_gait[7] != b->unified_identification_gait[7]) return false;
+    if(a->unified_identification_gait[8] != b->unified_identification_gait[8]) return false;
+    if(a->unified_identification_gait[9] != b->unified_identification_gait[9]) return false;
+    if(a->unified_identification_gait[10] != b->unified_identification_gait[10]) return false;
+    if(a->unified_identification_gait[11] != b->unified_identification_gait[11]) return false;
     if(a->unified_mass_kg != b->unified_mass_kg) return false;
     return true;
 }
@@ -415,6 +473,28 @@ static inline bool parameter_equal(const motion_config_t *a,const motion_config_
     if(a->unified_yaw_kp != b->unified_yaw_kp) return false;
     if(a->unified_yaw_ki != b->unified_yaw_ki) return false;
     if(a->unified_yaw_kd != b->unified_yaw_kd) return false;
+    if(a->unified_yaw_disable_eq != b->unified_yaw_disable_eq) return false;
+    if(a->unified_yaw_disable_dw != b->unified_yaw_disable_dw) return false;
+    if(a->unified_bench_frame != b->unified_bench_frame) return false;
+    if(a->unified_heading_gate != b->unified_heading_gate) return false;
+    if(a->unified_yaw_response_dps != b->unified_yaw_response_dps) return false;
+    if(a->unified_yaw_autotrim != b->unified_yaw_autotrim) return false;
+    if(a->unified_yaw_recovery != b->unified_yaw_recovery) return false;
+    if(a->unified_yaw_recheck != b->unified_yaw_recheck) return false;
+    if(a->unified_cruise_refine != b->unified_cruise_refine) return false;
+    if(a->unified_identification_mode != b->unified_identification_mode) return false;
+    if(a->unified_identification_gait[0] != b->unified_identification_gait[0]) return false;
+    if(a->unified_identification_gait[1] != b->unified_identification_gait[1]) return false;
+    if(a->unified_identification_gait[2] != b->unified_identification_gait[2]) return false;
+    if(a->unified_identification_gait[3] != b->unified_identification_gait[3]) return false;
+    if(a->unified_identification_gait[4] != b->unified_identification_gait[4]) return false;
+    if(a->unified_identification_gait[5] != b->unified_identification_gait[5]) return false;
+    if(a->unified_identification_gait[6] != b->unified_identification_gait[6]) return false;
+    if(a->unified_identification_gait[7] != b->unified_identification_gait[7]) return false;
+    if(a->unified_identification_gait[8] != b->unified_identification_gait[8]) return false;
+    if(a->unified_identification_gait[9] != b->unified_identification_gait[9]) return false;
+    if(a->unified_identification_gait[10] != b->unified_identification_gait[10]) return false;
+    if(a->unified_identification_gait[11] != b->unified_identification_gait[11]) return false;
     if(a->unified_antiwindup != b->unified_antiwindup) return false;
     if(a->unified_adaptation != b->unified_adaptation) return false;
     if(a->unified_mass_kg != b->unified_mass_kg) return false;

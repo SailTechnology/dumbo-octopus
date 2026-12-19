@@ -52,6 +52,124 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON_AddBoolToObject(o,"unified_active",s.active && s.config.stabilize && s.config.controller_id==3);
     cJSON_AddStringToObject(o,"model_reference_id",R66_REFERENCE_ID);
     cJSON_AddStringToObject(o,"yaw_model_id",UNIFIED_YAW_MODEL_ID);
+    cJSON_AddStringToObject(o,"yaw_controller_id",UNIFIED_YAW_CONTROLLER_ID);
+    cJSON_AddNumberToObject(o,"side_warp_limit",UNIFIED_SIDE_WARP_LIMIT);
+    cJSON_AddNumberToObject(o,"filtered_heading_rate_dps",s.unified.filtered_yaw_rate_dps);
+    cJSON_AddBoolToObject(o,"yaw_eq_prior_enabled",!s.config.unified_yaw_disable_eq);
+    cJSON_AddBoolToObject(o,"yaw_dw_prior_enabled",!s.config.unified_yaw_disable_dw);
+    cJSON_AddBoolToObject(o,"bench_force_frame",s.config.unified_bench_frame);
+    cJSON_AddBoolToObject(o,"heading_gate",s.config.unified_heading_gate);
+    cJSON_AddNumberToObject(o,"forward_request_n",s.unified.forward_request_n);
+    cJSON_AddNumberToObject(o,"forward_fraction",s.unified.forward_fraction);
+    const yaw_cycle_t *yc=&s.unified.yaw_cycle;
+    cJSON_AddNumberToObject(o,"yaw_response_dps",s.config.unified_yaw_response_dps);
+    cJSON_AddNumberToObject(o,"yaw_cycle_state",yc->state);
+    cJSON_AddNumberToObject(o,"yaw_target_dps",yc->target_dps);
+    cJSON_AddNumberToObject(o,"yaw_cycle_dps",yc->mean_rate_dps);
+    cJSON_AddNumberToObject(o,"yaw_bias_dps",yc->bias_dps);
+    cJSON_AddNumberToObject(o,"yaw_trim_updates",yc->updates);
+    cJSON_AddNumberToObject(o,"yaw_channel_command",yc->command);
+    cJSON_AddBoolToObject(o,"yaw_recovery_enabled",s.config.unified_yaw_recovery);
+    cJSON_AddNumberToObject(o,"yaw_recovery_state",yc->recovery);
+    cJSON_AddBoolToObject(o,"yaw_lost",yc->lost);
+    cJSON_AddNumberToObject(o,"yaw_losses",yc->losses);
+    cJSON_AddBoolToObject(o,"yaw_capped",yc->capped);
+    cJSON_AddNumberToObject(o,"yaw_limit_n",yc->limit_n);
+    cJSON_AddBoolToObject(o,"cruise_refine_enabled",s.config.unified_cruise_refine);
+    cJSON_AddBoolToObject(o,"cruise_refined",yc->refined);
+    cJSON_AddNumberToObject(o,"yaw_weak_cycles",yc->weak_cycles);
+    cJSON_AddBoolToObject(o,"yaw_recheck_enabled",s.config.unified_yaw_recheck);
+    if(s.config.unified_yaw_recheck && s.active){
+        cJSON_AddNumberToObject(o,"yaw_recheck_state",yc->check.state);
+        cJSON_AddNumberToObject(o,"yaw_recheck_step",yc->check.step);
+        cJSON_AddNumberToObject(o,"yaw_recheck_reason",yc->check.reason);
+        cJSON_AddNumberToObject(o,"yaw_recheck_ratio",yc->check.ratio);
+        cJSON_AddNumberToObject(o,"yaw_recheck_drive_dps",yc->check.drive);
+    }
+    cJSON_AddNumberToObject(o,"identification_mode",s.config.unified_identification_mode);
+    cJSON_AddStringToObject(o,"yaw_probe_protocol",YAW_PROBE_PROTOCOL);
+    cJSON_AddStringToObject(o,"yaw_window_protocol",YAW_WINDOW_PROTOCOL);
+    cJSON_AddStringToObject(o,"water_protocol",WATER_PROTOCOL);
+    cJSON_AddStringToObject(o,"water_clearance_sha256",WATER_CLEARANCE_SHA256);
+    cJSON_AddNumberToObject(o,"water_max_hz",YAW_K_MAX_HZ);
+    cJSON_AddNumberToObject(o,"water_pressure_hz",depth.config.rate_hz);
+    cJSON_AddNumberToObject(o,"water_pressure_measured_hz",depth.measured_rate_hz);
+    cJSON_AddNumberToObject(o,"water_s2_us",lroundf(s.config.center_us[2]+s.config.trim_us[2]));
+    cJSON_AddNumberToObject(o,"water_rest_ms",trial.rest_until_ms>now?trial.rest_until_ms-now:0);
+    cJSON_AddBoolToObject(o,"water_battery_ready",group.battery_valid && !group.external_supply_mode &&
+        group.protection.enabled && !group.protection.latched && !single.locked_out);
+    const water_result_t *water=&trial.water;
+    if(water->id){
+        cJSON *v=cJSON_AddObjectToObject(o,"water");
+        cJSON_AddStringToObject(v,"map",R66_CFD_ID);
+        cJSON_AddNumberToObject(v,"id",water->id);
+        cJSON_AddNumberToObject(v,"wrist",water->wrist);
+        cJSON_AddNumberToObject(v,"pressure_hz",trial.water_pressure_hz);
+        if(water->wrist==WATER_OPEN)cJSON_AddNumberToObject(v,"w4_extra_um",water->w4_extra_um);
+        cJSON_AddNumberToObject(v,"amplitude_a_deg",water_amplitude(water->wrist,water->id));
+        cJSON_AddNumberToObject(v,"amplitude_b_deg",40);
+        cJSON_AddBoolToObject(v,"prior_only",true);
+        cJSON_AddNumberToObject(v,"weight_mn",water->weight_mn);
+        cJSON_AddNumberToObject(v,"source_session",water->source_session);
+        cJSON_AddNumberToObject(v,"anchor_dps",water->anchor);
+        cJSON_AddNumberToObject(v,"reference_hz",water->reference_hz);
+        cJSON_AddNumberToObject(v,"lag_s",water->lag);
+        cJSON_AddNumberToObject(v,"gain_dps",water->gain);
+        cJSON_AddNumberToObject(v,"effective_dps",water->effective);
+        cJSON_AddNumberToObject(v,"updates",water->updates);
+        cJSON_AddNumberToObject(v,"beats",water->beats);
+        cJSON_AddNumberToObject(v,"bias_dps",water->bias);
+        cJSON_AddNumberToObject(v,"trim_mn",1000*water->trim_n);
+    }
+    bool probe=pool_trial_probe(trial.sequence.trial_id);
+    if(probe){
+        const yaw_probe_result_t *r=&trial.yaw_probe;
+        bool current=trial.sequence.state==POOL_TRIAL_COMPLETE && !s.active && !group.enabled &&
+            !single.enabled && !single.locked_out && (r->state==YP_ESTIMATE || r->state==YP_STABLE) &&
+            r->session && r->session==s.session_id && r->stop_revision &&
+            r->stop_revision==s.parameter_revision && now>=r->stopped_ms && now-r->stopped_ms<=300000;
+        cJSON *p=cJSON_AddObjectToObject(o,"yaw_probe");
+        cJSON_AddStringToObject(p,"axis",r->axis==YAW_AXIS_K?"K":r->axis==U_EQ?"EQ":r->axis==U_DW?"DW":"");
+        cJSON_AddBoolToObject(p,"lock_ready",current && water->id==WATER_PAIR && water_pair_ready(r));
+        cJSON_AddBoolToObject(p,"current",current);
+        cJSON_AddNumberToObject(p,"cycles",yaw_probe_length(r));
+        cJSON_AddNumberToObject(p,"mean_hz",r->mean_hz);
+        cJSON_AddNumberToObject(p,"peak_tilt_deg",r->peak_tilt);
+        cJSON_AddNumberToObject(p,"peak_depth_m",r->peak_depth);
+        cJSON_AddNumberToObject(p,"peak_speed_mps",r->peak_speed);
+        cJSON_AddNumberToObject(p,"baseline_dps",r->baseline_dps);
+        cJSON_AddNumberToObject(p,"baseline_mask",r->baseline_mask);
+        cJSON_AddNumberToObject(p,"previous_hz",r->previous_hz);
+        cJSON_AddNumberToObject(p,"prediction_rms",r->prediction_rms);
+        cJSON_AddBoolToObject(p,"reverse",yaw_probe_reverse(r));
+        cJSON_AddNumberToObject(p,"state",r->state);
+        cJSON_AddNumberToObject(p,"step",r->step);
+        cJSON_AddNumberToObject(p,"reason",r->reason);
+        cJSON_AddNumberToObject(p,"session",r->session);
+        cJSON_AddNumberToObject(p,"revision",r->revision);
+        cJSON_AddNumberToObject(p,"stop_revision",r->stop_revision);
+        cJSON_AddNumberToObject(p,"rest_ms",r->stopped_ms && now<r->stopped_ms+10000?r->stopped_ms+10000-now:0);
+        cJSON_AddNumberToObject(p,"previous_session",r->previous_session);
+        cJSON_AddNumberToObject(p,"previous_response_dps",r->previous_response);
+        cJSON_AddNumberToObject(p,"response_dps",r->response);
+        cJSON_AddNumberToObject(p,"paired_response_dps",current?r->paired_response:0);
+        cJSON_AddNumberToObject(p,"bias_dps",r->bias);
+        cJSON_AddNumberToObject(p,"lag_s",r->lag);
+        cJSON_AddNumberToObject(p,"train_rms",r->train_rms);
+        cJSON_AddNumberToObject(p,"test_rms",r->test_rms);
+        cJSON_AddNumberToObject(p,"min_hz",r->min_hz);
+        cJSON_AddNumberToObject(p,"max_hz",r->max_hz);
+    }
+    cJSON_AddBoolToObject(o,"identification_gait_shape_locked",s.config.unified_identification_mode!=U_IDENTIFICATION_OFF &&
+        !(probe && trial.yaw_probe.session==s.session_id && s.active));
+    cJSON_AddBoolToObject(o,"yaw_feedback_enabled",s.active && s.config.stabilize &&
+        (!water->id || (water->id==WATER_LOCK && water->effective>0) || trial.sequence.state!=POOL_TRIAL_RUNNING) &&
+        s.imu_valid && s.heading_valid && s.config.unified_identification_mode==U_IDENTIFICATION_OFF);
+    cJSON_AddStringToObject(o,"identification_feedback_axes",
+        s.config.unified_identification_mode==U_IDENTIFICATION_DEPTH?"world_up_force_via_frequency":
+        s.config.unified_identification_mode==U_IDENTIFICATION_FIXED?"none":"disabled");
+    float side_warp[2]={s.unified.q[U_W]+s.unified.q[U_DW],s.unified.q[U_W]-s.unified.q[U_DW]};
+    floats(o,"side_warp",side_warp,2);
     cJSON_AddBoolToObject(o,"yaw_moment_measured",false);
     cJSON_AddNumberToObject(o,"yaw_roll_bias_limit_deg",UNIFIED_YAW_ROLL_LIMIT_DEG);
     cJSON_AddStringToObject(o,"model_reference_sha256",R66_REFERENCE_SHA256);
@@ -71,8 +189,8 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON_AddNumberToObject(o,"allocation_flags",s.unified.flags);
     cJSON_AddNumberToObject(o,"allocation_evaluations",s.unified.allocation_evaluations);
     cJSON_AddNumberToObject(o,"allocation_count",s.unified.allocations);
-    cJSON_AddStringToObject(o,"control_priority","depth_yaw_forward_soft_attitude");
-    cJSON_AddStringToObject(o,"attitude_mode","soft_damping");
+    cJSON_AddStringToObject(o,"control_priority",s.config.unified_identification_mode?"gait_identification":"depth_yaw_forward_soft_attitude");
+    cJSON_AddStringToObject(o,"attitude_mode",s.config.unified_identification_mode?"disabled_for_identification":"soft_damping");
     cJSON_AddBoolToObject(o,"roll_braking",s.unified.roll_braking);
     cJSON_AddNumberToObject(o,"roll_stop_deg",s.unified.roll_stop_deg);
     cJSON_AddNumberToObject(o,"roll_arm_speed_mps",s.unified.roll_arm_speed_mps);
@@ -91,11 +209,12 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON_AddNumberToObject(o,"pool_trial_default_hold_s",POOL_TRIAL_DEFAULT_HOLD_S);
     cJSON_AddNumberToObject(o,"pool_trial_forward_duration_s",POOL_TRIAL_FORWARD_S);
     cJSON_AddNumberToObject(o,"pool_trial_forward_level_duration_s",POOL_TRIAL_FORWARD_LEVEL_DURATION_US/1000000.0);
-    cJSON_AddNumberToObject(o,"pool_trial_forward_model_sign",POOL_TRIAL_FORWARD_MODEL_SIGN);
+    cJSON_AddNumberToObject(o,"pool_trial_forward_model_sign",
+        pool_trial_forward_model_force(1,s.config.unified_bench_frame));
     cJSON_AddNumberToObject(o,"pool_trial_center_remaining_ms",
         trial.sequence.state==POOL_TRIAL_CENTERING && group.deadline_ms>now?group.deadline_ms-now:0);
     cJSON_AddStringToObject(o,"pool_trial_stage",trial_stages[trial.sequence.stage<=POOL_TRIAL_STAGE_FINISHED?trial.sequence.stage:POOL_TRIAL_STAGE_NONE]);
-    cJSON_AddNumberToObject(o,"pool_trial_id",trial.sequence.trial_id);
+    cJSON_AddNumberToObject(o,"pool_trial_id",water->id?water->id:trial.sequence.trial_id);
     cJSON_AddStringToObject(o,"pool_trial_reason",trial.sequence.reason?trial.sequence.reason:"idle");
     cJSON_AddBoolToObject(o,"pool_trial_depth_control_enabled",trial.depth_control_enabled);
     cJSON_AddNumberToObject(o,"pool_trial_reference_m",trial.sequence.reference_m);

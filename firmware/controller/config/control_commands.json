@@ -24,6 +24,7 @@
     {"enum":"POWER_MODE","operation":"power.mode","route":"/api/servos","action":"power_mode","label":"选择供电模式","parameters":["mode"]},
     {"enum":"PWM_FREQUENCY","operation":"pwm.frequency","route":"/api/servos","action":"pwm_frequency","label":"设置PWM频率","parameters":["frequency_hz"]},
     {"enum":"GROUP_TEST","operation":"group.test","route":"/api/servos","action":"test","label":"五路小幅测试","parameters":[]},
-    {"enum":"POOL_FREQUENCY","operation":"motion.pool_frequency","route":"/api/motion","action":"pool_frequency","label":"水池定高临时拍频","parameters":["session_id","parameter_revision","sample_ms","frequency_hz"]}
+    {"enum":"POOL_FREQUENCY","operation":"motion.pool_frequency","route":"/api/motion","action":"pool_frequency","label":"水池定高临时拍频","parameters":["session_id","parameter_revision","sample_ms","frequency_hz"]},
+    {"enum":"AIR_DIRECTION","operation":"servo.air_direction","route":"/api/servo-program","action":"air_direction","label":"空中单路校向","parameters":["servo","expected_revision","parameter_revision","unloaded"]}
   ]
 }
