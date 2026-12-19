@@ -795,7 +795,10 @@ esp_err_t servo_water_start(unsigned id,unsigned wrist,unsigned weight_mn,unsign
     water_result_t water={.id=id,.wrist=wrist,.weight_mn=weight_mn,.w4_extra_um=w4_extra_um};
     yaw_probe_result_t next={0};
     bool probe=id==WATER_ZERO || id==WATER_PAIR;
-    if(id==WATER_LOCK){
+    if(id==WATER_DIRECT){
+        water.gain=water_direct_response();
+        water.lag=.4f;
+    }else if(id==WATER_LOCK){
         if(!same || !water_pair_ready(r))goto done;
         water.source_session=session;
         water.anchor=water.gain=r->paired_response;
@@ -1045,8 +1048,8 @@ static void servo_task(void *argument)
             pool_trial_state_t trial_state=pool_trial_update(&s_pool_trial.sequence,
                 reference_now_us,valid_depth,(float)trial_depth.depth_m,&target);
             if(trial_state==POOL_TRIAL_RUNNING && !s_pool_motion_started) {
-                motion_config_t trial_config=s_motion.config;
-                if(servo_motion_start(&trial_config)==ESP_OK) {
+                /* The recursive mutex is held; start snapshots its input before updating s_motion. */
+                if(servo_motion_start(&s_motion.config)==ESP_OK) {
                     s_pool_motion_started=true;
                     if(s_water_owner)s_pool_trial.water.session=s_water_work.session=s_motion.session_id;
                     if(s_yaw_probe_owner){
@@ -1152,15 +1155,21 @@ static void servo_task(void *argument)
                                     depth.valid && depth.zeroed);
             }
             if(s_motion.config.unified_yaw_response_dps!=0 || s_yaw_probe_owner || s_water_owner) {
-                bool rejected=now<nav.updated_ms || now-nav.updated_ms>10;
-                for(unsigned i=0;i<3;i++)rejected=rejected || !isfinite(nav.raw_gyro_rps[i]) ||
-                    fabs(nav.raw_gyro_rps[i])*57.29577951308232>=249;
-                s_motion.unified.yaw_cycle.sensor_rejected=rejected;
-                if((s_yaw_probe_owner || s_water_owner) && rejected){
+                bool stale=now<nav.updated_ms || now-nav.updated_ms>10;
+                bool invalid=false,high_rate=false;
+                for(unsigned i=0;i<3;i++){
+                    if(!isfinite(nav.raw_gyro_rps[i]))invalid=true;
+                    else if(fabs(nav.raw_gyro_rps[i])*57.29577951308232>=249)high_rate=true;
+                }
+                bool direct_high_rate=s_water_owner && s_pool_trial.water.id==WATER_DIRECT &&
+                    high_rate && !stale && !invalid;
+                s_motion.unified.yaw_cycle.sensor_rejected=stale || invalid || (high_rate && !direct_high_rate);
+                if((s_yaw_probe_owner || s_water_owner) && (stale || invalid || (high_rate && !direct_high_rate))){
                     if(s_yaw_probe_owner)yaw_probe_abort(&s_pool_trial.yaw_probe,YP_SENSOR);
                     pool_trial_fail(&s_pool_trial.sequence,"yaw_probe_imu");
                     stop_locked("yaw_probe_imu");
                 }
+                if(direct_high_rate)s_motion.unified.flags|=WATER_RATE_EXCURSION;
             }
             const char *failure=s_motion.active && s_water_owner?
                 water_advance(&s_water_work,&s_pool_trial.water,&s_motion,now,motion_imu_fresh(&nav,now),
@@ -1331,8 +1340,9 @@ esp_err_t servo_test_start(void)
     s_state.ready = true;
     stop_locked("disabled");
     publish();
-    /* Keep the 5 ms control/protection loop independent of optical bus waits. */
-    if (xTaskCreatePinnedToCore(servo_task, "servo_test", 6144, NULL, 8, NULL, 0) != pdPASS) {
+    /* Placement expiry nests motion validation under the 5 ms worker.
+     * Reserve space for both frames and interrupt entry on the task stack. */
+    if (xTaskCreatePinnedToCore(servo_task, "servo_test", 12288, NULL, 8, NULL, 0) != pdPASS) {
         s_state.ready = false; s_state.last_error = ESP_ERR_NO_MEM; publish(); return ESP_ERR_NO_MEM;
     }
     esp_err_t command_err=control_service_start();

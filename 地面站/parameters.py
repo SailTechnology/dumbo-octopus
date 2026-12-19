@@ -54,8 +54,8 @@ class ParameterService:
         current=self.board()
         if any(body.get(k)!=current.get(k) for k in ('device_id','boot_id','parameter_revision')):
             raise RuntimeError('主板、启动会话或参数修订已改变，请重新读取')
-        if current.get('pool_trial_id') in (5,6,7,10,11,12,13,14) and current.get('pool_trial_state') in ('waiting_placement','running','centering'):
-            raise RuntimeError('自动辨识尚未停机，临时参数不能写入主板或载入草稿')
+        if current.get('pool_trial_id') in (5,6,7,10,11,12,13,14,15) and current.get('pool_trial_state') in ('waiting_placement','running','centering'):
+            raise RuntimeError('池试尚未停机，临时参数不能写入主板或载入草稿')
         board_config=with_recovery_defaults(current['config'])
         if action=='load_board':
             draft=copy.deepcopy(board_config)

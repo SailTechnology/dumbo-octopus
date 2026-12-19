@@ -19,6 +19,7 @@ RECHECK_ID = 'heading-recheck-20261218'
 PROBE_ID = 'r66_probe_v1'
 WINDOW_ID = 'r66_window_v1'
 WATER_ID = 'r66_wrist_k4b'
+DIRECT_MODE = 'r66_fixed_heading_60s_v1'
 WATER_CLEARANCE = 'c40b67dbd3814f8aac756f860016c8a9d1be3c967cdca342d050d7d03a40b550'
 # W4: round the smaller continuous lower bound down before reserving 15 mm.
 W4_EXTRA_MM = 0.68
@@ -222,6 +223,9 @@ class MotionLink:
         if (current.get('water_pressure_hz') not in (10,20,50) or type(measured) not in (int,float)
                 or not math.isfinite(measured) or measured<8):
             raise RuntimeError('双腕态池试需要压力档位 10、20 或 50 Hz，实测至少 8 Hz')
+        if body['trial_id']==15 and (current.get('water_direct_mode')!=DIRECT_MODE
+                                     or current.get('water_direct_duration_s')!=60):
+            raise RuntimeError('主板不支持 60 秒固定参数定深锁航，未发送')
         if body['trial_id']==13:
             p=current.get('yaw_probe') or {}
             if (current.get('pool_trial_state')!='complete' or current.get('pool_trial_id')!=12
@@ -250,7 +254,7 @@ class MotionLink:
             raise RuntimeError('请先连接主板；离线预演不会发送运动命令')
         monitor = a.server.monitor
         probe = action=='pool_trial_start' and type(body.get('trial_id')) is int and body['trial_id'] in (5,6,7)
-        water = action=='pool_trial_start' and type(body.get('trial_id')) is int and body['trial_id'] in (10,11,12,13,14)
+        water = action=='pool_trial_start' and type(body.get('trial_id')) is int and body['trial_id'] in (10,11,12,13,14,15)
         if {'confirm_water','wrist','clearance_checked','clearance_sha256','w4_extra_mm','w4_extra_um'} & body.keys() and not water and action not in ('stop','pool_trial_stop'):
             raise ValueError('组合试验不兼容其他运动命令')
         if (('confirm_yaw_probe' in body or 'confirm_probe_window' in body) and not probe

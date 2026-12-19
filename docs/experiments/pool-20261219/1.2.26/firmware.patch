@@ -1,0 +1,374 @@
+diff --git a/firmware/controller/CMakeLists.txt b/firmware/controller/CMakeLists.txt
+index 71759ae..3847606 100644
+--- a/firmware/controller/CMakeLists.txt
++++ b/firmware/controller/CMakeLists.txt
+@@ -1,8 +1,8 @@
+ cmake_minimum_required(VERSION 3.16)
+-set(PROJECT_VER "1.2.22-k4b-log")
++set(PROJECT_VER "1.2.26-k4b-hold60")
+ if(SDKCONFIG MATCHES "n8r8$")
+     set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.n8r8.defaults")
+-    set(PROJECT_VER "1.2.22-k4b-log-n8r8")
++    set(PROJECT_VER "1.2.26-k4b-hold60-n8r8")
+     add_compile_definitions(BOARD_PROFILE_N8R8=1)
+     if(DUMBO_OTA_RECOVERY_FROM_105)
+         # The misbuilt 1.0.5 receiver rejects the N8R8 version suffix.
+diff --git a/firmware/controller/include/r66_water.h b/firmware/controller/include/r66_water.h
+index bb8a7ec..bca419f 100644
+--- a/firmware/controller/include/r66_water.h
++++ b/firmware/controller/include/r66_water.h
+@@ -15,7 +15,8 @@
+  * An operator-supplied upper bound is not a contact sensor. */
+ #define WATER_W4_EXTRA_MAX_UM (15680u-15000u)
+ enum { WATER_FOLDED=1, WATER_OPEN=2 };
+-enum { WATER_HOLD=10, WATER_FORWARD, WATER_PAIR, WATER_LOCK, WATER_ZERO };
++enum { WATER_HOLD=10, WATER_FORWARD, WATER_PAIR, WATER_LOCK, WATER_ZERO, WATER_DIRECT };
++#define WATER_DIRECT_MODE "r66_fixed_heading_60s_v1"
+ typedef struct {
+     unsigned id, wrist, weight_mn, w4_extra_um, updates, beats, source_session, session;
+     float anchor, reference_hz, lag, gain, effective, bias, trim_n;
+@@ -35,7 +36,10 @@ typedef struct {
+ } water_work_t;
+ 
+ static inline bool water_profile(unsigned id)
+-{ return id>=WATER_HOLD && id<=WATER_ZERO; }
++{ return id>=WATER_HOLD && id<=WATER_DIRECT; }
++
++static inline bool water_heading(unsigned id)
++{ return id==WATER_LOCK || id==WATER_DIRECT; }
+ 
+ static inline bool water_clearance_valid(unsigned wrist,unsigned extra_um)
+ {
+@@ -123,9 +127,13 @@ static inline unsigned water_sequence(unsigned id)
+ 
+ static inline float water_seconds(unsigned id)
+ {
+-    return id==WATER_LOCK?18:id==WATER_FORWARD?8:id==WATER_HOLD?16:19;
++    return id==WATER_DIRECT?60:id==WATER_LOCK?18:id==WATER_FORWARD?8:id==WATER_HOLD?16:19;
+ }
+ 
++/* R66 nominal 1 Hz hover (mN m to deg/s), not a measured gain or a pair. */
++static inline float water_direct_response(void)
++{ return 7.4f*r66_predict(0,1,YAW_K_DRIVE,5); }
++
+ static inline bool water_pair_ready(const yaw_probe_result_t *r)
+ {
+     return r->axis==YAW_AXIS_K && r->profile==YP_SHORT && r->state==YP_ESTIMATE &&
+@@ -170,14 +178,15 @@ static inline bool water_observe(water_work_t *w,water_result_t *r,motion_snapsh
+     yaw_cycle_t *v=&s->yaw_cycle;
+     float hz=s->q[U_F],u=s->q[U_EQ]/YAW_K_EQ_DEG;
+     /* No bare-fin Mz extrapolation. Above 1.25 Hz use only the local pair. */
+-    float ratio=hz<=1.25f && r->reference_hz<=1.25f?
++    bool fixed=r->id==WATER_DIRECT;
++    float ratio=!fixed && hz<=1.25f && r->reference_hz<=1.25f?
+         unified_clip(r66_predict(0,hz,1,5)/r66_predict(0,r->reference_hz,1,5),.7f,1.3f):1;
+     r->effective=unified_clip(r->gain*ratio,6,60);
+     bool clean=!m->depth_rejected && s->ramp>=1 && fabsf(m->body_rpy_deg[0])<15 && fabsf(m->body_rpy_deg[1])<15 &&
+         fabsf(m->depth_error_m)<.055f && fabsf(m->depth_rate_mps)<.045f &&
+         !(s->flags&(U_FORCE_LIMITED|U_YAW_RESIDUAL));
+     yaw_cycle_observe(v,&m->config,s->phase,s->q,dt,m->body_rpy_deg[2],rate,
+-        m->yaw_error_deg,s->ramp>=1,clean,r->effective,u,true,true);
++        m->yaw_error_deg,s->ramp>=1,clean,r->effective,u,true,!fixed);
+     r->bias=v->bias_dps;
+     if(v->lost || v->state==YC_STALLED)return false;
+     w->filtered+=dt/(r->lag+dt)*(u*ratio-w->filtered);
+@@ -201,7 +210,7 @@ static inline bool water_observe(water_work_t *w,water_result_t *r,motion_snapsh
+             if(++w->unresponsive>=3)return false;
+         }else w->unresponsive=0;
+         w->correction=m->yaw_error_deg>5 && u>0?1:m->yaw_error_deg< -5 && u<0?-1:0;
+-        if(!whole || w->dirty)r->beats=0;
++        if(fixed || !whole || w->dirty)r->beats=0;
+         else if(!water_fit(w,r,w->sum/w->duration,delta/w->duration))return false;
+         w->heading=m->body_rpy_deg[2];w->open=true;w->dirty=false;
+         w->duration=w->sum=w->rotation=0;
+@@ -350,7 +359,7 @@ static inline const char *water_advance(water_work_t *w,water_result_t *r,motion
+     }else w->rejected_ms=0;
+     m->yaw_error_deg=motion_wrap_deg(m->target_yaw_deg-m->body_rpy_deg[2]);
+     float rate=unified_heading_rate_dps(m->body_rpy_deg,m->body_rate_dps);
+-    bool forward=r->id==WATER_FORWARD,lock=r->id==WATER_LOCK;
++    bool forward=r->id==WATER_FORWARD,lock=water_heading(r->id);
+     if(!isfinite(rate) || fabsf(rate)>=249)return "water_rate";
+     if(fabsf(m->body_rpy_deg[0])>=20 || fabsf(m->body_rpy_deg[1])>=20)return "water_tilt";
+     if(fabsf(m->depth_error_m)>.08f)return "water_depth";
+@@ -363,7 +372,13 @@ static inline const char *water_advance(water_work_t *w,water_result_t *r,motion
+         s->q[U_A]=amplitude;s->q[U_AP]=-30;s->q[U_B]=40;
+     }
+     b->elapsed+=dt;
+-    if(lock){
++    if(r->id==WATER_DIRECT){
++        /* Capture the placement heading once. Keep monitoring authority,
++         * but never fit, trim, retarget, or borrow a probe result. */
++        if(r->source_session || r->updates || r->bias || r->gain!=water_direct_response() ||
++           !motion_range(r->gain,6,60))return "water_yaw_lost";
++        if(s->ramp>=1 && !m->depth_rejected)w->locked=true;
++    }else if(lock){
+         if(!r->source_session || !motion_range(r->gain,6,60) ||
+            !motion_range(r->reference_hz,.8f,YAW_K_MAX_HZ))return "water_yaw_lost";
+         bool local=fabsf(s->q[U_F]-r->reference_hz)<=.15f;
+@@ -379,8 +394,8 @@ static inline const char *water_advance(water_work_t *w,water_result_t *r,motion
+             if(ready && (!weak || now-w->local_since_ms>=500))w->locked=true;
+             if(!w->locked && now-m->started_ms>=7000)return "water_yaw_band";
+         }
+-        if(w->locked && !water_observe(w,r,m,dt,rate))return "water_yaw_lost";
+     }
++    if(lock && w->locked && !water_observe(w,r,m,dt,rate))return "water_yaw_lost";
+     s->filtered_yaw_rate_dps+=dt/(.15f+dt)*(rate-s->filtered_yaw_rate_dps);
+     b->next-=dt*s->q[U_F];
+     if(b->next<=0){
+@@ -466,7 +481,7 @@ static inline const char *water_advance(water_work_t *w,water_result_t *r,motion
+     s->q[U_F]+=unified_clip(b->hz_goal-s->q[U_F],-.5f*dt,.5f*dt);
+     if(!motion_range(s->q[U_F],.8f,YAW_K_MAX_HZ))return "water_frequency";
+     /* The slew may cross the local pair's validity boundary on this tick. */
+-    if(lock && w->locked && fabsf(s->q[U_F]-r->reference_hz)>.15f)return "water_yaw_band";
++    if(r->id==WATER_LOCK && w->locked && fabsf(s->q[U_F]-r->reference_hz)>.15f)return "water_yaw_band";
+     if(forward)s->q[U_W]=water_warp(r->wrist,s->q[U_F]);
+     s->q[U_EQ]=YAW_K_EQ_DEG*(b->drive/YAW_K_DRIVE);s->q[U_DW]=YAW_K_DW*(b->drive/YAW_K_DRIVE);
+     s->phase=fmodf(s->phase+2*MOTION_PI*s->q[U_F]*dt,2*MOTION_PI);
+diff --git a/firmware/controller/main/control_codec.c b/firmware/controller/main/control_codec.c
+index 1f12a32..dcd9b47 100644
+--- a/firmware/controller/main/control_codec.c
++++ b/firmware/controller/main/control_codec.c
+@@ -136,7 +136,7 @@ static bool decode(const char *route,const char *action,const cJSON *o,control_c
+         if(!strcmp(action,"pool_trial_start")){
+             c->op=CONTROL_POOL_TRIAL_START;
+             uint32_t trial_id;
+-            if(!integer(o,"trial_id",&trial_id,WATER_ZERO)||trial_id<1)return false;
++            if(!integer(o,"trial_id",&trial_id,WATER_DIRECT)||trial_id<1)return false;
+             c->args.pool_trial.trial_id=(uint8_t)trial_id;
+             const cJSON *water=cJSON_GetObjectItemCaseSensitive(o,"confirm_water");
+             const cJSON *proof=cJSON_GetObjectItemCaseSensitive(o,"clearance_sha256");
+diff --git a/firmware/controller/main/debug_console.c b/firmware/controller/main/debug_console.c
+index 4caaa98..8205e17 100644
+--- a/firmware/controller/main/debug_console.c
++++ b/firmware/controller/main/debug_console.c
+@@ -854,6 +854,9 @@ static esp_err_t status_get(httpd_req_t *req)
+     servo_test_snapshot_t servo; servo_test_get(&servo);
+     cJSON_AddBoolToObject(status, "servo_pwm_enabled", servo.enabled);
+     cJSON *test = cJSON_AddObjectToObject(status, "servo_test");
++    /* Scan the permanent worker on status requests, outside its 5 ms loop. */
++    TaskHandle_t servo_worker = xTaskGetHandle("servo_test");
++    if (servo_worker) cJSON_AddNumberToObject(test, "stack_min_free_bytes", uxTaskGetStackHighWaterMark(servo_worker));
+     cJSON_AddBoolToObject(test, "ready", servo.ready);
+     cJSON_AddBoolToObject(test, "enabled", servo.enabled);
+     cJSON_AddBoolToObject(test, "locked_out", servo.locked_out);
+diff --git a/firmware/controller/main/motion_http.c b/firmware/controller/main/motion_http.c
+index 91d5314..b84e61d 100644
+--- a/firmware/controller/main/motion_http.c
++++ b/firmware/controller/main/motion_http.c
+@@ -90,6 +90,8 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
+     cJSON_AddStringToObject(o,"yaw_probe_protocol",YAW_PROBE_PROTOCOL);
+     cJSON_AddStringToObject(o,"yaw_window_protocol",YAW_WINDOW_PROTOCOL);
+     cJSON_AddStringToObject(o,"water_protocol",WATER_PROTOCOL);
++    cJSON_AddStringToObject(o,"water_direct_mode",WATER_DIRECT_MODE);
++    cJSON_AddNumberToObject(o,"water_direct_duration_s",water_seconds(WATER_DIRECT));
+     cJSON_AddStringToObject(o,"water_clearance_sha256",WATER_CLEARANCE_SHA256);
+     cJSON_AddNumberToObject(o,"water_max_hz",YAW_K_MAX_HZ);
+     cJSON_AddNumberToObject(o,"water_pressure_hz",depth.config.rate_hz);
+@@ -163,7 +165,7 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
+     cJSON_AddBoolToObject(o,"identification_gait_shape_locked",s.config.unified_identification_mode!=U_IDENTIFICATION_OFF &&
+         !(probe && trial.yaw_probe.session==s.session_id && s.active));
+     cJSON_AddBoolToObject(o,"yaw_feedback_enabled",s.active && s.config.stabilize &&
+-        (!water->id || (water->id==WATER_LOCK && water->effective>0) || trial.sequence.state!=POOL_TRIAL_RUNNING) &&
++        (!water->id || (water_heading(water->id) && water->effective>0) || trial.sequence.state!=POOL_TRIAL_RUNNING) &&
+         s.imu_valid && s.heading_valid && s.config.unified_identification_mode==U_IDENTIFICATION_OFF);
+     cJSON_AddStringToObject(o,"identification_feedback_axes",
+         s.config.unified_identification_mode==U_IDENTIFICATION_DEPTH?"world_up_force_via_frequency":
+diff --git a/firmware/controller/main/movement_log.c b/firmware/controller/main/movement_log.c
+index 2554dab..9b64c25 100644
+--- a/firmware/controller/main/movement_log.c
++++ b/firmware/controller/main/movement_log.c
+@@ -187,7 +187,8 @@ static void logger_task(void *arg) {
+                 row.water_wrist=trial.water.wrist;
+                 row.water_anchor=trial.water.anchor;row.water_gain=trial.water.gain;
+                 row.yaw_response_dps=trial.water.effective;
+-                row.yaw_autotrim=row.yaw_recovery_enabled=trial.water.id==WATER_LOCK;
++                row.yaw_autotrim=trial.water.id==WATER_LOCK;
++                row.yaw_recovery_enabled=water_heading(trial.water.id);
+             }
+             row.reference_rate=m.depth_target_rate_mps;row.reference_accel=m.depth_target_accel_mps2;
+             row.roll_stop_deg=m.unified.roll_stop_deg;row.roll_arm_speed_mps=m.unified.roll_arm_speed_mps;
+diff --git a/firmware/controller/main/navigation.cpp b/firmware/controller/main/navigation.cpp
+index a9b6ea5..929a8da 100644
+--- a/firmware/controller/main/navigation.cpp
++++ b/firmware/controller/main/navigation.cpp
+@@ -17,6 +17,7 @@
+ #include "vqf.hpp"
+ #include "imu/inv_imu_driver.h"
+ #include "driver/spi_master.h"
++#include "esp_attr.h"
+ #include "esp_heap_caps.h"
+ #include "esp_log.h"
+ #include "esp_mac.h"
+@@ -668,7 +669,8 @@ static void navigation_task(void *argument)
+     Strapdown ins;
+     Strapdown aided;
+     Strapdown tilt_aided;
+-    static MotionInertial motion_ins; // Ring storage stays off the task stack.
++    // Only this task uses the 1200-sample ring. Leave internal RAM for ISR, task stacks and Wi-Fi.
++    static EXT_RAM_BSS_ATTR MotionInertial motion_ins;
+     // Static storage avoids adding ~3.5 KiB to the 8 KiB navigation task stack.
+     static StartupWindow<RATE, 30> startup_window;
+     static ImuTimebase timebase;
+diff --git a/firmware/controller/main/servo_test.c b/firmware/controller/main/servo_test.c
+index f7b35e1..985c78e 100644
+--- a/firmware/controller/main/servo_test.c
++++ b/firmware/controller/main/servo_test.c
+@@ -795,7 +795,10 @@ esp_err_t servo_water_start(unsigned id,unsigned wrist,unsigned weight_mn,unsign
+     water_result_t water={.id=id,.wrist=wrist,.weight_mn=weight_mn,.w4_extra_um=w4_extra_um};
+     yaw_probe_result_t next={0};
+     bool probe=id==WATER_ZERO || id==WATER_PAIR;
+-    if(id==WATER_LOCK){
++    if(id==WATER_DIRECT){
++        water.gain=water_direct_response();
++        water.lag=.4f;
++    }else if(id==WATER_LOCK){
+         if(!same || !water_pair_ready(r))goto done;
+         water.source_session=session;
+         water.anchor=water.gain=r->paired_response;
+@@ -1045,8 +1048,8 @@ static void servo_task(void *argument)
+             pool_trial_state_t trial_state=pool_trial_update(&s_pool_trial.sequence,
+                 reference_now_us,valid_depth,(float)trial_depth.depth_m,&target);
+             if(trial_state==POOL_TRIAL_RUNNING && !s_pool_motion_started) {
+-                motion_config_t trial_config=s_motion.config;
+-                if(servo_motion_start(&trial_config)==ESP_OK) {
++                /* The recursive mutex is held; start snapshots its input before updating s_motion. */
++                if(servo_motion_start(&s_motion.config)==ESP_OK) {
+                     s_pool_motion_started=true;
+                     if(s_water_owner)s_pool_trial.water.session=s_water_work.session=s_motion.session_id;
+                     if(s_yaw_probe_owner){
+@@ -1331,8 +1334,9 @@ esp_err_t servo_test_start(void)
+     s_state.ready = true;
+     stop_locked("disabled");
+     publish();
+-    /* Keep the 5 ms control/protection loop independent of optical bus waits. */
+-    if (xTaskCreatePinnedToCore(servo_task, "servo_test", 6144, NULL, 8, NULL, 0) != pdPASS) {
++    /* Placement expiry nests motion validation under the 5 ms worker.
++     * Reserve space for both frames and interrupt entry on the task stack. */
++    if (xTaskCreatePinnedToCore(servo_task, "servo_test", 12288, NULL, 8, NULL, 0) != pdPASS) {
+         s_state.ready = false; s_state.last_error = ESP_ERR_NO_MEM; publish(); return ESP_ERR_NO_MEM;
+     }
+     esp_err_t command_err=control_service_start();
+diff --git a/firmware/controller/sdkconfig.n8r8.defaults b/firmware/controller/sdkconfig.n8r8.defaults
+index c4cefd6..794290d 100644
+--- a/firmware/controller/sdkconfig.n8r8.defaults
++++ b/firmware/controller/sdkconfig.n8r8.defaults
+@@ -12,6 +12,8 @@ CONFIG_SPIRAM=y
+ CONFIG_SPIRAM_MODE_OCT=y
+ CONFIG_SPIRAM_SPEED_80M=y
+ CONFIG_SPIRAM_USE_MALLOC=y
++CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
++CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024
+ # CONFIG_SPIRAM_IGNORE_NOTFOUND is not set
+ CONFIG_FREERTOS_HZ=1000
+ CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+diff --git a/firmware/controller/tests/test_control_http_runtime.c b/firmware/controller/tests/test_control_http_runtime.c
+index b637319..79ca725 100644
+--- a/firmware/controller/tests/test_control_http_runtime.c
++++ b/firmware/controller/tests/test_control_http_runtime.c
+@@ -104,9 +104,9 @@ int main(void)
+     cJSON_AddNumberToObject(water,"gain_dps",10);
+     assert(!decode("/api/motion","pool_trial_start",water,&trial_command));
+     cJSON_DeleteItemFromObjectCaseSensitive(water,"gain_dps");
+-    for(unsigned id=8;id<=15;id++){
++    for(unsigned id=8;id<=16;id++){
+         cJSON_ReplaceItemInObjectCaseSensitive(water,"trial_id",cJSON_CreateNumber(id));
+-        assert(decode("/api/motion","pool_trial_start",water,&trial_command)==(id>=10 && id<=14));
++        assert(decode("/api/motion","pool_trial_start",water,&trial_command)==(id>=10 && id<=15));
+     }
+     cJSON_Delete(water);
+     assert(decode("/api/motion","start",trial_args,&trial_command));
+diff --git a/firmware/controller/tests/test_servo_group_runtime.c b/firmware/controller/tests/test_servo_group_runtime.c
+index cc70ec9..3a0f693 100644
+--- a/firmware/controller/tests/test_servo_group_runtime.c
++++ b/firmware/controller/tests/test_servo_group_runtime.c
+@@ -1,5 +1,6 @@
+ /* Fault injection into the production controller; no hardware access. */
+ #include <assert.h>
++#include <stdlib.h>
+ #include <setjmp.h>
+ #include <stdbool.h>
+ #include <stdint.h>
+@@ -323,7 +324,7 @@ static void test_water_k(unsigned wrist)
+     unsigned cases[]={WATER_ZERO,WATER_HOLD,WATER_FORWARD,WATER_PAIR,WATER_PAIR,WATER_LOCK,
+                      WATER_PAIR,WATER_PAIR,WATER_HOLD,WATER_FORWARD,WATER_HOLD,
+                      WATER_FORWARD,WATER_HOLD,WATER_HOLD,WATER_ZERO,WATER_FORWARD,WATER_HOLD,
+-                     WATER_HOLD,WATER_HOLD};
++                     WATER_DIRECT,WATER_DIRECT,WATER_DIRECT};
+     for(unsigned k=0;k<sizeof cases/sizeof *cases;++k){
+         unsigned id=cases[k];
+         test_nav.attitude_quaternion[0]=1;test_nav.attitude_quaternion[3]=0;
+@@ -345,7 +346,9 @@ static void test_water_k(unsigned wrist)
+         }
+         assert(servo_water_start(id,wrist,70,extra,s_motion.parameter_revision+1,s_motion.session_id)==ESP_ERR_INVALID_STATE);
+         uint32_t prior_revision=s_motion.parameter_revision;
++        bool direct=id==WATER_DIRECT;
+         assert(water_start(id,wrist)==ESP_OK && s_water_owner);
++        if(direct)assert(!s_yaw_probe_owner && !r->source_session && !r->anchor && r->gain==water_direct_response());
+         assert(s_motion.parameter_revision==prior_revision+1);
+         assert(r->wrist==wrist && r->w4_extra_um==extra && s_motion.config.unified_frequency_max_hz==1.5f);
+         assert(servo_parameters_save(s_motion.parameter_revision)==ESP_ERR_INVALID_STATE);
+@@ -359,7 +362,8 @@ static void test_water_k(unsigned wrist)
+         float angle=0,omega=0,peak=0,peak_hz=0;
+         unsigned segments=0;
+         int last=0;
+-        for(unsigned n=0;n<4000 && s_motion.active;n++){
++        unsigned n=0;
++        for(;n<(direct?12001u:4000u) && s_motion.active;n++){
+             const float *q=s_motion.unified.q;
+             float u=q[U_EQ]/YAW_K_EQ_DEG;
+             if(id==WATER_PAIR){
+@@ -377,7 +381,9 @@ static void test_water_k(unsigned wrist)
+                 assert(q[U_A]==water_amplitude(wrist,id) && q[U_B]==40);
+                 assert(water_angles_allowed(wrist,s_motion.unified.angles_deg));
+                 assert(motion_range(q[U_F],.8f,1.5f));
+-                if(id!=WATER_PAIR && id!=WATER_LOCK)assert(u==0);
++                if(id!=WATER_PAIR && !water_heading(id))assert(u==0);
++                if(direct)assert(!r->updates && !r->bias && !s_motion.unified.yaw_cycle.updates &&
++                    r->gain==water_direct_response() && !s_motion.unified.probe_active);
+                 peak_hz=fmaxf(peak_hz,q[U_F]);peak=fmaxf(peak,fabsf(u));
+             }
+             if(k==8 && n==300){servo_test_stop("manual_stop");break;}
+@@ -389,7 +395,7 @@ static void test_water_k(unsigned wrist)
+             if(k==14 && n==300)r->w4_extra_um++;
+             if(k==15 && n==300)test_depth.measured_rate_hz=6;
+             if(k==16 && n==300)test_depth.config.rate_hz=50;
+-            if(k>=17 && n==300){
++            if((k==17 || k==18) && n==300){
+                 fresh(5);
+                 test_depth.sample_time_ms=test_nav.updated_ms=test_now;
+                 if(k==17)test_power.channels[0].current_a=5.5f;
+@@ -401,7 +407,7 @@ static void test_water_k(unsigned wrist)
+             if(k==1 && n==230)test_depth.depth_m=1.5;
+             if(k==1 && n==231){assert(s_motion.depth_rejected);test_depth.depth_m=1;}
+             if(k==1 && n>=400 && n<800)test_depth.depth_m+=.00005;
+-            float kick=id==WATER_LOCK && n>=600 && n<800?18:0;
++            float kick=water_heading(id) && n>=600 && n<800?18:0;
+             omega+=(((k==6 || k==7)?-10:10)*u-omega)*.005f/.28f;
+             angle+=(omega+kick)*.005f;
+             test_nav.attitude_quaternion[0]=cos(angle*MOTION_PI/360);
+@@ -410,7 +416,7 @@ static void test_water_k(unsigned wrist)
+             probe_tick(5);
+         }
+         test_nav.raw_gyro_rps[0]=0;test_depth.valid=true;
+-        if(k<8){
++        if(k<8 || k==19){
+             assert(s_pool_trial.sequence.state==POOL_TRIAL_CENTERING);
+             assert(s_water_return_ms);
+             for(unsigned i=0;i<WATER_RETURN_MS/5;++i){
+@@ -432,6 +438,7 @@ static void test_water_k(unsigned wrist)
+             }
+             if(k==4)assert(fabsf(p->paired_response-10)<.5f);
+             if(k==5)assert(fabsf(angle)<1 && peak>.35f && fabsf(r->anchor-10)<.5f);
++            if(k==19)assert(n==12000 && fabsf(angle)<1 && peak>.35f && !r->anchor && !r->updates && r->effective==r->gain);
+             if(k==7)assert(p->paired_response< -9 && !water_pair_ready(p));
+         }else assert(s_pool_trial.sequence.state==POOL_TRIAL_FAILED ||
+                      s_pool_trial.sequence.state==POOL_TRIAL_CANCELLED);
+@@ -442,7 +449,7 @@ static void test_water_k(unsigned wrist)
+         if(k==13)assert(!strcmp(s_pool_trial.sequence.reason,"water_sensor"));
+         if(k==8)assert(!strcmp(s_pool_trial.sequence.reason,"manual_stop"));
+         if(k==15 || k==16)assert(!strcmp(s_pool_trial.sequence.reason,"water_pressure"));
+-        if(k>=17){
++        if(k==17 || k==18){
+             assert(!strcmp(s_pool_trial.sequence.reason,k==17?"hard_overcurrent":"battery_low_pwm_stop"));
+             reset();
+         }

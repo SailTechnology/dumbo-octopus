@@ -66,6 +66,25 @@ class FastMotionTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'PWM'):
             self.link.command({'action': 'stop'})
 
+    def test_direct_heading_requires_60s_board_but_not_a_pair(self):
+        body=dict(action='pool_trial_start',trial_id=15,confirm_water='r66_wrist_k4b',weight_mn=70,
+                  wrist=2,w4_extra_mm=.68,clearance_checked=True,clearance_sha256=WATER_CLEARANCE,
+                  device_id='test',boot_id=31,parameter_revision=5,prior_session=0)
+        self.state.update(active=False,pwm_enabled=False,water_protocol='r66_wrist_k4b',water_rest_ms=0,
+                          water_pressure_hz=10,water_pressure_measured_hz=9.95,
+                          water_clearance_sha256=WATER_CLEARANCE,water_max_hz=1.5,
+                          parameter_revision=5,session_id=0,pool_trial_state='idle',
+                          water_battery_ready=True,depth_sensor_valid=True)
+        with self.assertRaisesRegex(RuntimeError,'60 秒'):self.link.command(body)
+        self.state.update(water_direct_mode='r66_fixed_heading_60s_v1',water_direct_duration_s=18)
+        with self.assertRaisesRegex(RuntimeError,'60 秒'):self.link.command(body)
+        self.state.update(water_direct_duration_s=60)
+        with self.assertRaisesRegex(RuntimeError,'两轮'):self.link.command(dict(body,trial_id=13))
+        self.assertFalse(any(data for _,data in self.calls))
+        self.link.command(body)
+        wire={k:v for k,v in body.items() if k!='w4_extra_mm'}
+        self.assertEqual(self.calls[-1][1],dict(wire,w4_extra_um=680))
+
     def test_water_requires_fresh_paired_positive_result_without_draft_write(self):
         body=dict(action='pool_trial_start',trial_id=13,confirm_water='r66_wrist_k4b',weight_mn=70,
                   wrist=2,w4_extra_mm=.68,clearance_checked=True,clearance_sha256=WATER_CLEARANCE,

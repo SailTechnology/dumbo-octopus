@@ -1,7 +1,96 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {readWaterLog,noteEvidence,verdict,probeReason} from './web/water-review.js';
+import {readWaterLog,noteEvidence,verdict,probeReason,clearance} from './web/water-review.js';
+import {archive} from './web/fin-mapping.js';
+import {directStatus,stopReason} from './web/components/water.js';
+
+test('disturbance warnings and reported stop causes are distinct',()=>{
+  const live=directStatus({yaw_feedback_enabled:true,depth_error_m:-.1,depth_rate_mps:.15,yaw_error_deg:-90,yaw_lost:true});
+  assert.match(live,/固定参数锁航.*深差 -10.0.*升沉 15.0.*航向误差 -90.0.*回正响应告警/);
+  assert.equal(live.match(/偏差告警/g).length,3);
+  assert.match(directStatus({allocation_flags:2097152}),/回正响应告警/);
+  assert.match(directStatus({allocation_flags:4194304}),/横滚告警/);
+  assert.match(directStatus({body_rpy_deg:[-20,0,0]}),/横滚告警 -20.0°/);
+  assert.doesNotMatch(directStatus({body_rpy_deg:[19.9,0,0]}),/横滚告警/);
+  assert.doesNotMatch(directStatus({depth_error_m:.08,depth_rate_mps:-.1,yaw_error_deg:30}),/告警/);
+  assert.match(stopReason({pool_trial_reason:'water_tilt',reason:'idle'}),/20°.*water_tilt/);
+  assert.match(stopReason({reason:'water_pitch'}),/^俯仰达到 20°.*water_pitch/);
+  assert.match(stopReason({reason:'water_rate'}),/航向速率超限或无效/);
+  assert.match(stopReason({reason:'water_sensor'}),/采样异常/);
+  assert.match(stopReason({reason:'idle'}),/未取得/);
+});
+
+// Standalone synthetic first session, with no previous K probe or anchor.
+function directFixture(wrist){
+  const map='r66-cfd-1213-4b3dc31a986b',gain=10.66873;
+  const header={...archive,type:'header',kind:'dumbo_board_movement_log',schema:1,device_id:'test',
+    boot_id:9,sample_first:1,sample_end:3000,sample_hz:50,yaw_controller_id:'heading-recheck-20261218',
+    pwm_semantics:'commanded_pulse_us_not_measured_angle',water_protocol:'r66_wrist_k4b',
+    water_clearance_sha256:clearance,water_lift_prior:map};
+  const events=[];
+  const emit=(action,detail,uptime_ms=20000)=>events.push({type:'event',action,detail,uptime_ms,result:0});
+  emit('motion_load','session=1 adapt=0');
+  emit('motion_config','session=1 rev=2 fmax=1.5');
+  emit('motion_mapping','session=1 ch=1/0/4/3 dir=-1/-1/-1/-1 span=1000/1000/1000/1000 center=1500/1500/0/1500/1500 flap=120');
+  emit('motion_envelope','session=1 water=15 wrist='+wrist+' w4_extra_um='+(wrist===2?680:0)+
+    ' map='+map+' prior_mN=70 pressure_hz=50 source=0 ref_hz=0 lag=0.4 anchor=0');
+  for(const [state,t,reason] of [[2,20000,'pool_trial_running'],[6,80000,'motion_centering'],[3,82300,'motion_complete']]){
+    emit('pool_trial','trial=15 state='+state+' depth_control=1',t);
+    emit('state','session=1 pwm='+Number(state!==3)+' motion='+Number(state===2)+' reason='+reason,t);
+  }
+  const frames=Array.from({length:3000},(_,i)=>{
+    const t=20*i+10,eq=t>=4000&&t<5000?1:0;
+    return {type:'sample',seq:i+1,uptime_ms:20000+t,session:1,revision:2,control_ticks:t/5,
+      water_id:15,water_wrist:wrist,water_anchor_dps:0,water_updates:0,water_gain_dps:gain,
+      controller_id:3,bench_force_frame:true,identification_mode:0,flags:103,allocation_flags:0,
+      pwm_us:[1500,1500,null,1500,1500],frequency_hz:1,ramp:[Math.min(1,t/750)],
+      gait_parameters:[1,0,0,-.02*eq,0,eq,0,0,wrist===2?33.75:43.75,-30,40,0],
+      depth_sample_age_ms:[0],depth_target_m:[.2],depth_m:[.2],depth_integral_force_n:[.005],
+      depth_error_m:[0],depth_rate_mps:[0],yaw_error_deg:[eq*8],rpy_deg:[0,0,-eq*8],
+      ...(t>750?{yaw_response_dps:gain,yaw_bias_dps:0,yaw_trim_updates:0,yaw_autotrim:false,yaw_lost:false}:{})};
+  });
+  return {header,events,frames};
+}
+
+test('fixed 60 s heading is independent of paired heading and rejects interrupted or adaptive logs',()=>{
+  for(const wrist of [1,2]){
+    const {header,events,frames}=directFixture(wrist);
+    const read=()=>readWaterLog([header,...events,...frames].map(r=>JSON.stringify(r)).join('\n')).report.runs[0];
+    const run=read();
+    assert.equal(run.error,undefined);
+    assert.equal(run.lock.fixed,true);
+    assert.equal(run.lock.first_observed_s,.77);
+    assert.equal(run.frames,3000);
+    assert.match(verdict(run),/末段达标/);
+    assert.match(verdict({...run,yaw_tail_deg:5.1}),/航向超标/);
+    assert.match(verdict({...run,depth_tail_cm:2.1}),/深差超标/);
+    const mark={video:'fixture',contact_free:true,begin_s:3,end_s:4};
+    assert.ok(noteEvidence(run,frames,mark).observed_excursion);
+    assert.throws(()=>noteEvidence(run,frames,{...mark,begin_s:.5}),/锁航样本/);
+    if(wrist===1)continue;
+    const prior=frames[500];
+    frames[500]={...prior,depth_error_m:[.12],depth_m:[.32],depth_rate_mps:[-.22],yaw_error_deg:[180],yaw_lost:true,rpy_deg:[-42,19,0]};
+    assert.deepEqual(read().disturbance,{depth_frames:1,heave_frames:1,heave_peak_cm_s:22,course_frames:1,recovery_warning_frames:1,
+      roll_frames:1,roll_peak_deg:42,pitch_peak_deg:19});
+    frames[500]={...prior,allocation_flags:262144|524288|1048576|2097152|4194304};
+    assert.deepEqual(read().disturbance,{depth_frames:1,heave_frames:1,heave_peak_cm_s:0,course_frames:1,recovery_warning_frames:1,
+      roll_frames:1,roll_peak_deg:0,pitch_peak_deg:0});
+    frames[500]=prior;
+    for(const [patch,reason] of [[{water_updates:1},/固定参数/],[{water_anchor_dps:10},/固定参数/],
+      [{water_gain_dps:9},/固定参数/],[{yaw_autotrim:true},/固定参数/],[{yaw_trim_updates:1},/固定参数/],
+      [{yaw_response_dps:undefined},/反馈/],[{yaw_error_deg:[180.1]},/航向/],[{rpy_deg:[0,20,0]},/倾角/],
+      [{rpy_deg:[0,-20,0]},/俯仰/],[{rpy_deg:[null,0,0]},/倾角/],
+      [{depth_error_m:[null]},/深度/],[{depth_rate_mps:[null]},/深度/]]){
+      const old=frames[500];
+      frames[500]={...old,...patch};
+      assert.match(read().error,reason);
+      frames[500]=old;
+    }
+    for(const e of events)if(e.uptime_ms>=80000)e.uptime_ms-=42000;
+    assert.match(read().error,/时长/);
+  }
+});
 
 // Use the logger emitted by test_movement_log.c, never a live log.
 if(process.argv[2]==='--board-pages'){

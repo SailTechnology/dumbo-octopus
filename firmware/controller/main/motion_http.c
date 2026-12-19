@@ -90,6 +90,8 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON_AddStringToObject(o,"yaw_probe_protocol",YAW_PROBE_PROTOCOL);
     cJSON_AddStringToObject(o,"yaw_window_protocol",YAW_WINDOW_PROTOCOL);
     cJSON_AddStringToObject(o,"water_protocol",WATER_PROTOCOL);
+    cJSON_AddStringToObject(o,"water_direct_mode",WATER_DIRECT_MODE);
+    cJSON_AddNumberToObject(o,"water_direct_duration_s",water_seconds(WATER_DIRECT));
     cJSON_AddStringToObject(o,"water_clearance_sha256",WATER_CLEARANCE_SHA256);
     cJSON_AddNumberToObject(o,"water_max_hz",YAW_K_MAX_HZ);
     cJSON_AddNumberToObject(o,"water_pressure_hz",depth.config.rate_hz);
@@ -163,7 +165,7 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON_AddBoolToObject(o,"identification_gait_shape_locked",s.config.unified_identification_mode!=U_IDENTIFICATION_OFF &&
         !(probe && trial.yaw_probe.session==s.session_id && s.active));
     cJSON_AddBoolToObject(o,"yaw_feedback_enabled",s.active && s.config.stabilize &&
-        (!water->id || (water->id==WATER_LOCK && water->effective>0) || trial.sequence.state!=POOL_TRIAL_RUNNING) &&
+        (!water->id || (water_heading(water->id) && water->effective>0) || trial.sequence.state!=POOL_TRIAL_RUNNING) &&
         s.imu_valid && s.heading_valid && s.config.unified_identification_mode==U_IDENTIFICATION_OFF);
     cJSON_AddStringToObject(o,"identification_feedback_axes",
         s.config.unified_identification_mode==U_IDENTIFICATION_DEPTH?"world_up_force_via_frequency":

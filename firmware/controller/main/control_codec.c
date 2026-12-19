@@ -136,7 +136,7 @@ static bool decode(const char *route,const char *action,const cJSON *o,control_c
         if(!strcmp(action,"pool_trial_start")){
             c->op=CONTROL_POOL_TRIAL_START;
             uint32_t trial_id;
-            if(!integer(o,"trial_id",&trial_id,WATER_ZERO)||trial_id<1)return false;
+            if(!integer(o,"trial_id",&trial_id,WATER_DIRECT)||trial_id<1)return false;
             c->args.pool_trial.trial_id=(uint8_t)trial_id;
             const cJSON *water=cJSON_GetObjectItemCaseSensitive(o,"confirm_water");
             const cJSON *proof=cJSON_GetObjectItemCaseSensitive(o,"clearance_sha256");

@@ -61,7 +61,7 @@ def normalize_compact1(data):
         if (progress or 'yaw_recovery' in data or not isinstance(p,list) or len(p)!=14
                 or any(type(p[i]) is not int for i in (0,1,2,3,4,7,13)) or p[13] not in (1,2)
                 or any(type(p[i]) not in (int,float) or not math.isfinite(p[i]) for i in (5,6,8,9,10,11))
-                or type(p[12]) is not bool or p[0] not in (10,11,12,13,14) or not 1<=p[1]<=6
+                or type(p[12]) is not bool or p[0] not in (10,11,12,13,14,15) or not 1<=p[1]<=6
                 or not 0<=p[2]<={12:10,14:6}.get(p[0],0) or not 0<=p[3]<=20000
                 or (p[3] and p[1]!=1) or not 0<=p[4]<=10001 or not 0<=p[5]<=60
                 or not 0<=p[6]<=60 or not 0<=p[7]<=10 or abs(p[8])>40):
@@ -74,7 +74,7 @@ def normalize_compact1(data):
                  depth_hold_active=p[12],depth_sensor_valid=p[12],
                  depth_sensor_m=p[9] if p[12] else None,depth_m=p[9] if p[12] else None,
                  depth_target_m=p[10] if p[12] else None,depth_error_m=p[9]-p[10] if p[12] else None,
-                 depth_rate_mps=p[11] if p[12] else None,yaw_feedback_enabled=p[0]==13 and p[12] and p[6]>0)
+                 depth_rate_mps=p[11] if p[12] else None,yaw_feedback_enabled=p[0] in (13,15) and p[1]==2 and p[12] and p[6]>0)
     if progress:
         key,trial,cycles=progress[0]
         p=data[key]
@@ -237,7 +237,7 @@ class BoardSession:
                     elif 'probe_progress' in motion:
                         for key in ('water_progress','water','yaw_probe'):
                             merged.pop(key,None)
-                    elif prior.get('pool_trial_id') in (5,6,7,10,11,12,13,14):
+                    elif prior.get('pool_trial_id') in (5,6,7,10,11,12,13,14,15):
                         for key in ('probe_progress','yaw_probe','pool_trial_id','pool_trial_state','pool_trial_stage',
                                     'pool_trial_wait_remaining_ms','pool_trial_reason','water_progress','water'):
                             merged.pop(key,None)

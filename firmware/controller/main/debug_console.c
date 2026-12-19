@@ -854,6 +854,9 @@ static esp_err_t status_get(httpd_req_t *req)
     servo_test_snapshot_t servo; servo_test_get(&servo);
     cJSON_AddBoolToObject(status, "servo_pwm_enabled", servo.enabled);
     cJSON *test = cJSON_AddObjectToObject(status, "servo_test");
+    /* Scan the permanent worker on status requests, outside its 5 ms loop. */
+    TaskHandle_t servo_worker = xTaskGetHandle("servo_test");
+    if (servo_worker) cJSON_AddNumberToObject(test, "stack_min_free_bytes", uxTaskGetStackHighWaterMark(servo_worker));
     cJSON_AddBoolToObject(test, "ready", servo.ready);
     cJSON_AddBoolToObject(test, "enabled", servo.enabled);
     cJSON_AddBoolToObject(test, "locked_out", servo.locked_out);

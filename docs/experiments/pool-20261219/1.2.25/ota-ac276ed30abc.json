@@ -1,0 +1,42 @@
+{
+  "image": "/Users/sail/.cache/dumbo-controller/hold60-125.3C6C3h/build/esp32s3_zero_n8r8/firmware.bin",
+  "bytes": 1463808,
+  "sha256": "29bd1698a87b41c219713d3740d991e04b8307a9d243bb8610f1752da76eed82",
+  "before": {
+    "device_id": "ac276ed30abc",
+    "version": "1.2.24-k4b-hold60-n8r8",
+    "app_elf_sha256": "dc1742f18b06f362f507340661a76d882ef3eb8eceeef158f1329cd0b2f2043b",
+    "running_partition": "ota_0",
+    "boot_partition": "ota_0",
+    "update_partition": "ota_1",
+    "max_image_bytes": 3145728,
+    "authentication_required": true,
+    "credential_configured": true,
+    "boot_confirmed": true,
+    "image_state": 2,
+    "rollback_enabled": true,
+    "busy": false,
+    "received_bytes": 0,
+    "total_bytes": 0,
+    "last_error": "ESP_OK"
+  },
+  "after": {
+    "device_id": "ac276ed30abc",
+    "version": "1.2.25-k4b-hold60-n8r8",
+    "app_elf_sha256": "2cfb9447966d89bfed8d6c69c42aad95d2294fc2ed0bd05acef29f422ab68e8a",
+    "running_partition": "ota_1",
+    "boot_partition": "ota_1",
+    "update_partition": "ota_0",
+    "max_image_bytes": 3145728,
+    "authentication_required": true,
+    "credential_configured": true,
+    "boot_confirmed": true,
+    "image_state": 2,
+    "rollback_enabled": true,
+    "busy": false,
+    "received_bytes": 0,
+    "total_bytes": 0,
+    "last_error": "ESP_OK"
+  },
+  "new_slot_boot_verified": true
+}

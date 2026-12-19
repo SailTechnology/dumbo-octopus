@@ -6,6 +6,13 @@
 #define WATER_PROTOCOL "r66_wrist_k4b"
 #define WATER_SUPPORT_LOW 65536u
 #define WATER_BASELINE_RECOVERY 131072u
+#define WATER_DEPTH_EXCURSION 262144u
+#define WATER_HEAVE_EXCURSION 524288u
+#define WATER_COURSE_EXCURSION 1048576u
+#define WATER_YAW_WEAK 2097152u
+#define WATER_ROLL_EXCURSION 4194304u
+#define WATER_PITCH_EXCURSION 8388608u
+#define WATER_RATE_EXCURSION 16777216u
 #define WATER_KP .68f
 #define WATER_KD .95f
 #define WATER_KI .13f
@@ -15,7 +22,8 @@
  * An operator-supplied upper bound is not a contact sensor. */
 #define WATER_W4_EXTRA_MAX_UM (15680u-15000u)
 enum { WATER_FOLDED=1, WATER_OPEN=2 };
-enum { WATER_HOLD=10, WATER_FORWARD, WATER_PAIR, WATER_LOCK, WATER_ZERO };
+enum { WATER_HOLD=10, WATER_FORWARD, WATER_PAIR, WATER_LOCK, WATER_ZERO, WATER_DIRECT };
+#define WATER_DIRECT_MODE "r66_fixed_heading_60s_v1"
 typedef struct {
     unsigned id, wrist, weight_mn, w4_extra_um, updates, beats, source_session, session;
     float anchor, reference_hz, lag, gain, effective, bias, trim_n;
@@ -35,7 +43,10 @@ typedef struct {
 } water_work_t;
 
 static inline bool water_profile(unsigned id)
-{ return id>=WATER_HOLD && id<=WATER_ZERO; }
+{ return id>=WATER_HOLD && id<=WATER_DIRECT; }
+
+static inline bool water_heading(unsigned id)
+{ return id==WATER_LOCK || id==WATER_DIRECT; }
 
 static inline bool water_clearance_valid(unsigned wrist,unsigned extra_um)
 {
@@ -123,8 +134,12 @@ static inline unsigned water_sequence(unsigned id)
 
 static inline float water_seconds(unsigned id)
 {
-    return id==WATER_LOCK?18:id==WATER_FORWARD?8:id==WATER_HOLD?16:19;
+    return id==WATER_DIRECT?60:id==WATER_LOCK?18:id==WATER_FORWARD?8:id==WATER_HOLD?16:19;
 }
+
+/* R66 nominal 1 Hz hover (mN m to deg/s), not a measured gain or a pair. */
+static inline float water_direct_response(void)
+{ return 7.4f*r66_predict(0,1,YAW_K_DRIVE,5); }
 
 static inline bool water_pair_ready(const yaw_probe_result_t *r)
 {
@@ -170,15 +185,19 @@ static inline bool water_observe(water_work_t *w,water_result_t *r,motion_snapsh
     yaw_cycle_t *v=&s->yaw_cycle;
     float hz=s->q[U_F],u=s->q[U_EQ]/YAW_K_EQ_DEG;
     /* No bare-fin Mz extrapolation. Above 1.25 Hz use only the local pair. */
-    float ratio=hz<=1.25f && r->reference_hz<=1.25f?
+    bool fixed=r->id==WATER_DIRECT;
+    float ratio=!fixed && hz<=1.25f && r->reference_hz<=1.25f?
         unified_clip(r66_predict(0,hz,1,5)/r66_predict(0,r->reference_hz,1,5),.7f,1.3f):1;
     r->effective=unified_clip(r->gain*ratio,6,60);
     bool clean=!m->depth_rejected && s->ramp>=1 && fabsf(m->body_rpy_deg[0])<15 && fabsf(m->body_rpy_deg[1])<15 &&
         fabsf(m->depth_error_m)<.055f && fabsf(m->depth_rate_mps)<.045f &&
         !(s->flags&(U_FORCE_LIMITED|U_YAW_RESIDUAL));
     yaw_cycle_observe(v,&m->config,s->phase,s->q,dt,m->body_rpy_deg[2],rate,
-        m->yaw_error_deg,s->ramp>=1,clean,r->effective,u,true,true);
+        m->yaw_error_deg,s->ramp>=1,clean,r->effective,u,true,!fixed);
     r->bias=v->bias_dps;
+    /* An external hold can look like a stalled yaw response. Keep observing
+     * it, but never fit a gain or terminate the fixed disturbance trial. */
+    if(fixed)return true;
     if(v->lost || v->state==YC_STALLED)return false;
     w->filtered+=dt/(r->lag+dt)*(u*ratio-w->filtered);
     if(w->open){
@@ -350,12 +369,16 @@ static inline const char *water_advance(water_work_t *w,water_result_t *r,motion
     }else w->rejected_ms=0;
     m->yaw_error_deg=motion_wrap_deg(m->target_yaw_deg-m->body_rpy_deg[2]);
     float rate=unified_heading_rate_dps(m->body_rpy_deg,m->body_rate_dps);
-    bool forward=r->id==WATER_FORWARD,lock=r->id==WATER_LOCK;
-    if(!isfinite(rate) || fabsf(rate)>=249)return "water_rate";
-    if(fabsf(m->body_rpy_deg[0])>=20 || fabsf(m->body_rpy_deg[1])>=20)return "water_tilt";
-    if(fabsf(m->depth_error_m)>.08f)return "water_depth";
-    if(!water_velocity(w,m,now) || fabsf(m->depth_rate_mps)>.10f)return "water_heave";
-    if(!motion_range(fabsf(m->yaw_error_deg),0,(forward || lock)?30:60))return "water_course";
+    bool forward=r->id==WATER_FORWARD,lock=water_heading(r->id);
+    bool direct=r->id==WATER_DIRECT;
+    if(!isfinite(rate) || (!direct && fabsf(rate)>=249))return "water_rate";
+    bool roll_excursion=fabsf(m->body_rpy_deg[0])>=20;
+    if(!direct && roll_excursion)return "water_tilt";
+    bool pitch_excursion=fabsf(m->body_rpy_deg[1])>=20;
+    if(!direct && pitch_excursion)return "water_tilt";
+    if(!direct && fabsf(m->depth_error_m)>.08f)return "water_depth";
+    if(!water_velocity(w,m,now) || (!direct && fabsf(m->depth_rate_mps)>.10f))return "water_heave";
+    if(!motion_range(fabsf(m->yaw_error_deg),0,direct?180:(forward || lock)?30:60))return "water_course";
     if(!s->initialized){
         unified_reset(s,c);s->initialized=true;
         memset(s->q,0,sizeof s->q);
@@ -363,7 +386,13 @@ static inline const char *water_advance(water_work_t *w,water_result_t *r,motion
         s->q[U_A]=amplitude;s->q[U_AP]=-30;s->q[U_B]=40;
     }
     b->elapsed+=dt;
-    if(lock){
+    if(r->id==WATER_DIRECT){
+        /* Capture the placement heading once. Keep monitoring authority,
+         * but never fit, trim, retarget, or borrow a probe result. */
+        if(r->source_session || r->updates || r->bias || r->gain!=water_direct_response() ||
+           !motion_range(r->gain,6,60))return "water_yaw_lost";
+        if(s->ramp>=1 && !m->depth_rejected)w->locked=true;
+    }else if(lock){
         if(!r->source_session || !motion_range(r->gain,6,60) ||
            !motion_range(r->reference_hz,.8f,YAW_K_MAX_HZ))return "water_yaw_lost";
         bool local=fabsf(s->q[U_F]-r->reference_hz)<=.15f;
@@ -379,8 +408,8 @@ static inline const char *water_advance(water_work_t *w,water_result_t *r,motion
             if(ready && (!weak || now-w->local_since_ms>=500))w->locked=true;
             if(!w->locked && now-m->started_ms>=7000)return "water_yaw_band";
         }
-        if(w->locked && !water_observe(w,r,m,dt,rate))return "water_yaw_lost";
     }
+    if(lock && w->locked && !water_observe(w,r,m,dt,rate))return "water_yaw_lost";
     s->filtered_yaw_rate_dps+=dt/(.15f+dt)*(rate-s->filtered_yaw_rate_dps);
     b->next-=dt*s->q[U_F];
     if(b->next<=0){
@@ -394,7 +423,11 @@ static inline const char *water_advance(water_work_t *w,water_result_t *r,motion
         float level=r->id==WATER_PAIR && s->probe_active?s->probe_level:0;
         if(lock && w->locked){
             float g=r->effective;
-            s->yaw_cycle.target_dps=unified_clip(.60f*m->yaw_error_deg,-g,g);
+            float error=m->yaw_error_deg;
+            /* At the antipode, avoid reversing every tick on wraparound noise. */
+            if(direct && fabsf(error)>175 && error*s->yaw_cycle.target_dps<0)error=-error;
+            /* Faster small-error recovery, with the same rate and actuator limits. */
+            s->yaw_cycle.target_dps=unified_clip((direct?.90f:.60f)*error,-g,g);
             float raw=(1.35f*s->yaw_cycle.target_dps-.35f*s->filtered_yaw_rate_dps-r->bias)/g;
             level=unified_clip(raw,-1,1);
             if(level!=raw)s->flags|=U_YAW_RESIDUAL;
@@ -466,7 +499,7 @@ static inline const char *water_advance(water_work_t *w,water_result_t *r,motion
     s->q[U_F]+=unified_clip(b->hz_goal-s->q[U_F],-.5f*dt,.5f*dt);
     if(!motion_range(s->q[U_F],.8f,YAW_K_MAX_HZ))return "water_frequency";
     /* The slew may cross the local pair's validity boundary on this tick. */
-    if(lock && w->locked && fabsf(s->q[U_F]-r->reference_hz)>.15f)return "water_yaw_band";
+    if(r->id==WATER_LOCK && w->locked && fabsf(s->q[U_F]-r->reference_hz)>.15f)return "water_yaw_band";
     if(forward)s->q[U_W]=water_warp(r->wrist,s->q[U_F]);
     s->q[U_EQ]=YAW_K_EQ_DEG*(b->drive/YAW_K_DRIVE);s->q[U_DW]=YAW_K_DW*(b->drive/YAW_K_DRIVE);
     s->phase=fmodf(s->phase+2*MOTION_PI*s->q[U_F]*dt,2*MOTION_PI);
@@ -492,6 +525,17 @@ static inline const char *water_advance(water_work_t *w,water_result_t *r,motion
     if(!water_pulses_allowed(r->wrist,c,pulses))return "water_clearance";
     s->wrench[2]=.001f*water_lift_mn(forward,s->q[U_F],b->drive);
     s->residual[2]=s->target[2]-s->wrench[2];
+    if(direct){
+        s->flags&=~(WATER_DEPTH_EXCURSION|WATER_HEAVE_EXCURSION|WATER_COURSE_EXCURSION|
+                    WATER_YAW_WEAK|WATER_ROLL_EXCURSION|WATER_PITCH_EXCURSION|WATER_RATE_EXCURSION);
+        if(roll_excursion)s->flags|=WATER_ROLL_EXCURSION;
+        if(pitch_excursion)s->flags|=WATER_PITCH_EXCURSION;
+        if(fabsf(rate)>=249)s->flags|=WATER_RATE_EXCURSION;
+        if(fabsf(m->depth_error_m)>.08f)s->flags|=WATER_DEPTH_EXCURSION;
+        if(fabsf(m->depth_rate_mps)>.10f)s->flags|=WATER_HEAVE_EXCURSION;
+        if(fabsf(m->yaw_error_deg)>30)s->flags|=WATER_COURSE_EXCURSION;
+        if(s->yaw_cycle.lost || s->yaw_cycle.state==YC_STALLED)s->flags|=WATER_YAW_WEAK;
+    }
     m->saturated=(s->flags&(U_FORCE_LIMITED|U_YAW_RESIDUAL))!=0;
     m->current_frequency_hz=s->q[U_F];m->phase_rad=s->phase;m->ramp=s->ramp;
     m->updated_ms=now;++m->ticks;

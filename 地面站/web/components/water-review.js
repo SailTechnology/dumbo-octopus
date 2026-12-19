@@ -56,7 +56,19 @@ export function mountWaterReview(section,names){
         metric('垂向加速度绝对峰值',a.vertical_peak_mps2.toFixed(2)+' m/s²');
       }
     }
-    if(r.lock){
+    if(r.lock?.fixed){
+      metric('固定标称增益',r.lock.gain_dps.toFixed(2)+' °/s');
+      metric('首次锁航反馈',r.lock.first_observed_s.toFixed(2)+' s');
+      const d=r.disturbance;
+      metric('横滚峰值',d.roll_peak_deg.toFixed(1)+'°');
+      metric('横滚 ≥20° 告警',d.roll_frames+' 帧');
+      metric('俯仰峰值',d.pitch_peak_deg.toFixed(1)+'°');
+      metric('深差 >8 cm',d.depth_frames+' 帧');
+      metric('升沉速度峰值',d.heave_peak_cm_s.toFixed(1)+' cm/s');
+      metric('升沉速度 >10 cm/s',d.heave_frames+' 帧');
+      metric('航向偏差 >30°',d.course_frames+' 帧');
+      metric('回正响应告警',d.recovery_warning_frames+' 帧');
+    }else if(r.lock){
       metric('首个锁航样本',r.lock.first_observed_s.toFixed(3)+' s');
       metric('辨识参考拍频',r.lock.ref_hz.toFixed(3)+' Hz');
       metric('锁航最大频差',r.lock.peak_gap_hz.toFixed(3)+' Hz');
@@ -80,7 +92,7 @@ export function mountWaterReview(section,names){
       metric('上限附近帧',t.high_hz_pct.toFixed(1)+'%');
       metric('末 1 s 平均深差',z===null?'缺有效帧':Math.abs(z)<.005?'0.00 cm':
         (z>0?'深 ':'浅 ')+Math.abs(z).toFixed(2)+' cm');
-      metric('横滚或俯仰峰值',t.tilt_peak_deg===null?'缺有效帧':t.tilt_peak_deg.toFixed(1)+'°');
+      if(!r.disturbance)metric('横滚或俯仰峰值',t.tilt_peak_deg===null?'缺有效帧':t.tilt_peak_deg.toFixed(1)+'°');
     }
     if(r.error)return;
     if(r.wrist===2)metric('板端额外侵入上界',r.w4_extra_um===null?'旧版未记录':(r.w4_extra_um/1000).toFixed(3)+' mm');
@@ -117,7 +129,7 @@ export function mountWaterReview(section,names){
         if(p.previous_session)metric('反序预测 RMS',p.prediction_rms.toFixed(2)+' °/s');
       }
     }
-    if(r.lock){
+    if(r.lock&&!r.lock.fixed){
       metric('结束增益',r.lock.gain_dps.toFixed(2)+' °/s');
       metric('增益更新',r.lock.updates+' 次');
       metric('偏置',r.lock.bias_dps.toFixed(2)+' °/s');
@@ -126,9 +138,9 @@ export function mountWaterReview(section,names){
   function pick(){
     run=data?.report.runs[select.selectedIndex]||null;
     results();
-    get('observation').hidden=!run||!!run.error||![10,11,13].includes(run.trial);
+    get('observation').hidden=!run||!!run.error||![10,11,13,15].includes(run.trial);
     get('marker').hidden=run?.trial===11;
-    get('onset').hidden=run?.trial!==13;
+    get('onset').hidden=![13,15].includes(run?.trial);
     get('distance').hidden=run?.trial!==11;
     const n=run?.evidence;
     get('video').value=n?.video??'';

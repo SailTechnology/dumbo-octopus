@@ -104,9 +104,9 @@ int main(void)
     cJSON_AddNumberToObject(water,"gain_dps",10);
     assert(!decode("/api/motion","pool_trial_start",water,&trial_command));
     cJSON_DeleteItemFromObjectCaseSensitive(water,"gain_dps");
-    for(unsigned id=8;id<=15;id++){
+    for(unsigned id=8;id<=16;id++){
         cJSON_ReplaceItemInObjectCaseSensitive(water,"trial_id",cJSON_CreateNumber(id));
-        assert(decode("/api/motion","pool_trial_start",water,&trial_command)==(id>=10 && id<=14));
+        assert(decode("/api/motion","pool_trial_start",water,&trial_command)==(id>=10 && id<=15));
     }
     cJSON_Delete(water);
     assert(decode("/api/motion","start",trial_args,&trial_command));

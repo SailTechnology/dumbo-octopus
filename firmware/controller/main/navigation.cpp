@@ -17,6 +17,7 @@
 #include "vqf.hpp"
 #include "imu/inv_imu_driver.h"
 #include "driver/spi_master.h"
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_mac.h"
@@ -668,7 +669,8 @@ static void navigation_task(void *argument)
     Strapdown ins;
     Strapdown aided;
     Strapdown tilt_aided;
-    static MotionInertial motion_ins; // Ring storage stays off the task stack.
+    // Only this task uses the 1200-sample ring. Leave internal RAM for ISR, task stacks and Wi-Fi.
+    static EXT_RAM_BSS_ATTR MotionInertial motion_ins;
     // Static storage avoids adding ~3.5 KiB to the 8 KiB navigation task stack.
     static StartupWindow<RATE, 30> startup_window;
     static ImuTimebase timebase;

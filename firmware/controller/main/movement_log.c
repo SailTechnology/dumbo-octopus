@@ -187,7 +187,8 @@ static void logger_task(void *arg) {
                 row.water_wrist=trial.water.wrist;
                 row.water_anchor=trial.water.anchor;row.water_gain=trial.water.gain;
                 row.yaw_response_dps=trial.water.effective;
-                row.yaw_autotrim=row.yaw_recovery_enabled=trial.water.id==WATER_LOCK;
+                row.yaw_autotrim=trial.water.id==WATER_LOCK;
+                row.yaw_recovery_enabled=water_heading(trial.water.id);
             }
             row.reference_rate=m.depth_target_rate_mps;row.reference_accel=m.depth_target_accel_mps2;
             row.roll_stop_deg=m.unified.roll_stop_deg;row.roll_arm_speed_mps=m.unified.roll_arm_speed_mps;

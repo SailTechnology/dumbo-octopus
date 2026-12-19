@@ -1,5 +1,6 @@
 /* Fault injection into the production controller; no hardware access. */
 #include <assert.h>
+#include <stdlib.h>
 #include <setjmp.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -323,7 +324,7 @@ static void test_water_k(unsigned wrist)
     unsigned cases[]={WATER_ZERO,WATER_HOLD,WATER_FORWARD,WATER_PAIR,WATER_PAIR,WATER_LOCK,
                      WATER_PAIR,WATER_PAIR,WATER_HOLD,WATER_FORWARD,WATER_HOLD,
                      WATER_FORWARD,WATER_HOLD,WATER_HOLD,WATER_ZERO,WATER_FORWARD,WATER_HOLD,
-                     WATER_HOLD,WATER_HOLD};
+                     WATER_DIRECT,WATER_DIRECT,WATER_DIRECT,WATER_DIRECT,WATER_DIRECT,WATER_HOLD};
     for(unsigned k=0;k<sizeof cases/sizeof *cases;++k){
         unsigned id=cases[k];
         test_nav.attitude_quaternion[0]=1;test_nav.attitude_quaternion[3]=0;
@@ -345,7 +346,9 @@ static void test_water_k(unsigned wrist)
         }
         assert(servo_water_start(id,wrist,70,extra,s_motion.parameter_revision+1,s_motion.session_id)==ESP_ERR_INVALID_STATE);
         uint32_t prior_revision=s_motion.parameter_revision;
+        bool direct=id==WATER_DIRECT;
         assert(water_start(id,wrist)==ESP_OK && s_water_owner);
+        if(direct)assert(!s_yaw_probe_owner && !r->source_session && !r->anchor && r->gain==water_direct_response());
         assert(s_motion.parameter_revision==prior_revision+1);
         assert(r->wrist==wrist && r->w4_extra_um==extra && s_motion.config.unified_frequency_max_hz==1.5f);
         assert(servo_parameters_save(s_motion.parameter_revision)==ESP_ERR_INVALID_STATE);
@@ -357,9 +360,11 @@ static void test_water_k(unsigned wrist)
         assert(s_motion.parameter_revision==prior_revision+2);
         assert(servo_motion_set_frequency(s_motion.session_id,1.1f)==ESP_ERR_INVALID_STATE);
         float angle=0,omega=0,peak=0,peak_hz=0;
+        unsigned excursions=0,last_outside=0;
         unsigned segments=0;
         int last=0;
-        for(unsigned n=0;n<4000 && s_motion.active;n++){
+        unsigned n=0;
+        for(;n<(direct?12001u:4000u) && s_motion.active;n++){
             const float *q=s_motion.unified.q;
             float u=q[U_EQ]/YAW_K_EQ_DEG;
             if(id==WATER_PAIR){
@@ -377,7 +382,9 @@ static void test_water_k(unsigned wrist)
                 assert(q[U_A]==water_amplitude(wrist,id) && q[U_B]==40);
                 assert(water_angles_allowed(wrist,s_motion.unified.angles_deg));
                 assert(motion_range(q[U_F],.8f,1.5f));
-                if(id!=WATER_PAIR && id!=WATER_LOCK)assert(u==0);
+                if(id!=WATER_PAIR && !water_heading(id))assert(u==0);
+                if(direct)assert(!r->updates && !r->bias && !s_motion.unified.yaw_cycle.updates &&
+                    r->gain==water_direct_response() && !s_motion.unified.probe_active);
                 peak_hz=fmaxf(peak_hz,q[U_F]);peak=fmaxf(peak,fabsf(u));
             }
             if(k==8 && n==300){servo_test_stop("manual_stop");break;}
@@ -389,7 +396,7 @@ static void test_water_k(unsigned wrist)
             if(k==14 && n==300)r->w4_extra_um++;
             if(k==15 && n==300)test_depth.measured_rate_hz=6;
             if(k==16 && n==300)test_depth.config.rate_hz=50;
-            if(k>=17 && n==300){
+            if((k==17 || k==18) && n==300){
                 fresh(5);
                 test_depth.sample_time_ms=test_nav.updated_ms=test_now;
                 if(k==17)test_power.channels[0].current_a=5.5f;
@@ -401,16 +408,44 @@ static void test_water_k(unsigned wrist)
             if(k==1 && n==230)test_depth.depth_m=1.5;
             if(k==1 && n==231){assert(s_motion.depth_rejected);test_depth.depth_m=1;}
             if(k==1 && n>=400 && n<800)test_depth.depth_m+=.00005;
-            float kick=id==WATER_LOCK && n>=600 && n<800?18:0;
+            float kick=water_heading(id) && n>=600 && n<800?18:0;
             omega+=(((k==6 || k==7)?-10:10)*u-omega)*.005f/.28f;
+            if(k==20){
+                /* Force 20 cm down and 90 degrees off course, restrain for
+                 * seven seconds, then release without changing either target. */
+                if(n>=600 && n<800)test_depth.depth_m+=.001;
+                if(n>=2200 && n<2400)test_depth.depth_m-=.001;
+                if(n>=600 && n<2200){omega=0;kick=n<800?90:0;}
+                if(n==2000){
+                    assert(fabsf(s_motion.depth_target_m-1)<.001f && fabsf(s_motion.target_yaw_deg)<.01f);
+                    assert(q[U_F]>1.49f && u<-.90f && s_state.enabled);
+                }
+                excursions|=s_motion.unified.flags;
+            }
             angle+=(omega+kick)*.005f;
+            if(k==19 || k==20){
+                unsigned release=k==19?800:2200;
+                if(n>=release && fabsf(angle)>2)last_outside=n+1-release;
+            }
             test_nav.attitude_quaternion[0]=cos(angle*MOTION_PI/360);
             test_nav.attitude_quaternion[3]=sin(angle*MOTION_PI/360);
             test_nav.gyro_rps[2]=(omega+kick)*MOTION_PI/180;
+            if((k==21 || k==22) && n>=300 && n<=303){
+                double tilt=(n==302?0:n==301?-30:30)*MOTION_PI/360;
+                test_nav.attitude_quaternion[0]=cos(tilt);
+                test_nav.attitude_quaternion[n==303?2:1]=sin(tilt);
+            }
+            if(k==21 && n==304)test_nav.attitude_quaternion[2]=0;
             probe_tick(5);
+            if(k==21 && n>=300 && n<=303){
+                assert(s_motion.active && s_state.enabled);
+                assert(!!(s_motion.unified.flags&WATER_ROLL_EXCURSION)==(n==300||n==301));
+                assert(!!(s_motion.unified.flags&WATER_PITCH_EXCURSION)==(n==303));
+            }
         }
+        test_nav.attitude_quaternion[1]=test_nav.attitude_quaternion[2]=0;
         test_nav.raw_gyro_rps[0]=0;test_depth.valid=true;
-        if(k<8){
+        if(k<8 || k==19 || k==20 || k==21){
             assert(s_pool_trial.sequence.state==POOL_TRIAL_CENTERING);
             assert(s_water_return_ms);
             for(unsigned i=0;i<WATER_RETURN_MS/5;++i){
@@ -432,6 +467,13 @@ static void test_water_k(unsigned wrist)
             }
             if(k==4)assert(fabsf(p->paired_response-10)<.5f);
             if(k==5)assert(fabsf(angle)<1 && peak>.35f && fabsf(r->anchor-10)<.5f);
+            if(k==19)assert(n==12000 && fabsf(angle)<1 && peak>.35f && !r->anchor && !r->updates && r->effective==r->gain);
+            if(k==19 || k==20)printf("fixed yaw wrist %u case %u settle +/-2 deg %u ms\n",wrist,k,last_outside*5);
+            if(k==20){
+                unsigned expected=WATER_DEPTH_EXCURSION|WATER_HEAVE_EXCURSION|WATER_COURSE_EXCURSION|WATER_YAW_WEAK;
+                assert((excursions&expected)==expected && n==12000 && fabsf(angle)<1 && !r->updates);
+                puts("PASS 60s fixed hold: forced 20 cm depth, 90 deg yaw, sustained restraint, release and return");
+            }
             if(k==7)assert(p->paired_response< -9 && !water_pair_ready(p));
         }else assert(s_pool_trial.sequence.state==POOL_TRIAL_FAILED ||
                      s_pool_trial.sequence.state==POOL_TRIAL_CANCELLED);
@@ -442,7 +484,8 @@ static void test_water_k(unsigned wrist)
         if(k==13)assert(!strcmp(s_pool_trial.sequence.reason,"water_sensor"));
         if(k==8)assert(!strcmp(s_pool_trial.sequence.reason,"manual_stop"));
         if(k==15 || k==16)assert(!strcmp(s_pool_trial.sequence.reason,"water_pressure"));
-        if(k>=17){
+        if(k==22)assert(!strcmp(s_pool_trial.sequence.reason,"water_tilt"));
+        if(k==17 || k==18){
             assert(!strcmp(s_pool_trial.sequence.reason,k==17?"hard_overcurrent":"battery_low_pwm_stop"));
             reset();
         }

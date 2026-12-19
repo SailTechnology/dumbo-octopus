@@ -1,0 +1,124 @@
+{
+  "board": "ac276ed30abc",
+  "reset": "software_restart",
+  "crash": {
+    "schema": 1,
+    "available": false,
+    "storage": "rtc_last_panic_volatile_on_power_loss",
+    "http_stack_min_free_bytes": 8484
+  },
+  "rows": [
+    {
+      "boot": 3386228178,
+      "uptime_ms": 23082,
+      "pwm": false,
+      "depth_m": 0,
+      "depth_valid": true,
+      "water_ready": true,
+      "stack_min": 9500,
+      "heap_min": 17819,
+      "heap": 58427
+    },
+    {
+      "boot": 3386228178,
+      "uptime_ms": 24092,
+      "pwm": false,
+      "depth_m": -0.00020394324383232743,
+      "depth_valid": true,
+      "water_ready": true,
+      "stack_min": 9500,
+      "heap_min": 17819,
+      "heap": 58435
+    },
+    {
+      "boot": 3386228178,
+      "uptime_ms": 25115,
+      "pwm": false,
+      "depth_m": -0.00020394324383232743,
+      "depth_valid": true,
+      "water_ready": true,
+      "stack_min": 9500,
+      "heap_min": 17819,
+      "heap": 58287
+    },
+    {
+      "boot": 3386228178,
+      "uptime_ms": 26090,
+      "pwm": false,
+      "depth_m": -0.00030591487302444875,
+      "depth_valid": true,
+      "water_ready": true,
+      "stack_min": 9500,
+      "heap_min": 17663,
+      "heap": 58435
+    },
+    {
+      "boot": 3386228178,
+      "uptime_ms": 27112,
+      "pwm": false,
+      "depth_m": 0.00030591487302444875,
+      "depth_valid": true,
+      "water_ready": true,
+      "stack_min": 9500,
+      "heap_min": 17663,
+      "heap": 58391
+    },
+    {
+      "boot": 3386228178,
+      "uptime_ms": 28146,
+      "pwm": false,
+      "depth_m": -0.00010197162191616371,
+      "depth_valid": true,
+      "water_ready": true,
+      "stack_min": 9500,
+      "heap_min": 17663,
+      "heap": 58391
+    },
+    {
+      "boot": 3386228178,
+      "uptime_ms": 29055,
+      "pwm": false,
+      "depth_m": -0.00010197162191616371,
+      "depth_valid": true,
+      "water_ready": true,
+      "stack_min": 9500,
+      "heap_min": 17663,
+      "heap": 58411
+    },
+    {
+      "boot": 3386228178,
+      "uptime_ms": 30017,
+      "pwm": false,
+      "depth_m": -0.00010197162191616371,
+      "depth_valid": true,
+      "water_ready": true,
+      "stack_min": 9500,
+      "heap_min": 17663,
+      "heap": 58435
+    },
+    {
+      "boot": 3386228178,
+      "uptime_ms": 31010,
+      "pwm": false,
+      "depth_m": 0.00020394324383232743,
+      "depth_valid": true,
+      "water_ready": true,
+      "stack_min": 9500,
+      "heap_min": 17663,
+      "heap": 58411
+    },
+    {
+      "boot": 3386228178,
+      "uptime_ms": 32005,
+      "pwm": false,
+      "depth_m": -0.00010197162191616371,
+      "depth_valid": true,
+      "water_ready": true,
+      "stack_min": 9500,
+      "heap_min": 17663,
+      "heap": 56191
+    }
+  ],
+  "clock_synced": true,
+  "sample_hz": 50
+}

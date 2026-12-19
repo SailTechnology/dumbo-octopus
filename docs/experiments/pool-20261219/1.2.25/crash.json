@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "available": true,
+  "storage": "rtc_last_panic_volatile_on_power_loss",
+  "http_stack_min_free_bytes": 11180,
+  "core": 0,
+  "exception": 4,
+  "pc": 1077416416,
+  "sp": 1070373280,
+  "return_pc": 2151158188,
+  "exc_cause": 0,
+  "exc_vaddr": 0,
+  "elf_sha256": "2cfb9447966d89bfed8d6c69c42aad95d2294fc2ed0bd05acef29f422ab68e8a"
+}
