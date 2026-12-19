@@ -7,6 +7,11 @@ import threading
 
 from device_transport import BoardHTTPError, DeviceTransport
 
+RECOVERY_NAMES=('yaw_recovery_enabled','yaw_recovery_state','yaw_lost','yaw_losses',
+                'yaw_capped','yaw_limit_n','cruise_refine_enabled','cruise_refined','yaw_weak_cycles')
+RECHECK_NAMES=('yaw_recheck_state','yaw_recheck_step','yaw_recheck_reason',
+               'yaw_recheck_ratio','yaw_recheck_drive_dps')
+
 
 def normalize_compact1(data):
     if data.get('format') != 'compact1':
@@ -38,6 +43,70 @@ def normalize_compact1(data):
         if not isinstance(value, list) or len(value) != length:
             raise ValueError(f'compact1 遥测字段 {group}.{field} 长度错误')
     result['power']['cell_v'] = [result['power']['cell1'], result['power']['cell2']]
+    if 'yaw_cycle' in data:
+        names=('heading_valid','target_yaw_deg','yaw_error_deg','yaw_response_dps',
+               'yaw_eq_prior_enabled','yaw_cycle_state','yaw_target_dps','yaw_cycle_dps',
+               'yaw_bias_dps','yaw_trim_updates','yaw_channel_command','forward_fraction')
+        values=data['yaw_cycle']
+        if (not isinstance(values,list) or len(values)!=len(names) or
+                any(type(v) is not bool if i in (0,4) else
+                    type(v) not in (float,int) or not math.isfinite(v) for i,v in enumerate(values))):
+            raise ValueError('compact1 航向遥测无效')
+        result['motion'].update(zip(names,values))
+    progress=[(key,trial,cycles) for key,trial,cycles in
+              (('probe_progress',5,19),('short_progress',6,8),('neutral_progress',7,6)) if key in data]
+    if len(progress)>1:raise ValueError('辨识进度冲突')
+    if 'water_progress' in data:
+        p=data['water_progress']
+        if (progress or 'yaw_recovery' in data or not isinstance(p,list) or len(p)!=14
+                or any(type(p[i]) is not int for i in (0,1,2,3,4,7,13)) or p[13] not in (1,2)
+                or any(type(p[i]) not in (int,float) or not math.isfinite(p[i]) for i in (5,6,8,9,10,11))
+                or type(p[12]) is not bool or p[0] not in (10,11,12,13,14) or not 1<=p[1]<=6
+                or not 0<=p[2]<={12:10,14:6}.get(p[0],0) or not 0<=p[3]<=20000
+                or (p[3] and p[1]!=1) or not 0<=p[4]<=10001 or not 0<=p[5]<=60
+                or not 0<=p[6]<=60 or not 0<=p[7]<=10 or abs(p[8])>40):
+            raise ValueError('R66 组合试验进度无效')
+        state=('idle','waiting_placement','running','complete','failed','cancelled','centering')[p[1]]
+        m=result['motion']
+        m.update(pool_trial_id=p[0],pool_trial_state=state,pool_trial_wait_remaining_ms=p[3],
+                 pool_trial_depth_control_enabled=True,water_rest_ms=p[4],
+                 water_progress=dict(step=p[2],gain_dps=p[5],effective_dps=p[6],updates=p[7],trim_mn=p[8],wrist=p[13]),
+                 depth_hold_active=p[12],depth_sensor_valid=p[12],
+                 depth_sensor_m=p[9] if p[12] else None,depth_m=p[9] if p[12] else None,
+                 depth_target_m=p[10] if p[12] else None,depth_error_m=p[9]-p[10] if p[12] else None,
+                 depth_rate_mps=p[11] if p[12] else None,yaw_feedback_enabled=p[0]==13 and p[12] and p[6]>0)
+    if progress:
+        key,trial,cycles=progress[0]
+        p=data[key]
+        if (not isinstance(p,list) or len(p)!=4 or 'yaw_recovery' in data or
+                type(p[0]) is not int or not 1<=p[0]<=6 or p[1] not in ('EQ','DW') or
+                type(p[2]) is not int or not 0<=p[2]<=cycles or type(p[3]) is not int or
+                not 0<=p[3]<=20000 or (p[0]!=1 and p[3])):
+            raise ValueError('compact1 自动辨识进度无效')
+        stage=('idle','waiting_placement','running','complete','failed','cancelled','centering')[p[0]]
+        result['motion'].update(pool_trial_id=trial,pool_trial_state=stage,pool_trial_wait_remaining_ms=p[3],
+                                probe_progress=dict(axis=p[1],step=p[2]))
+    if 'yaw_recovery' in data:
+        values=data['yaw_recovery']
+        if ('yaw_cycle' not in data or not isinstance(values,list) or len(values)!=len(RECOVERY_NAMES)
+                or any(type(values[i]) is not bool for i in (0,2,4,6,7))
+                or any(type(values[i]) is not int or not 0<=values[i]<=limit
+                       for i,limit in ((1,3),(3,0xffffffff),(8,2)))
+                or type(values[5]) not in (float,int) or not 0<=values[5]<=10
+                or values[4]!=(values[5]>0) or (values[7] and not values[6])
+                or (not values[0] and any(values[1:]))):
+            raise ValueError('compact1 失航保护遥测无效')
+        result['motion'].update(zip(RECOVERY_NAMES,values))
+    if 'yaw_recheck' in data:
+        values=data['yaw_recheck']
+        if (result['motion'].get('yaw_recovery_enabled') is not True or not isinstance(values,list)
+                or len(values)!=len(RECHECK_NAMES)
+                or any(type(values[i]) is not int or not 0<=values[i]<=limit
+                       for i,limit in enumerate((5,12,7)))
+                or type(values[3]) not in (float,int) or not 0<=values[3]<=2
+                or type(values[4]) not in (float,int) or not -4<=values[4]<=4):
+            raise ValueError('compact1 主动复核遥测无效')
+        result['motion'].update(zip(RECHECK_NAMES,values),yaw_recheck_enabled=True)
     return result
 
 
@@ -160,6 +229,24 @@ class BoardSession:
                 prior = a.motion.observed if a.motion.observed.get('boot_id') == motion.get('boot_id') else {}
                 if (motion.get('server_ms') or 0) >= (prior.get('server_ms') or 0):
                     merged = {**prior, **motion}
+                    if 'water_progress' in motion:
+                        for key in ('probe_progress','yaw_probe','water','pool_trial_reason','pool_trial_stage',
+                                    'target_wrench','predicted_wrench','allocation_residual','allocation_flags',
+                                    'gait_parameters','roll_braking','depth_rejected'):
+                            merged.pop(key,None)
+                    elif 'probe_progress' in motion:
+                        for key in ('water_progress','water','yaw_probe'):
+                            merged.pop(key,None)
+                    elif prior.get('pool_trial_id') in (5,6,7,10,11,12,13,14):
+                        for key in ('probe_progress','yaw_probe','pool_trial_id','pool_trial_state','pool_trial_stage',
+                                    'pool_trial_wait_remaining_ms','pool_trial_reason','water_progress','water'):
+                            merged.pop(key,None)
+                    if 'yaw_recovery_enabled' not in motion:
+                        for key in RECOVERY_NAMES:
+                            merged.pop(key,None)
+                    if 'yaw_recheck_state' not in motion:
+                        for key in (*RECHECK_NAMES,'yaw_recheck_enabled'):
+                            merged.pop(key,None)
                     if ('parameter_revision' in motion and prior.get('parameter_revision') != motion['parameter_revision']):
                         merged.pop('config', None)
                     a.motion.observed, a.motion.received, a.motion.error = merged, now, ''

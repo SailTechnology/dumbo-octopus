@@ -23,6 +23,17 @@ class ParameterTests(unittest.TestCase):
         self.app.transport=transport;self.service=ParameterService(self.app)
     def tearDown(self):self.tmp.cleanup()
     def body(self,action,**kwargs):return dict(action=action,draft_revision=self.service.revision(),device_id='test',boot_id=1,parameter_revision=self.current['parameter_revision'],**kwargs)
+    def test_probe_parameters_are_temporary(self):
+        for trial in (5,6,7):
+            for stage in ('waiting_placement','running','centering'):
+                self.current.update(pool_trial_id=trial,pool_trial_state=stage)
+                for action in ('load_board','save_nvs','apply','save','save_hardware'):
+                    with self.assertRaisesRegex(RuntimeError,'临时参数'):
+                        self.service.command(self.body(action,config=defaults()))
+        self.assertTrue(all(not item for item in self.calls))
+        self.current['pool_trial_state']='complete'
+        self.assertEqual(self.service.command(self.body('load_board'))['draft'],validate(defaults()))
+
     def test_load_legacy_board_only_defaults_missing_new_fields(self):
         self.current['config'].pop('pwm_half_span_us');self.current['config'].pop('flap_total_deg')
         self.current['config']['amplitude_us']=42
@@ -35,6 +46,41 @@ class ParameterTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'0.8.3-n8r8'):
                 self.service.command(self.body(action,config=defaults()))
         self.assertFalse(any(self.calls))
+
+    def test_legacy_recovery_fields_are_local_only(self):
+        self.current['yaw_controller_id']='heading-cycle-20261218'
+        keys=('unified_yaw_recovery','unified_cruise_refine','unified_yaw_recheck')
+        for key in keys:self.current['config'].pop(key)
+        draft=self.service.command(self.body('load_board'))['draft']
+        self.assertEqual(draft,defaults())
+        draft['amplitude_us']=355
+        result=self.service.command(self.body('apply',config=draft))
+        self.assertEqual(result['draft'],draft)
+        self.assertTrue(all(key not in self.current['config'] for key in keys))
+        self.calls.clear()
+        draft.update(controller_id=3,stabilize=True,depth_hold=True,unified_bench_frame=True,
+                     unified_heading_gate=True,unified_yaw_response_dps=-12,
+                     unified_yaw_disable_dw=True,unified_yaw_recovery=True)
+        with self.assertRaisesRegex(RuntimeError,'1.2.9'):
+            self.service.command(self.body('apply',config=draft))
+        self.assertFalse(any(self.calls))
+
+    def test_recheck_never_transfers_to_drafts_profiles_or_nvs(self):
+        config=self.current['config']
+        config.update(controller_id=3,stabilize=True,depth_hold=True,autonomous=True,
+                      unified_yaw_disable_dw=True,unified_bench_frame=True,unified_depth_kp=.8,
+                      unified_heading_gate=True,unified_yaw_response_dps=12,
+                      unified_yaw_recovery=True,unified_yaw_recheck=True)
+        self.assertFalse(self.service.command(self.body('load_board'))['draft']['unified_yaw_recheck'])
+        for action in ('draft','profile'):
+            with self.assertRaisesRegex(ValueError,'单次确认'):
+                self.service.command(self.body(action,config=config,name='old'))
+        for action in ('apply','save_nvs','save','save_hardware'):
+            with self.assertRaisesRegex(RuntimeError,'主动复核'):
+                self.service.command(self.body(action,config=defaults()))
+        self.assertFalse(any(self.calls))
+        self.app.workspace.store.save('parameter_profiles',dict(old=dict(config=config)))
+        self.assertFalse(self.service.snapshot()['profiles']['old']['config']['unified_yaw_recheck'])
 
     def test_apply_readback_and_no_motion_start(self):
         c=defaults();c['amplitude_us']=350;c['phase_deg'][1]=15

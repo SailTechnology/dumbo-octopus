@@ -5,7 +5,7 @@ import json
 import math
 from pathlib import Path
 from core import validate_servos
-from parameter_contract import defaults, validate, same
+from parameter_contract import defaults, validate, same, with_recovery_defaults
 
 HARDWARE_FIELDS = ('channel', 'direction', 'center_us', 'trim_us', 'min_us',
                    'max_us', 'pwm_half_span_us', 'flap_total_deg')
@@ -156,8 +156,65 @@ class InstallationService:
             draft['geometry_confirmed'] = False
             station.save_draft(draft)
 
-    def command(self, body):
+    def air_check(self, body, epoch):
+        a = self.app
+        servo = body.get('servo')
+        if type(servo) is not int or not 0 <= servo < 5:
+            raise ValueError('需要物理通道 S0 至 S4')
+        url = a.require_live()
+        start = body['action'] == 'air_start'
+        current = self.read() if start else self.current
+        if (not current or not current.get('revision') or
+                any(body.get(k) != current[k] for k in ('device_id', 'boot_id', 'revision'))):
+            raise RuntimeError('校向基准已改变，请重新读取安装参数')
+        device, boot = current['device_id'], current['boot_id']
+        program = a.servo_live.program_status()
+        self._check_identity(program, device, boot)
+        if program.get('air_supported') is not True:
+            raise RuntimeError('主板不支持限时校向，未发送动作')
+        if start:
+            a.busy()
+            if body.get('unloaded') is not True:
+                raise ValueError('需要确认空载和机械间隙')
+            if any(s.get(k) is not False for s in (program, self.board) for k in ('active','pwm_enabled')):
+                raise RuntimeError('校向需要所有 PWM 关闭')
+            if epoch != a.server.stop_epoch or url != a.require_live():
+                raise RuntimeError('启动已取消')
+            rev = program['revision']
+            ack = a.transport(url, '/api/servo-program', dict(
+                action='air_direction', servo=servo, unloaded=True, device_id=device, boot_id=boot,
+                expected_revision=rev, parameter_revision=self.board['parameter_revision']), timeout=3)
+            self._check_identity(ack, device, boot)
+            if ack.get('accepted') is not True:
+                raise RuntimeError('校向启动未确认，不重发')
+            program = a.servo_live.program_status()
+            self._check_identity(program, device, boot)
+        else:
+            rev = body.get('before')
+            if type(rev) is not int or program.get('session_id') != body.get('session_id'):
+                raise RuntimeError('校向会话已改变')
+        active = program.get('active')
+        if (type(active) is not bool or program.get('servo') != servo or
+                program.get('mode') != 'air_direction' or program.get('driver_ok') is not True or
+                program.get('revision') != rev + (1 if active else 2) or
+                program.get('pwm_enabled') is not active or
+                program.get('reason') != ('air_direction' if active else 'air_complete')):
+            raise RuntimeError('校向被中断或回中停机未确认，请核实输出')
+        if not active:
+            board = a.parameters.board()
+            self._check_identity(board, device, boot)
+            motion = current['motion']
+            center = math.floor(motion['center_us'][servo]+motion['trim_us'][servo]+.5)
+            if (board.get('pwm_enabled') is not False or board.get('active') is not False or
+                    board.get('parameter_revision') != self.board['parameter_revision'] or
+                    program.get('pulse_us') != center):
+                raise RuntimeError('校向结束时标定或输出状态不符')
+        return dict(active=active, servo=servo, before=rev, session_id=program['session_id'])
+
+    def command(self, body, epoch=None):
         action = body.get('action')
+        if action in ('air_start','air_status'):
+            return self.air_check(body, epoch)
         if action == 'read':
             return self.read()
         if action not in ('save_imu', 'save_motion', 'save_eyes'):
@@ -177,7 +234,7 @@ class InstallationService:
         elif action == 'save_motion':
             if not isinstance(value, dict) or set(value) != set(HARDWARE_FIELDS):
                 raise ValueError('舵机安装字段不完整或含未知字段')
-            config = validate({**self.board['config'], **value})
+            config = validate({**with_recovery_defaults(self.board['config']), **value})
             a.parameters.command(dict(action='save_hardware', draft_revision=a.parameters.revision(),
                 device_id=current['device_id'], boot_id=current['boot_id'],
                 parameter_revision=self.board['parameter_revision'], config=config))

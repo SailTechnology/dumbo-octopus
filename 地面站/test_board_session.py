@@ -190,6 +190,59 @@ class SessionTests(unittest.TestCase):
                    sweep=[False,0,0,4,2048,2,'idle'], leds=['idle','ok',[0]*3,[0]*3],
                    eyes=[[True,False],[100,0]], pool_sample=['idle',0,0,[0]*3])
         decoded = normalize_compact1(row)
+        k=[13,2,0,0,0,10.3,10.5,1,2.3,.63,.6,.001,True,2]
+        mk=normalize_compact1(dict(row,water_progress=k))['motion']
+        self.assertAlmostEqual(mk['depth_error_m'],.03)
+        self.assertEqual(mk['water_progress']['gain_dps'],10.3)
+        self.assertEqual(mk['water_progress']['wrist'],2)
+        self.assertTrue(mk['yaw_feedback_enabled'])
+        for trial,count in [(12,10),(14,6)]:
+            progress=[trial,2,count]+k[3:]
+            decoded_water=normalize_compact1(dict(row,water_progress=progress))['motion']
+            self.assertEqual(decoded_water['water_progress']['step'],count)
+            progress[2]+=1
+            with self.assertRaises(ValueError):normalize_compact1(dict(row,water_progress=progress))
+        for bad in (k[:-1],[9]+k[1:],k[:5]+[61]+k[6:],k[:-1]+[3],k[:-1]+[True]):
+            with self.assertRaises(ValueError):normalize_compact1(dict(row,water_progress=bad))
+        with self.assertRaises(ValueError):normalize_compact1(dict(row,water_progress=k,short_progress=[2,'DW',5,0]))
+        pulse=normalize_compact1(dict(row,probe_progress=[2,'DW',7,0]))['motion']
+        self.assertEqual(pulse['pool_trial_state'],'running')
+        self.assertEqual(pulse['probe_progress'],dict(axis='DW',step=7))
+        self.assertNotIn('yaw_probe',pulse)
+        for bad in ([2,'DW',20,0],[2,'EQ',0,20],[0,'EQ',1,0],[2,'A',7,0],[2,'EQ',True,0]):
+            with self.assertRaises(ValueError):normalize_compact1(dict(row,probe_progress=bad))
+        for key,trial,cycles in (('short_progress',6,8),('neutral_progress',7,6)):
+            example=dict(row,**{key:[3,'EQ',cycles,0]})
+            pulse=normalize_compact1(example)['motion']
+            self.assertEqual((pulse['pool_trial_id'],pulse['pool_trial_state']),(trial,'complete'))
+            self.assertEqual(pulse['probe_progress'],dict(axis='EQ',step=cycles))
+            with self.assertRaises(ValueError):normalize_compact1(dict(example,probe_progress=[2,'DW',5,0]))
+            with self.assertRaises(ValueError):normalize_compact1(dict(row,**{key:[2,'EQ',cycles+1,0]}))
+        with_yaw = dict(row, yaw_cycle=[True,35,-3,-10,False,3,1,2,-.4,7,.01,.99])
+        self.assertEqual(normalize_compact1(with_yaw)['motion']['yaw_bias_dps'], -.4)
+        self.assertEqual(normalize_compact1(with_yaw)['motion']['yaw_trim_updates'], 7)
+        recovery=[True,2,True,3,True,.064,True,False,2]
+        live=normalize_compact1(dict(with_yaw,yaw_recovery=recovery))['motion']
+        self.assertEqual(live['yaw_recovery_state'],2)
+        self.assertTrue(live['yaw_lost'] and live['yaw_capped'])
+        self.assertEqual(live['yaw_limit_n'],.064)
+        fixture=dict(with_yaw,yaw_recovery=recovery,yaw_recheck=[2,10,0,0,-4])
+        self.assertEqual(normalize_compact1(fixture)['motion']['yaw_recheck_drive_dps'],-4)
+        self.assertNotIn('yaw_recheck_enabled',live)
+        with self.assertRaises(ValueError):normalize_compact1(dict(with_yaw,yaw_recheck=fixture['yaw_recheck']))
+        for i,value in [(0,6),(0,True),(1,13),(2,8),(3,-.01),(3,2.1),(3,float('nan')),(4,4.1),(4,False)]:
+            bad=fixture['yaw_recheck'].copy();bad[i]=value
+            with self.assertRaises(ValueError):normalize_compact1(dict(fixture,yaw_recheck=bad))
+        with self.assertRaises(ValueError):normalize_compact1(dict(fixture,yaw_recheck=[2,0,0,0]))
+        self.assertNotIn('yaw_lost',normalize_compact1(with_yaw)['motion'])
+        with self.assertRaises(ValueError):normalize_compact1(dict(row,yaw_recovery=recovery))
+        with self.assertRaises(ValueError):normalize_compact1(dict(with_yaw,yaw_recovery=recovery[:-1]))
+        for i,value in [(0,1),(1,4),(1,True),(2,0),(3,-1),(4,False),(5,float('nan')),
+                        (5,10.1),(6,1),(7,1),(8,3)]:
+            bad=recovery.copy();bad[i]=value
+            with self.assertRaises(ValueError):normalize_compact1(dict(with_yaw,yaw_recovery=bad))
+        with_yaw['yaw_cycle'].pop()
+        with self.assertRaises(ValueError):normalize_compact1(with_yaw)
         self.assertEqual(decoded['power']['cell_v'], [3.7,3.7])
         self.assertEqual(decoded['imu']['rpy_deg'], [1,2,3])
         self.assertEqual(decoded['eyes']['online'], [True,False])

@@ -241,6 +241,19 @@
         "sample_ms",
         "frequency_hz"
       ]
+    },
+    {
+      "enum": "AIR_DIRECTION",
+      "operation": "servo.air_direction",
+      "route": "/api/servo-program",
+      "action": "air_direction",
+      "label": "空中单路校向",
+      "parameters": [
+        "servo",
+        "expected_revision",
+        "parameter_revision",
+        "unloaded"
+      ]
     }
   ]
 }

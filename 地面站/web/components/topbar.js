@@ -14,6 +14,8 @@ export function modeLabel(s) {
   if (protection.latched || s.servo_group?.protection?.latched) return '保护已锁定';
   if (['countdown', 'starting', 'recording', 'diagnostic'].includes(sample.state) || s.motion?.pool_sample_ms > 0) return '板载采样中';
   if (s.mode === 'locked') return '保护已锁定';
+  if (s.sweep?.active && s.sweep.reason==='air_direction') return '空中校向 S'+s.sweep.servo;
+  if (!s.sweep && s.motion?.servo_program?.active && s.motion.servo_program.mode==='air_direction') return '空中校向 S'+s.motion.servo_program.servo;
   if (s.mode === 'sweep' || s.sweep?.active || s.servo_live?.oscillating) return `限位往复 S${s.sweep?.servo ?? s.servo_live?.servo ?? '—'}`;
   if (s.mode === 'motion' || s.motion?.active) return '双鳍步态运行中';
   if (s.mode === 'group') return '五路联动运行中';

@@ -16,17 +16,30 @@ env=dict(os.environ,PATH=str(a.cc.parent)+os.pathsep+os.environ.get('PATH',''))
 exe=out/'telemetry.exe'
 subprocess.run([str(a.cc),'-std=c11','-O2','-Wall','-Wextra','-Werror','-Wno-unused-variable',
     '-I',str(sdk),'-I',str(root/'include'),str(root/'tests/test_telemetry_runtime.c'),'-lm','-o',str(exe)],check=True,env=env)
-run=subprocess.run([str(exe)],check=True,env=env,capture_output=True,text=True)
-wire=run.stdout.strip();data=json.loads(wire)
+run=subprocess.run([str(exe)],check=True,env={**env,'R66_RECOVERY_FIXTURE':'1'},capture_output=True,text=True)
+wire,active,water=run.stdout.strip().splitlines();data=json.loads(wire)
 sys.path.insert(0,str(root.parents[1]/'地面站'))
 from board_session import normalize_compact1
 decoded=normalize_compact1(data)
+recovery=normalize_compact1(json.loads(active))['motion']
+lock=normalize_compact1(json.loads(water))['motion']
+assert lock['pool_trial_id']==13 and lock['yaw_feedback_enabled'] and lock['depth_hold_active']
+assert lock['water_progress']==dict(wrist=2,step=0,gain_dps=12,effective_dps=13,updates=2,trim_mn=-4)
+assert recovery['yaw_lost'] and recovery['yaw_recovery_state']==2 and recovery['yaw_losses']==3
+assert recovery['yaw_capped'] and recovery['yaw_limit_n']==.064 and recovery['yaw_weak_cycles']==2
+assert recovery['cruise_refine_enabled'] and not recovery['cruise_refined']
+assert recovery['yaw_recheck_enabled'] and recovery['yaw_recheck_state']==2
+assert recovery['yaw_recheck_step']==6 and recovery['yaw_recheck_drive_dps']==-4
+assert 'yaw_recheck_enabled' not in decoded['motion']
+assert 'yaw_recovery_enabled' not in decoded['motion']
 assert decoded['pool_sample']['session_id']==99
 assert decoded['pool_sample']['counts']==[48000,6200,6200]
 assert decoded['imu']['pose_valid'] is True
 assert decoded['eyes']['online']==[True,False]
 assert decoded['actuators']['pwm_enabled'] is False
 result={'body_bytes':len(wire.encode()),'body_bytes_per_second_5hz':len(wire.encode())*5,
+        'recovery_body_bytes':len(active.encode()),'recovery_motion':recovery,
+        'water_body_bytes':len(water.encode()),'water_motion':lock,
         'wire':data,'decoded':decoded,'scope':'host_C_serialization_not_radio_throughput'}
 (out/'result.json').write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
 print('PASS C -> Python compact1; body bytes:',len(wire.encode()),'; 5Hz bytes/s:',len(wire.encode())*5)

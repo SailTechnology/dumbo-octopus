@@ -5,6 +5,8 @@ param(
     [string]$Port,
     [ValidateSet('esp32s3_zero_n8r8', 'esp32s3_zero')]
     [string]$BoardEnv = 'esp32s3_zero_n8r8',
+    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$')]
+    [string]$BuildTag,
     [string]$Url = 'http://172.20.10.11'
 )
 
@@ -23,8 +25,12 @@ if ($LASTEXITCODE -ne 0) { throw 'Command catalog generation failed' }
 
 # Keep authoritative sources in the repository; stage a real ASCII build directory.
 $aliasParent = 'H:\Temp\Codex\dumbo-controller-bench'
-$projectAlias = Join-Path $aliasParent 'source'
 $cacheRoot = 'H:\Cache\dumbo-controller-bench'
+if ($BuildTag) {
+    $aliasParent = Join-Path $aliasParent $BuildTag
+    $cacheRoot = Join-Path $cacheRoot $BuildTag
+}
+$projectAlias = Join-Path $aliasParent 'source'
 if (-not (Test-Path -LiteralPath 'H:\')) { throw 'AI Workshop H: is unavailable; no C: fallback.' }
 New-Item -ItemType Directory -Path $aliasParent, $cacheRoot -Force | Out-Null
 $aliasItem = Get-Item -LiteralPath $projectAlias -Force -ErrorAction SilentlyContinue

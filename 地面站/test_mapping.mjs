@@ -17,13 +17,16 @@ test('live decoder matches the C controller during hover, forward and yaw with t
   t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
   const exe = join(dir,'mapping_trace.exe');
   const source = fileURLToPath(new URL('./tools/test_mapping_trace.c', import.meta.url));
+  const wsl=process.platform==='win32' && process.env.R66_WSL_GCC==='1';
+  const linux=path=>'/mnt/'+path[0].toLowerCase()+path.slice(2).replaceAll('\\','/');
   try {
-    execFileSync(process.env.CC || 'cc', ['-std=c11','-O2',source,'-o',exe,'-lm']);
+    if(wsl) execFileSync('wsl.exe',['-e','env','TMPDIR='+linux(dir),'gcc','-std=c11','-O2',linux(source),'-o',linux(exe),'-lm']);
+    else execFileSync(process.env.CC || 'cc', ['-std=c11','-O2',source,'-o',exe,'-lm']);
   } catch (e) {
     if (e.code === 'ENOENT' && !process.env.CC) return t.skip('No host C compiler');
     throw e;
   }
-  const samples = execFileSync(exe, {encoding:'utf8'}).trim().split(/\r?\n/).map(line => JSON.parse(line));
+  const samples = execFileSync(wsl?'wsl.exe':exe,wsl?['-e',linux(exe)]:[],{encoding:'utf8'}).trim().split(/\r?\n/).map(line => JSON.parse(line));
   assert.equal(samples.length,1200);
   let maxDelta = 0;
   for (const [mode,ticks,ramp,phase,q,gait_angles_deg,logical_us,pulse_us] of samples) {

@@ -38,6 +38,7 @@ from pool_test import PoolTest
 from pool_hold import PoolHold
 from pool_sample import BoardSampler, KEY as SAMPLE_KEY, LIVE as SAMPLE_LIVE
 from pool_download import decode_binary_page
+from movement_wire import decode_page as decode_motion_page
 import movement_logs
 import diagnostics
 from motion import MotionLink
@@ -83,10 +84,13 @@ def request_json(url, endpoint, payload=None, timeout=3):
             raise ValueError('设备响应超过限制')
         if response.status != 200:
             raise RuntimeError(f'主板 HTTP {response.status}: '+body.decode('utf-8', errors='replace')[:160])
-        data = (decode_binary_page(body, response.getheader('X-Pool-Page'))
-                if endpoint.startswith('/api/pool-sample?') and
-                response.getheader('Content-Type', '').startswith('application/octet-stream')
-                else json.loads(body))
+        binary=response.getheader('Content-Type','').startswith('application/octet-stream')
+        if binary and endpoint.startswith('/api/pool-sample?'):
+            data=decode_binary_page(body,response.getheader('X-Pool-Page'))
+        elif binary and endpoint.startswith('/api/movement-log?'):
+            data=decode_motion_page(body,response.getheader('X-Motion-Page'))
+        else:
+            data=json.loads(body)
         if not isinstance(data, dict):
             raise ValueError('设备响应应为 JSON 对象')
         return data
@@ -98,6 +102,8 @@ class Application:
     def __init__(self, server, data):
         self.server = server
         self.workspace = Workspace(data)
+        self.log_export_lock=threading.Lock()
+        self.log_export_status={'active':False}
         self.lock = threading.RLock()
         self.transition_lock = threading.Lock()
         self.transport = DeviceTransport(request_json)
@@ -884,8 +890,24 @@ class Handler(OpticalHandler):
                 finally: connection.close()
             if parsed.path == '/gcs/api/board-log':
                 return self.respond(movement_logs.fetch(app,query.get('kind',['events'])[0],int(query.get('after',['0'])[0]),int(query.get('end',['0'])[0])))
+            if parsed.path == '/gcs/api/board-log/status':
+                return self.respond(app.log_export_status)
             if parsed.path == '/gcs/api/board-log/export':
-                return self.respond(movement_logs.export(app),'application/x-ndjson; charset=utf-8',headers={'Content-Disposition':'attachment; filename="dumbo-board-log.jsonl"'})
+                if not app.log_export_lock.acquire(blocking=False):
+                    return self.respond({'error':'已有板载日志正在下载'},status=409)
+                try:
+                    def progress(done,total,reused,fast):
+                        app.log_export_status=dict(active=True,done=done,total=total,reused=reused,fast=fast)
+                    progress(0,0,0,False)
+                    data=movement_logs.export(app,cache_dir=app.workspace.store.root/'board-log-cache',progress=progress)
+                    stats=app.log_export_status
+                    return self.respond(data,'application/x-ndjson; charset=utf-8',headers={
+                        'Content-Disposition':'attachment; filename="dumbo-board-log.jsonl"',
+                        'X-Motion-Samples':str(stats['done']),'X-Motion-Reused':str(stats['reused']),
+                        'X-Motion-Transfer':'DML1' if stats['fast'] else 'json'})
+                finally:
+                    app.log_export_status={'active':False}
+                    app.log_export_lock.release()
             if parsed.path == '/gcs/api/parameters':
                 return self.respond(app.parameters.snapshot())
             if parsed.path == '/gcs/api/installation':
@@ -1085,7 +1107,7 @@ class Handler(OpticalHandler):
                     result = app.parameters.command(body)
                 elif self.path == '/gcs/api/installation':
                     with app.transition_lock:
-                        result = app.installation.command(body)
+                        result = app.installation.command(body, request_epoch)
                 elif self.path == '/gcs/api/motion/save':
                     result = app.motion.save(body)
                 elif self.path == '/gcs/api/servos/auto-center':

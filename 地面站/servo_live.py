@@ -105,7 +105,7 @@ class ServoLive:
                 'sweep_direction':data['direction'],'sweep_updates':data['timing']['ticks'],
                 'pulse_us':data['pulse_us'],'timing':data['timing'],'board_session_id':data['session_id'],
                 'boot_id':data['boot_id'],'revision':data['revision'],'command_uncertain':False,
-                'output_error':'' if data['active'] or data['reason'] in ('idle','manual','servo_program_manual_stop') else data['reason'],
+                'output_error':'' if data['active'] or data['reason'] in ('idle','manual','servo_program_manual_stop','air_complete') else data['reason'],
                 'stop_confirmed':not data['active']}
 
     def program_status(self):

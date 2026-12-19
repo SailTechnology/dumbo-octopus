@@ -3,8 +3,8 @@ import copy
 import hashlib
 import json
 import re
-from parameter_contract import SCHEMA, defaults, validate, same
-from motion import SYMMETRIC_CALIBRATION_FIELDS
+from parameter_contract import SCHEMA, defaults, validate, same, with_recovery_defaults
+from motion import SYMMETRIC_CALIBRATION_FIELDS, recovery_wire_config
 from installation import HARDWARE_FIELDS, preserve_hardware
 
 class ParameterService:
@@ -27,6 +27,7 @@ class ParameterService:
             # Old full presets remain readable, but installation values come
             # exclusively from this device, never from the selected trial.
             profile['config']=preserve_hardware({**defaults(),**profile['config']},draft)
+            profile['config']['unified_yaw_recheck']=False
         return dict(schema=SCHEMA,draft=draft,draft_revision=self.revision(),
                     profiles=profiles,board=board,installation_fields=list(HARDWARE_FIELDS))
     def command(self,body):
@@ -53,19 +54,26 @@ class ParameterService:
         current=self.board()
         if any(body.get(k)!=current.get(k) for k in ('device_id','boot_id','parameter_revision')):
             raise RuntimeError('主板、启动会话或参数修订已改变，请重新读取')
+        if current.get('pool_trial_id') in (5,6,7,10,11,12,13,14) and current.get('pool_trial_state') in ('waiting_placement','running','centering'):
+            raise RuntimeError('自动辨识尚未停机，临时参数不能写入主板或载入草稿')
+        board_config=with_recovery_defaults(current['config'])
         if action=='load_board':
-            draft=copy.deepcopy(current['config'])
+            draft=copy.deepcopy(board_config)
+            draft['unified_yaw_recheck']=False
             for key in SYMMETRIC_CALIBRATION_FIELDS:
                 draft.setdefault(key, defaults()[key])
             a.motion.save(validate(draft));return {**self.snapshot(),'board':current}
+        if board_config['unified_yaw_recheck']:
+            raise RuntimeError('主动复核池试期间不能改写参数')
         if any(k not in current.get('config',{}) for k in ('pwm_half_span_us','flap_total_deg')):
             raise RuntimeError('参数写入需要主板 0.8.3-n8r8 或更新的对称舵机标定固件；尚未写入任何参数')
-        config=validate(body.get('config')) if action in ('apply','save_nvs') else validate(current['config'])
+        config=validate(body.get('config')) if action in ('apply','save_nvs') else validate(board_config)
         if hardware_write:
             # An explicit installation save changes only installation fields.
-            config=validate(preserve_hardware(current['config'],config))
+            config=validate(preserve_hardware(board_config,config))
         else:
             config=validate(preserve_hardware(config,current['config']))
+        config=recovery_wire_config(config,current)
         if action in ('save','save_nvs') and (current.get('active') or current.get('pwm_enabled')):
             raise RuntimeError('保存到主板前请先停止 PWM；运行中可应用参数到 RAM')
         a.workspace.store.save('parameter_backup_'+a.device_id,current)
@@ -87,6 +95,6 @@ class ParameterService:
             if check.get('boot_id')!=current['boot_id'] or not same(config,check.get('config',{})):
                 raise RuntimeError('保存后的独立读回不一致')
         if action in ('save','save_nvs') and check.get('parameters_saved') is not True:raise RuntimeError('NVS 保存未确认')
-        if action in ('apply','save_nvs'):a.motion.save(check['config'])
+        if action in ('apply','save_nvs'):a.motion.save(with_recovery_defaults(check['config']))
         a.workspace.event('参数已应用' if action=='apply' else '参数已保存到主板',detail=f"修订 {check['parameter_revision']}；独立读回通过")
         return {**self.snapshot(),'board':check}

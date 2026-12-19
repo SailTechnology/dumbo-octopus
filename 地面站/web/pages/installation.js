@@ -1,4 +1,5 @@
 import {api,bind,esc,notify} from '../api.js';
+import {mountAirCheck} from '../air-direction.js';
 const keys=['channel','direction','center_us','trim_us','min_us','max_us','pwm_half_span_us','flap_total_deg'];
 const axes=['A1 Roll','B1 Flap','A2 Roll','B2 Flap'];
 const logical=['channel','direction','pwm_half_span_us'];
@@ -25,6 +26,14 @@ export async function mount(root){
  root.innerHTML=`<h1>永久安装参数</h1><p>普通 OTA 保留 NVS；动作方案不修改安装参数。各组分别保存并读回。</p><div class="actions"><button id="read">读取主板</button><button id="export">导出 JSON</button><label>导入 JSON<input id="import" type="file" accept=".json,application/json"></label></div><p id="status" style="overflow-wrap:anywhere"></p><details><summary>设备及快照详情</summary><p id="details" style="overflow-wrap:anywhere;word-break:break-all"></p></details><details><summary>历史安装基准（仅供预览）</summary><p id="baseline-info" style="overflow-wrap:anywhere"></p><pre id="baseline-preview" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre><button id="baseline-load">载入历史值到草稿</button></details><div class="actions"><label>搜索参数<input id="search" type="search" placeholder="参数名或中文说明"></label><label><input id="changed-only" type="checkbox">仅显示修改</label><label>分组<select id="group-filter"><option value="">全部</option><option value="imu">IMU</option><option value="motion">舵机</option><option value="eyes">双眼</option></select></label></div><p>逻辑轴按 A1、B1、A2、B2 排列。R66 池试接线为右侧 S1 / S0，左侧 S4 / S3。物理 S0～S4 对应 SERVO1～SERVO5。空白代表未知。</p><div style="overflow:auto;max-width:100%;"><table style="min-width:720px;width:100%"><thead><tr><th>参数名</th><th>中文说明</th><th>修改值</th><th>主板当前值</th><th>单位 / 保存位置</th></tr></thead><tbody id="imu"></tbody><tbody id="motion"></tbody><tbody id="eyes"></tbody></table></div><div class="actions"><button id="save-imu">保存 IMU</button><button id="save-motion">保存舵机映射与行程</button><button id="save-eyes">保存双眼</button></div><span id="right"></span><section class="card"><h2>舵机内部 EEPROM</h2><label>物理舵机<select id="servo">${[0,1,2,3,4].map(i=>`<option value="${i}">S${i}</option>`).join('')}</select></label><button id="servo-read">读取参数</button><button id="servo-write">写入并独立读回</button><button id="servo-baseline-load">载入该舵机历史值到草稿</button><p id="servo-baseline-info" style="overflow-wrap:anywhere"></p><p id="servo-status">尚未读取硬件舵机</p><div id="servo-fields" class="actions"></div></section>`;
  let snap=null,ws={},sr=null,servoBusy=false,installBusy=false;
  const $=s=>root.querySelector(s);
+ const air=mountAirCheck(root,()=>snap,()=>servoBusy||installBusy,directions=>{
+  if(!snap?.device_id || installBusy || servoBusy)throw Error('请等待主板读取完成');
+  const v=values('motion');
+  if(keys.some(k=>JSON.stringify(v[k])!==JSON.stringify(snap.motion[k])))throw Error('存在未保存安装修改，请先核对');
+  directions.forEach((sign,i)=>{root.querySelector(`[data-key="direction"][data-index="${i}"]`).value=sign;});
+  filter();
+ });
+ root._dispose=air.dispose;
  function row(group,k,i,name,description,value,unit,board,select=false){
   if(!snap?.device_id)board=null;
   const baseline=board===null||board===undefined?'':String(board);
@@ -48,7 +57,7 @@ export async function mount(root){
  bind(root,'baseline-load',async()=>{const b=boundBaseline();if(!b||installBusy)throw Error('请先连接匹配设备并等待当前操作完成');root.querySelectorAll('[data-group]').forEach(e=>{const {group,key,index}=e.dataset,i=Number(index),part=b[group];if(!part)return;let v=key==='left_eye'||key==='flap_total_deg'?part[key]:group==='eyes'?part[key]?.[Math.floor(i/3)]?.[i%3]:part[key]?.[i];if(v!==null&&v!==undefined&&finite(v))e.value=String(v);});filter();right();$('#status').textContent+=' · 已载入历史草稿，尚未保存';});
  bind(root,'servo-baseline-load',async()=>{const h=servoHistory();if(!boundBaseline()||!h||!sr||servoBusy)throw Error('请先连接匹配设备并读取当前舵机');root.querySelectorAll('[data-servo-field]').forEach(e=>{const v=h.parameters?.[e.dataset.servoField];if(finite(v))e.value=String(v);});$('#servo-status').textContent=`S${$('#servo').value} 已载入历史草稿，尚未写入`;});
  function showError(e){$('#status').textContent='操作失败：'+e.message;throw e;}
- bind(root,'read',async()=>{if(installBusy)throw Error('其他安装操作正在进行');installBusy=true;try{snap=await api('/gcs/api/installation',{action:'read'});draw();}catch(e){showError(e);}finally{installBusy=false;}});
+ bind(root,'read',async()=>{if(installBusy||air.busy())throw Error('其他安装操作正在进行');installBusy=true;try{snap=await api('/gcs/api/installation',{action:'read'});draw();air.refresh();}catch(e){showError(e);}finally{installBusy=false;}});
  for(const part of ['imu','motion','eyes'])bind(root,'save-'+part,async()=>{if(installBusy)throw Error('其他安装操作正在进行');installBusy=true;try{if(!snap?.device_id||!snap.revision)throw Error('请先读取已连接主板');const v=values(part);validatePart(part,v);const next=await api('/gcs/api/installation',{action:'save_'+part,device_id:snap.device_id,boot_id:snap.boot_id,revision:snap.revision,value:v});snap=next;draw(part);notify('保存并刷新完成');}catch(e){showError(e);}finally{installBusy=false;}});
  bind(root,'export',async()=>{if(!snap?.device_id)throw Error('请先读取主板');const v=values();validate({kind:'dumbo_installation',schema_version:1,device_id:snap.device_id,...v},snap.device_id);const u=URL.createObjectURL(new Blob([JSON.stringify({kind:'dumbo_installation',schema_version:1,device_id:snap.device_id,...v},null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download='dumbo_installation.json';a.click();URL.revokeObjectURL(u);});
  $('#import').onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());validate(d,snap?.device_id);draw(null,d);$('#status').textContent+=' · 已导入草稿，尚未保存';}catch(err){$('#status').textContent='导入失败：'+err.message;}finally{e.target.value='';}};
@@ -58,5 +67,5 @@ export async function mount(root){
  async function servoLock(fn){if(servoBusy)throw Error('舵机操作正在进行');servoBusy=true;for(const id of ['servo','servo-read','servo-write'])$('#'+id).disabled=true;try{return await fn();}finally{servoBusy=false;for(const id of ['servo','servo-read','servo-write'])$('#'+id).disabled=false;servoBaselineDisplay();}}
  bind(root,'servo-read',()=>servoLock(async()=>{try{await servoRead(Number($('#servo').value));}catch(e){$('#servo-status').textContent='读取失败：'+e.message;throw e;}}));
  bind(root,'servo-write',()=>servoLock(async()=>{try{const s=Number($('#servo').value);if(!sr)throw Error('请先读取当前舵机');const changes={};root.querySelectorAll('[data-servo-field]').forEach(e=>{if(!e.value.trim()||!e.checkValidity()||!Number.isFinite(Number(e.value)))throw Error('舵机参数超出范围或无效');const n=Number(e.value);if(n!==sr.parameters[e.dataset.servoField])changes[e.dataset.servoField]=n;});if(!Object.keys(changes).length)throw Error('没有修改');if(!confirm(`确认写入 S${s} EEPROM？`))return;await api('/gcs/api/servos/write',{servo:s,snapshot_id:sr.snapshot_id,parameters:changes});sr=null;$('#servo-status').textContent='写入已请求，正在独立读回';await servoRead(s,changes);}catch(e){$('#servo-status').textContent='写入或读回失败：'+e.message;throw e;}}));
- try{[snap,ws]=await Promise.all([api('/gcs/api/installation'),api('/gcs/api/workspace')]);draw();}catch(e){$('#status').textContent='初始化失败：'+e.message;}
+ try{[snap,ws]=await Promise.all([api('/gcs/api/installation'),api('/gcs/api/workspace')]);draw();air.refresh();}catch(e){$('#status').textContent='初始化失败：'+e.message;}
 }

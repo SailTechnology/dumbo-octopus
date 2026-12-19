@@ -12,6 +12,7 @@ from urllib.request import ProxyHandler, build_opener
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import movement_logs
+from movement_wire import decode_page
 
 
 def save(path, data):
@@ -28,18 +29,23 @@ def recover(args):
 
     def get(path, timeout=3):
         with opener.open(args.url.rstrip('/') + path, timeout=timeout) as response:
-            data = json.load(response)
+            if path.startswith('/api/movement-log?') and response.headers.get_content_type()=='application/octet-stream':
+                data=decode_page(response.read(65537),response.headers.get('X-Motion-Page'))
+            else:
+                data = json.load(response)
         if data.get('device_id') != args.device or data.get('boot_id') != args.boot:
             raise RuntimeError('主板或启动编号已改变，保留已下载的分页')
         return data
 
     def transport(url, path, timeout):
         query = parse_qs(urlsplit(path).query)
-        if query['kind'] == ['samples']:
+        if query['kind'] == ['samples'] and 'format' not in query:
             cached = pages / ('samples-' + query['after'][0] + '.json')
             if cached.exists():
                 return json.loads(cached.read_bytes())
         return get(path, timeout)
+
+    transport.movement_binary=True
 
     def checkpoint(kind, after, page):
         save(pages / f'{kind}-{after}.json', json.dumps(page).encode())
@@ -61,7 +67,7 @@ def recover(args):
                 time.sleep(2)
                 continue
             save(pages / 'motion.json', json.dumps(motion).encode())
-            data = movement_logs.export(app, checkpoint=checkpoint)
+            data = movement_logs.export(app, checkpoint=checkpoint, cache_dir=pages/'board-log-cache')
             rows = [json.loads(line) for line in data.splitlines()]
             samples = [r for r in rows if r['type']=='sample' and r['session']==args.session]
             if not samples:

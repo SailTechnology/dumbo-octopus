@@ -27,3 +27,8 @@ completed = subprocess.run([str(exe)],check=True,env=env,capture_output=True,tex
 (out/'result.json').write_text(json.dumps({'passed':True,'evidence':'host_fault_injection_not_physical_stall',
     'output':completed.stdout},indent=2),encoding='utf-8')
 print(completed.stdout.strip())
+water=out/'test_water_envelope.exe'
+subprocess.run([str(args.cc),'-std=c11','-O2','-Wall','-Wextra','-Werror',
+    '-I',str(root/'include'),str(root/'tests/test_water_envelope.c'),'-lm','-o',str(water)],
+    check=True,env=env)
+subprocess.run([str(water)],check=True,env=env)

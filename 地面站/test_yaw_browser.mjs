@@ -1,0 +1,479 @@
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {forwardFixture} from './test_forward_fixture.mjs';
+const {chromium}=createRequire(import.meta.url)('playwright');
+const url=new URL(process.argv[2]);
+assert.equal(url.hostname,'127.0.0.1');
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,
+  headless:true,args:['--enable-unsafe-swiftshader','--use-angle=swiftshader']});
+try{
+  for(const [name,width,height] of [['desktop',1440,960],['mobile',390,844]]){
+    const page=await browser.newPage({viewport:{width,height}});
+    const errors=[],posts=[];
+    let readback={},parameters,delayRead,stops=0;
+    page.on('pageerror',e=>errors.push(e.message));
+    await page.addInitScript(()=>{
+      window.EventSource=class {
+        constructor(){window.pushMotion=motion=>this.onmessage({data:JSON.stringify({state:{motion,link:{}}})});}
+        close(){}
+      };
+    });
+    const motion={channel:[1,0,4,3],direction:[-1,-1,-1,-1],center_us:[1500,1500,0,1500,1500],
+      trim_us:[0,0,0,0,0],min_us:[0,0,0,0,0],max_us:[4096,4096,4096,4096,4096],
+      pwm_half_span_us:[1000,1000,1000,1000],flap_total_deg:120};
+    const snap={device_id:'mock',boot_id:9,revision:'test',motion,saved:{},
+      imu:{angles_deg:[0,0,0]},eyes:{left_eye:0,rpy_deg:[[0,0,0],[0,0,0]],position_mm:[[0,0,0],[0,0,0]]}};
+    await page.route('**/gcs/api/**',async route=>{
+      const request=route.request(),path=new URL(request.url()).pathname;
+      if(path==='/gcs/api/stop' && request.method()==='POST'){
+        stops++;
+        return route.fulfill({json:{ok:true}});
+      }
+      if(path==='/gcs/api/parameters' && request.method()==='POST' && request.postDataJSON().action==='read'){
+        if(delayRead)await delayRead;
+        return route.fulfill({json:{...parameters,board:{...parameters.board,...readback}}});
+      }
+      if(request.method()==='POST'&&path!=='/gcs/api/view'){
+        const body=request.postDataJSON();posts.push(body);
+        if(path==='/gcs/api/motion'&&body.action==='pool_trial_start')return route.fulfill({json:{accepted:true}});
+        if(path!=='/gcs/api/installation'||!['air_start','air_status'].includes(body.action)){
+          errors.push('unexpected command '+path);return route.abort();
+        }
+        return route.fulfill({json:{active:body.action==='air_start',servo:body.servo,session_id:3,before:1}});
+      }
+      if(path==='/gcs/api/installation')return route.fulfill({json:snap});
+      if(path==='/gcs/api/parameters'){
+        const json=await (await route.fetch()).json();
+        json.board={device_id:'mock',boot_id:9,yaw_controller_id:'heading-recheck-20261218',
+          active:false,pwm_enabled:false,pool_trial_state:'idle',parameter_revision:4,yaw_probe_protocol:'r66_probe_v1',
+          yaw_window_protocol:'r66_window_v1',
+          config:{...json.draft,unified_yaw_recheck:false}};
+        parameters=json;
+        return route.fulfill({json});
+      }
+      return route.continue();
+    });
+    await page.goto(url+'#installation');
+    page.setDefaultTimeout(9000);
+    await page.locator('.air-check summary').click();
+    await page.locator('#air-unloaded').check();
+    await page.waitForFunction(()=>!document.getElementById('air-run').disabled);
+    const canvas=page.locator('#air-model');
+    await page.locator('.air-check').evaluate(e=>e.scrollIntoView({block:'start'}));
+    assert.ok(await canvas.evaluate(el=>el.getBoundingClientRect().top>=document.querySelector('#top').getBoundingClientRect().bottom));
+    const pixels=()=>canvas.evaluate(c=>{
+      const g=c.getContext('webgl2'),a=new Uint8Array(c.width*c.height*4);
+      g.readPixels(0,0,c.width,c.height,g.RGBA,g.UNSIGNED_BYTE,a);
+      let solid=0,checksum=0;
+      for(let i=0;i<a.length;i+=4)if(a[i+3]>240){solid++;checksum=(checksum+i*a[i+1])%1000000007;}
+      return {solid,checksum};
+    });
+    const p1=await pixels();
+    await page.waitForTimeout(520);
+    const p2=await pixels();
+    assert.ok(p1.solid>5000 && p2.solid>5000);assert.notEqual(p1.checksum,p2.checksum);
+    await page.locator('.air-check').screenshot({path:join(tmpdir(),'air-'+name+'.png')});
+    assert.ok(await page.locator('.air-check').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    for(let i=0;i<4;i++){
+      await page.locator('#air-run').click();
+      await page.locator(i===0?'#air-plus':'#air-minus').click();
+    }
+    assert.equal(await page.isDisabled('#air-run'),true);
+    await page.locator('#air-apply').click();
+    assert.deepEqual(await page.locator('[data-key="direction"]').evaluateAll(a=>a.map(e=>Number(e.value))),[1,-1,-1,-1]);
+    assert.deepEqual(posts.filter(b=>b.action==='air_start').map(b=>b.servo),motion.channel);
+    assert.equal(posts.length,8);
+    await page.goto(url+'#motion');
+    await page.locator('.yaw-check:not(.track-check) summary').click();
+    await page.waitForSelector('[data-key=unified_frequency_max_hz]',{state:'attached'});
+    assert.ok(await page.isDisabled('#yc-recovery'));
+    for(const key of ['unified_yaw_recovery','unified_cruise_refine']){
+      const field=page.locator('[data-key='+key+']');
+      assert.equal(await field.isChecked(),false);
+      await field.evaluate(e=>{e.checked=true;e.dispatchEvent(new Event('input'));});
+    }
+    assert.equal(await page.inputValue('#yc-window'),'7');
+    assert.ok(await page.isHidden('#yc-axis') && await page.isHidden('#yc-lock'));
+    await page.check('#yc-fixed');
+    await page.selectOption('#yc-axis','DW');
+    await page.selectOption('#yc-order','2');
+    await page.click('#yc-draft');
+    await page.waitForFunction(()=>document.querySelector('#parameter-status').textContent.includes('固定辨识草稿'));
+    assert.equal(await page.inputValue('[data-key=unified_identification_gait][data-index="3"]'),'-0.02');
+    assert.equal(await page.isChecked('[data-key=depth_hold]'),false);
+    for(const key of ['unified_yaw_recovery','unified_cruise_refine'])
+      assert.equal(await page.isChecked('[data-key='+key+']'),false);
+    const yaw=page.locator('.yaw-check:not(.track-check)');
+    await yaw.evaluate(e=>e.scrollIntoView({block:'start'}));
+    await page.waitForFunction(()=>getComputedStyle(document.getElementById('toast')).opacity==='0');
+    await yaw.screenshot({path:join(tmpdir(),'yaw-'+name+'.png')});
+    assert.ok(await yaw.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    const status=page.locator('#yc-status');
+    await page.evaluate(()=>window.pushMotion({active:true,fresh:true,yaw_response_dps:-12,
+      yaw_eq_prior_enabled:true,yaw_cycle_state:4,yaw_target_dps:-12,yaw_cycle_dps:-.4,
+      yaw_bias_dps:0,yaw_trim_updates:1,forward_fraction:0,yaw_recovery_enabled:true,
+      yaw_recovery_state:2,yaw_lost:true,yaw_losses:3,yaw_capped:true,yaw_limit_n:.064,
+      yaw_recheck_enabled:true,yaw_recheck_state:2,yaw_recheck_step:6,yaw_recheck_drive_dps:-4,
+      cruise_refine_enabled:false,cruise_refined:false}));
+    await status.waitFor();
+    assert.match(await status.locator('strong').innerText(),/失航 · 暂停推进.*失航 3 次.*64.00 mN/);
+    assert.match(await status.innerText(),/响应采集[\s\S]*6 \/ 12 拍.*-4.00/);
+    assert.ok(await status.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await status.screenshot({path:join(tmpdir(),'guard-'+name+'.png')});
+    await page.evaluate(()=>window.pushMotion({active:true,fresh:true,yaw_response_dps:-12,
+      yaw_recovery_enabled:true,yaw_recheck_enabled:true,yaw_lost:true,yaw_recheck_state:5,
+      yaw_recheck_reason:4,yaw_recheck_step:12,yaw_losses:1}));
+    assert.match(await status.innerText(),/本次锁止推进.*未通过.*响应不一致/);
+    await page.evaluate(()=>window.pushMotion({active:true,fresh:true,yaw_response_dps:-12,
+      yaw_recovery_enabled:true,yaw_lost:true,yaw_losses:1}));
+    assert.match(await status.innerText(),/本次锁止推进/);
+    await page.evaluate(()=>window.pushMotion({active:false,fresh:false}));
+    assert.ok(await status.isHidden());
+    await page.locator('.track-check summary').click();
+    await page.locator('.track-check').evaluate(e=>e.scrollIntoView({block:'start'}));
+    assert.ok(await page.locator('.track-check').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    assert.ok(await page.isDisabled('#ft-analyze'));
+    const {log,sheet}=forwardFixture(true);
+    await page.setInputFiles('#ft-log',{name:'mock.jsonl',mimeType:'text/plain',buffer:Buffer.from(log)});
+    await page.waitForFunction(()=>!document.querySelector('#ft-session').disabled);
+    await page.setInputFiles('#ft-track',{name:'mock.json',mimeType:'application/json',
+      buffer:Buffer.from(JSON.stringify(sheet))});
+    await page.click('#ft-analyze');
+    await page.waitForSelector('#ft-output table');
+    assert.match(await page.locator('#ft-output').innerText(),/后退[\s\S]+-0\.200/);
+    assert.match(await page.locator('#ft-output').innerText(),/失航帧[\s\S]+39\.8/);
+    assert.ok(await page.locator('.track-check').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await page.locator('.track-check').evaluate(e=>e.scrollIntoView({block:'start'}));
+    await page.locator('.track-check').screenshot({path:join(tmpdir(),'track-'+name+'.png')});
+    const pending=page.waitForEvent('download');
+    await page.click('#ft-export');
+    const file=await pending;
+    assert.equal(file.suggestedFilename(),'R66-result-7-9.json');
+    const chunks=[];
+    for await(const chunk of await file.createReadStream())chunks.push(chunk);
+    assert.equal(JSON.parse(Buffer.concat(chunks)).levels[0].along_mps,.1);
+    assert.equal(posts.length,8);
+    assert.equal(await page.locator('[data-key=unified_yaw_recheck]').count(),0);
+    const box=page.locator('#pool-recheck');
+    assert.ok(!await box.isChecked());
+    await page.evaluate(()=>{
+      for(const [k,v] of Object.entries({unified_yaw_recovery:true,unified_heading_gate:true,
+          unified_depth_kp:.8,unified_yaw_response_dps:-12,unified_identification_mode:0})){
+        const el=document.querySelector('[data-key='+k+']');
+        if(el.type==='checkbox')el.checked=v;else el.value=String(v);
+      }
+    });
+    const card=page.locator('#pool-trial-1').locator('xpath=ancestor::section[1]');
+    assert.ok(await card.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await box.check();
+    await card.screenshot({path:join(tmpdir(),'recheck-'+name+'.png')});
+    page.once('dialog',d=>d.dismiss());
+    await page.click('#pool-trial-1');
+    assert.ok(!await box.isChecked());assert.equal(posts.length,8);
+    await box.check();
+    page.once('dialog',d=>d.accept());
+    const accepted=page.waitForResponse(r=>r.url().endsWith('/gcs/api/motion'));
+    await page.click('#pool-trial-3');await accepted;
+    assert.ok(!await box.isChecked());
+    assert.equal(posts.at(-1).confirm_yaw_recheck,true);
+    assert.equal(posts.at(-1).config.unified_yaw_recheck,true);
+    const next=page.waitForResponse(r=>r.url().endsWith('/gcs/api/motion'));
+    await page.click('#pool-trial-1');await next;
+    assert.equal(posts.length,10);assert.ok(!('confirm_yaw_recheck' in posts.at(-1)));
+    assert.equal(posts.at(-1).config.unified_yaw_recheck,false);
+    await page.check('#yc-auto');
+    await page.locator('[data-key=unified_frequency_max_hz]').evaluate(e=>{e.value='1.5';});
+    await page.selectOption('#yc-window','5');
+    await page.selectOption('#yc-axis','DW');
+    await page.evaluate(()=>window.pushMotion({fresh:true,active:false,pwm_enabled:false,
+      device_id:'mock',boot_id:9,pool_trial_state:'idle'}));
+    // Resolving an old bare-fin read must not arm the robot after a wrist change.
+    let releaseRead;
+    delayRead=new Promise(done=>{releaseRead=done;});
+    const request=page.waitForRequest(r=>r.url().endsWith('/gcs/api/parameters')&&r.method()==='POST'&&
+      r.postDataJSON().action==='read');
+    const unexpected=d=>{errors.push(d.message());return d.dismiss();};
+    page.on('dialog',unexpected);
+    await page.click('#yc-probe');await request;
+    await page.selectOption('#water-wrist','2');
+    assert.ok(await page.isDisabled('#yc-probe'));
+    await page.selectOption('#water-wrist','');
+    releaseRead();delayRead=null;
+    await page.waitForFunction(()=>!document.querySelector('#yc-probe').dataset.busy);
+    page.off('dialog',unexpected);
+    assert.deepEqual(errors,[]);assert.equal(posts.length,10);
+    page.once('dialog',d=>d.dismiss());
+    await page.click('#yc-probe');
+    await page.waitForFunction(()=>!document.querySelector('#yc-probe').dataset.busy);
+    assert.equal(posts.length,10);
+    page.once('dialog',d=>d.accept());
+    const sent=page.waitForResponse(r=>r.url().endsWith('/gcs/api/motion'));
+    await page.click('#yc-probe');await sent;
+    assert.equal(posts.at(-1).confirm_yaw_probe,'DW');
+    assert.equal(posts.at(-1).trial_id,5);
+    assert.ok(!('confirm_probe_window' in posts.at(-1)));
+    assert.equal(posts.at(-1).config.unified_identification_mode,2);
+    assert.equal(posts.at(-1).config.unified_yaw_response_dps,0);
+    assert.ok(!posts.at(-1).config.forward_force_n&&!posts.at(-1).config.unified_yaw_recheck);
+    await page.evaluate(()=>window.pushMotion({fresh:true,active:true,pwm_enabled:true,heading_valid:true,
+      target_yaw_deg:10,pool_trial_id:5,pool_trial_state:'running',probe_progress:{axis:'DW',step:7}}));
+    assert.match(await page.innerText('#pool-trial-status'),/DW.*7 \/ 19/);
+    assert.equal(await page.innerText('#heading-lock'),'仅观测，无回正');
+    await page.evaluate(()=>window.pushMotion({fresh:true,active:false,pwm_enabled:false,device_id:'mock',
+      boot_id:9,session_id:8,pool_trial_id:5,pool_trial_state:'complete',probe_progress:{axis:'DW',step:19}}));
+    const reading={axis:'DW',state:3,step:19,reason:0,session:8,revision:9,stop_revision:10,current:true,
+      previous_session:7,reverse:false,response_dps:-10,previous_response_dps:-11,paired_response_dps:-10.5,
+      lag_s:.28,bias_dps:1,test_rms:.8,train_rms:.6,min_hz:.94,max_hz:1.02,rest_ms:0};
+    readback={pool_trial_id:5,pool_trial_state:'complete',parameter_revision:10,session_id:8,yaw_probe:reading};
+    await page.click('#yc-read');
+    await page.waitForFunction(()=>document.querySelector('#yc-result').textContent.includes('均值 -10.50'));
+    assert.ok(await page.isDisabled('#yc-use'));
+    await page.check('#yc-verified');
+    await yaw.evaluate(e=>e.scrollIntoView({block:'start'}));
+    await page.waitForFunction(()=>getComputedStyle(document.getElementById('toast')).opacity==='0');
+    await yaw.screenshot({path:join(tmpdir(),'probe-'+name+'.png')});
+    assert.ok(await yaw.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+    readback.boot_id=10;
+    await page.click('#yc-use');
+    await page.waitForFunction(()=>document.querySelector('#yc-use').disabled);
+    assert.equal(await page.inputValue('[data-key=unified_yaw_response_dps]'),'-12');
+    readback.boot_id=9;
+    await page.click('#yc-read');
+    await page.waitForFunction(()=>document.querySelector('#yc-result').textContent.includes('均值 -10.50'));
+    await page.check('#yc-verified');await page.click('#yc-use');
+    await page.waitForFunction(()=>document.querySelector('[data-key=unified_yaw_response_dps]').value==='-10.5');
+    assert.equal(await page.inputValue('[data-key=unified_identification_mode]'),'0');
+    assert.ok(await page.isChecked('[data-key=unified_yaw_autotrim]'));
+    assert.equal(posts.length,11);
+    const metrics={baseline_dps:-1.3,peak_depth_m:.031,peak_tilt_deg:9,peak_speed_mps:.04,mean_hz:.98};
+    for(const [id,cycles,profile,axis] of [[7,6,'neutral_6','EQ'],[6,8,'short_8','DW']]){
+      await page.selectOption('#yc-window',String(id));
+      assert.ok(await page.isDisabled('#yc-use'));
+      assert.equal(await page.isHidden('#yc-lock'),id===7);
+      readback={};
+      let confirmation='';
+      page.once('dialog',d=>{confirmation=d.message();return d.accept();});
+      const start=page.waitForResponse(r=>r.url().endsWith('/gcs/api/motion'));
+      await page.click('#yc-probe');await start;
+      assert.match(confirmation,/最长 12 秒/);
+      assert.match(confirmation,id===7?/零差动，双鳍仍会拍动/:/仅 DW/);
+      const cmd=posts.at(-1);
+      assert.equal(cmd.trial_id,id);
+      assert.equal(cmd.confirm_probe_window,profile);
+      assert.equal(cmd.confirm_yaw_probe,axis);
+      assert.deepEqual(cmd.config.unified_identification_gait,[1,0,0,0,0,0,0,0,45,-30,40,0]);
+      await page.evaluate(({id,axis})=>window.pushMotion({fresh:true,active:true,pwm_enabled:true,
+        pool_trial_id:id,pool_trial_state:'running',probe_progress:{axis,step:2}}),{id,axis});
+      assert.ok((await page.innerText('#pool-trial-status')).includes('2 / '+cycles));
+      assert.equal(await page.innerText('#heading-lock'),'仅观测，无回正');
+      await page.evaluate(({id,axis,cycles})=>window.pushMotion({fresh:true,active:false,pwm_enabled:false,
+        device_id:'mock',boot_id:9,session_id:8,pool_trial_id:id,pool_trial_state:'complete',
+        probe_progress:{axis,step:cycles}}),{id,axis,cycles});
+      const p={...reading,...metrics,axis,cycles,step:cycles,previous_hz:1,prediction_rms:.9};
+      if(id===7)Object.assign(p,{state:6,previous_session:0,response_dps:0,previous_response_dps:0,paired_response_dps:0});
+      readback={pool_trial_id:id,pool_trial_state:'complete',parameter_revision:10,session_id:8,yaw_probe:p};
+      await page.click('#yc-read');
+      await page.waitForFunction(text=>document.querySelector('#yc-result').textContent.includes(text),
+        id===7?'零差动检查通过':'反序预测误差');
+      assert.ok(await page.isDisabled('#yc-use'));
+      if(id===6)await page.check('#yc-verified');
+      await yaw.evaluate(e=>e.scrollIntoView({block:'start'}));
+      await page.waitForFunction(()=>getComputedStyle(document.getElementById('toast')).opacity==='0');
+      assert.ok(await yaw.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      await yaw.screenshot({path:join(tmpdir(),profile+'-'+name+'.png')});
+    }
+    assert.equal(posts.length,13);
+    readback.yaw_probe.prediction_rms=4;
+    await page.click('#yc-use');
+    await page.waitForFunction(()=>document.querySelector('#yc-use').disabled);
+    assert.equal(posts.length,13);
+    await page.selectOption('#yc-axis','EQ');
+    assert.ok(await page.isDisabled('#yc-use'));
+    const clearance='c40b67dbd3814f8aac756f860016c8a9d1be3c967cdca342d050d7d03a40b550';
+    readback={water_protocol:'r66_wrist_k4b',water_clearance_sha256:clearance,water_max_hz:1.5,water_s2_us:0,water_battery_ready:true,pose_valid:true,depth_sensor_valid:true,
+      water_pressure_hz:10,water_pressure_measured_hz:9.96,
+      water_rest_ms:0,pool_trial_id:12,pool_trial_state:'complete',session_id:10,parameter_revision:22,
+      water:{id:12,wrist:2,weight_mn:70,w4_extra_um:520,pressure_hz:10},yaw_probe:{axis:'K',current:true,step:10,cycles:10,lock_ready:true,
+        reason:0,baseline_mask:0,response_dps:10.3,paired_response_dps:10.1,previous_session:9,reverse:true,mean_hz:1.35,peak_depth_m:.019}};
+    await page.evaluate(()=>window.pushMotion({fresh:true,device_id:'mock',boot_id:9,session_id:10,
+      parameter_revision:22,pool_trial_id:12,pool_trial_state:'complete',water_progress:{wrist:2,step:10},pwm_enabled:false}));
+    assert.match(await page.innerText('#water-id'),/组合辨识 · 10 拍/);
+    assert.ok(await page.isDisabled('#water-start'));
+    await page.selectOption('#water-wrist','1');
+    assert.ok(await page.isDisabled('#start') && await page.isDisabled('#yc-probe'));
+    await page.selectOption('#water-id','13');
+    assert.match(await page.innerText('#water-bounds'),/43.75.*47.5.*1.50/);
+    await page.click('#water-start');
+    await page.waitForFunction(()=>!document.querySelector('#water-start').dataset.busy);
+    assert.equal(posts.length,13);
+    await page.selectOption('#water-wrist','2');
+    assert.match(await page.innerText('#water-bounds'),/33.75.*37.5.*1.50.*W4/);
+    for(const val of ['','0','-1','0.681']){
+      await page.fill('#water-extra',val);
+      assert.ok(await page.isDisabled('#water-start'));
+    }
+    await page.fill('#water-extra','0.68');
+    assert.ok(await page.isEnabled('#water-start'));
+    assert.match(await page.innerText('#water-bounds'),/15\.000 mm/);
+    await page.click('#water-start');
+    await page.waitForFunction(()=>!document.querySelector('#water-start').dataset.busy);
+    assert.equal(posts.length,13);
+    await page.selectOption('#water-id','14');
+    assert.equal(await page.inputValue('#water-extra'),'');
+    await page.selectOption('#water-id','13');
+    await page.fill('#water-extra','0.52');
+    readback.water_clearance_sha256='wrong';
+    await page.click('#water-start');
+    await page.waitForFunction(()=>!document.querySelector('#water-start').dataset.busy);
+    assert.equal(posts.length,13);
+    readback.water_clearance_sha256=clearance;
+    for(const [version,count] of [['r66_wrist_k3',10],['r66_wrist_k4',10],['r66_wrist_k4g',10],['r66_wrist_k4t',10],['r66_wrist_k4y',10],['r66_wrist_k4s',10],['r66_wrist_k4r',10],['r66_wrist_k4b',8]]){
+      readback.water_protocol=version;
+      readback.yaw_probe.cycles=readback.yaw_probe.step=count;
+      await page.click('#water-start');
+      await page.waitForFunction(()=>!document.querySelector('#water-start').dataset.busy);
+      assert.equal(posts.length,13);
+      assert.doesNotMatch(await page.innerText('#water-result'),/双轮通过/);
+    }
+    readback.yaw_probe.cycles=readback.yaw_probe.step=10;
+    readback.yaw_probe.reason=11;
+    readback.yaw_probe.baseline_mask=12;
+    await page.click('#water-start');
+    await page.waitForFunction(()=>!document.querySelector('#water-start').dataset.busy);
+    assert.match(await page.innerText('#water-result'),/拒收.*深差 >4 cm.*倾角 >15°/);
+    assert.equal(posts.length,13);
+    readback.yaw_probe.reason=0;
+    readback.yaw_probe.baseline_mask=0;
+    for(const [freq,rate] of [[5,10],[10,7.9],[20,20]]){
+      readback.water_pressure_hz=freq;readback.water_pressure_measured_hz=rate;
+      await page.click('#water-start');
+      await page.waitForFunction(()=>!document.querySelector('#water-start').dataset.busy);
+      if(freq===20)assert.match(await page.innerText('#water-result'),/压力档位已变/);
+      assert.equal(posts.length,13);
+    }
+    readback.water_pressure_hz=10;readback.water_pressure_measured_hz=9.96;
+    readback.parameter_revision=23;
+    await page.click('#water-start');
+    await page.waitForFunction(()=>!document.querySelector('#water-start').dataset.busy);
+    assert.equal(await page.inputValue('#water-extra'),'');
+    assert.equal(posts.length,13);
+    readback.parameter_revision=22;
+    await page.fill('#water-extra','0.52');
+    delayRead=new Promise(done=>{releaseRead=done;});
+    const preflight=page.waitForRequest(r=>r.url().endsWith('/gcs/api/parameters')&&r.method()==='POST'&&
+      r.postDataJSON().action==='read');
+    page.on('dialog',unexpected);
+    await page.click('#water-start');await preflight;
+    const stopReply=page.waitForResponse(r=>r.url().endsWith('/gcs/api/stop'));
+    await page.click('#top #stop');await stopReply;
+    releaseRead();delayRead=null;
+    await page.waitForFunction(()=>!document.querySelector('#water-start').dataset.busy);
+    page.off('dialog',unexpected);
+    assert.deepEqual(errors,[]);assert.equal(posts.length,13);assert.equal(stops,1);
+    assert.equal(await page.inputValue('#water-extra'),'');
+    await page.fill('#water-extra','0.52');
+    assert.ok(await page.isDisabled('#water-export'));
+    await page.click('#water-read');
+    await page.waitForFunction(()=>document.querySelector('#water-result').textContent.includes('双轮通过'));
+    assert.match(await page.innerText('#water-result'),/均频 1.35 Hz.*1.90 cm/);
+    const panel=page.locator('.water-panel');
+    assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await page.waitForFunction(()=>getComputedStyle(document.getElementById('toast')).opacity==='0');
+    await panel.screenshot({path:join(tmpdir(),'water-'+name+'.png')});
+    if(process.env.R66_WATER_FIXTURE_DIR){
+      const wrist=name==='desktop'?1:2;
+      const review=page.locator('.water-review');
+      await review.locator('summary').click();
+      await page.setInputFiles('#wr-log',join(process.env.R66_WATER_FIXTURE_DIR,'W'+wrist+'-synthetic.jsonl'));
+      await page.waitForFunction(()=>!document.querySelector('#wr-session').disabled);
+      assert.match(await page.innerText('#wr-source'),/合成测试.*6 轮.*0 轮异常/);
+      assert.match(await page.innerText('#wr-session'),wrist===1?/收腕/:/展腕/);
+      assert.match(await page.innerText('#wr-metrics'),/双轮锚点/);
+      assert.match(await page.innerText('#wr-metrics'),/首个锁航样本/);
+      assert.match(await page.innerText('#wr-metrics'),/锁航最大频差/);
+      await page.fill('#wr-video','fixture-6');
+      await page.fill('#wr-begin','5');
+      await page.fill('#wr-end','6');
+      await page.check('#wr-free');await page.click('#wr-note');
+      assert.doesNotMatch(await page.innerText('#wr-status'),/未标扰动/);
+      assert.ok(await review.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      await review.evaluate(e=>e.scrollIntoView({block:'start'}));
+      assert.ok(await page.locator('#wr-metrics div').first().evaluate(el=>{
+        const box=el.getBoundingClientRect();
+        return box.top>=document.querySelector('#top').getBoundingClientRect().bottom&&box.bottom<=innerHeight&&
+          el.contains(document.elementFromPoint(box.left+5,box.top+5));
+      }));
+      await review.screenshot({path:join(tmpdir(),'lock-'+name+'.png')});
+      assert.match(await page.innerText('#wr-metrics'),/末 1 s 平均深差/);
+      assert.match(await page.innerText('#wr-metrics'),/日志内更新率/);
+      assert.match(await page.innerText('#wr-metrics'),/最大采样间隔/);
+      for(const label of ['末段上调余量','末段下调余量','末段深度趋势','末段配平贴限'])
+        assert.ok((await page.innerText('#wr-metrics')).includes(label));
+      if(wrist===2)assert.match(await page.innerText('#wr-metrics'),/0\.520 mm/);
+      await page.selectOption('#wr-session','2');
+      assert.ok(await page.isHidden('#wr-begin'));
+      assert.match(await page.innerText('#wr-status'),/未标扰动/);
+      await page.fill('#wr-video','fixture-2');
+      await page.fill('#wr-end','6');
+      await page.check('#wr-free');await page.click('#wr-note');
+      assert.match(await page.innerText('#wr-status'),wrist===1?/回稳 0\.40/:/回稳 0\.34/);
+      await page.selectOption('#wr-session','3');
+      assert.match(await page.innerText('#wr-status'),/待核位移/);
+      assert.ok(!await page.isChecked('#wr-free')&&await page.isHidden('#wr-end'));
+      for(const [key,value] of Object.entries({video:'fixture-3',along:'11',drift:'5',error:'1'}))
+        await page.fill('#wr-'+key,value);
+      await page.check('#wr-match');await page.check('#wr-free');await page.click('#wr-note');
+      assert.match(await page.innerText('#wr-status'),/前进.*6\.0 cm/);
+      assert.ok(await review.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      await review.evaluate(e=>e.scrollIntoView({block:'start'}));
+      assert.ok(await review.evaluate(el=>el.getBoundingClientRect().top>=document.querySelector('#top').getBoundingClientRect().bottom));
+      await review.screenshot({path:join(tmpdir(),'review-'+name+'.png')});
+      const pendingReview=page.waitForEvent('download');
+      await page.click('#wr-export');
+      const download=await pendingReview,parts=[];
+      for await(const chunk of await download.createReadStream())parts.push(chunk);
+      const report=JSON.parse(Buffer.concat(parts));
+      assert.equal(report.protocol,'r66_wrist_k4b');
+      assert.ok(report.runs.every(r=>r.support&&!r.support.engaged&&Number.isFinite(r.support.depth_slope_cm_s)));
+      assert.equal(report.runs[4].pressure_hz,wrist===1?10:50);
+      assert.equal(report.runs[4].depth_trace.pressure.hz,report.runs[4].pressure_hz);
+      assert.equal(report.runs[4].probe.cycles,10);
+      assert.equal(report.runs[1].evidence.video,'fixture-2');
+      assert.equal(report.runs[2].evidence.net_cm,6);
+      assert.equal(report.runs[5].evidence.begin_s,5);
+      assert.ok(report.fixture&&report.runs.every(r=>r.wrist===wrist));
+      await page.fill('#wr-drift','');
+      assert.match(await page.innerText('#wr-status'),/待核位移/);
+      await page.setInputFiles('#wr-log',{name:'wrong.jsonl',mimeType:'text/plain',buffer:Buffer.from('{}')});
+      await page.waitForFunction(()=>document.querySelector('#wr-source').textContent.includes('不匹配'));
+      assert.ok(await page.isDisabled('#wr-export')&&await page.isHidden('#wr-video'));
+      await review.locator('summary').click();
+      assert.equal(posts.length,13);
+    }
+    let waterQuestion='';
+    page.once('dialog',d=>{waterQuestion=d.message();return d.dismiss();});
+    await page.click('#water-start');
+    await page.waitForFunction(()=>!document.querySelector('#water-start').dataset.busy);
+    assert.match(waterQuestion,/展腕.*定深锁航[\s\S]*带载膜面上拱[\s\S]*S2 无脉冲/);
+    assert.match(waterQuestion,/超过 30°[\s\S]*跟踪误差 ≤5° 和启停、反转净空/);
+    assert.equal(posts.length,13);
+    readback.water_s2_us=1500;
+    page.once('dialog',d=>{waterQuestion=d.message();return d.accept();});
+    const lock=page.waitForResponse(r=>r.url().endsWith('/gcs/api/motion'));
+    await page.click('#water-start');await lock;
+    assert.match(waterQuestion,/实测额外侵入含误差上界 0.52 mm[\s\S]*S2 标定中位 1500/);
+    assert.equal(await page.inputValue('#water-extra'),'');
+    assert.deepEqual(posts.at(-1),{action:'pool_trial_start',trial_id:13,weight_mn:70,
+      device_id:'mock',boot_id:9,parameter_revision:22,prior_session:10,confirm_water:'r66_wrist_k4b',wrist:2,w4_extra_mm:.52,clearance_checked:true,clearance_sha256:clearance});
+    await page.evaluate(()=>window.pushMotion({fresh:true,active:true,device_id:'mock',boot_id:9,session_id:11,
+      parameter_revision:23,pool_trial_id:13,pool_trial_state:'running',water_progress:{wrist:2,step:0},pwm_enabled:true}));
+    assert.ok(await page.isDisabled('#water-wrist') && await page.isDisabled('#water-start'));
+    assert.ok(await page.isEnabled('#water-stop'));
+    assert.match(await page.innerText('#unified-amplitudes'),/33.75°.*40°/);
+    assert.deepEqual(errors,[]);
+    console.log(name,JSON.stringify({p1,p2,actions:posts.length}));
+    await page.close();
+  }
+}finally{await browser.close();}

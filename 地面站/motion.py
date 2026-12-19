@@ -9,11 +9,53 @@ NUMERIC_FIELDS = ('frequency_hz frequency_slew_hz_s amplitude_us twist_us bias_u
                   'slew_us_s ramp_s duration_s').split()
 
 
-from parameter_contract import defaults, validate
+from parameter_contract import defaults, validate, RECOVERY_FIELDS
 from installation import preserve_hardware
 
 
 SYMMETRIC_CALIBRATION_FIELDS = ('pwm_half_span_us', 'flap_total_deg')
+RECOVERY_ID = 'heading-recovery-20261218'
+RECHECK_ID = 'heading-recheck-20261218'
+PROBE_ID = 'r66_probe_v1'
+WINDOW_ID = 'r66_window_v1'
+WATER_ID = 'r66_wrist_k4b'
+WATER_CLEARANCE = 'c40b67dbd3814f8aac756f860016c8a9d1be3c967cdca342d050d7d03a40b550'
+# W4: round the smaller continuous lower bound down before reserving 15 mm.
+W4_EXTRA_MM = 0.68
+WINDOWS = {6:'short_8',7:'neutral_6'}
+
+
+def check_probe(body, config):
+    profile=WINDOWS.get(body['trial_id'])
+    if (profile and body.get('confirm_probe_window')!=profile) or (not profile and 'confirm_probe_window' in body):
+        raise ValueError('辨识窗口与本次确认不一致')
+    axis=body.get('confirm_yaw_probe')
+    if (axis not in ('EQ','DW') or 'confirm_yaw_recheck' in body or 'forward_force_demands_n' in body
+            or config['unified_yaw_disable_eq']!=(axis!='EQ') or config['unified_yaw_disable_dw']!=(axis!='DW')
+            or not all(config[k] for k in ('autonomous','stabilize','depth_hold','unified_bench_frame'))
+            or any(config[k] for k in ('inertial_assist','unified_adaptation','unified_heading_gate',
+                'unified_yaw_response_dps','unified_yaw_autotrim','unified_yaw_recovery','unified_cruise_refine',
+                'unified_yaw_recheck','forward_force_n','yaw_rate_dps'))
+            or config['controller_id']!=3 or config['gait_mode']!=1 or config['unified_depth_kp']<=0
+            or not 1<=config['unified_frequency_max_hz']<=1.5 or config['unified_identification_mode']!=2
+            or config['unified_identification_gait']!=[1,0,0,0,0,0,0,0,45,-30,40,0]):
+        raise ValueError('自动辨识需要单通道确认、定深中性步态、零推进和关闭其他反馈')
+
+
+def recovery_wire_config(config, current):
+    wire = dict(config)
+    for key in RECOVERY_FIELDS:
+        if config[key] and (current.get('yaw_controller_id') not in (RECOVERY_ID,RECHECK_ID) or
+                            not all(type(current['config'].get(k)) is bool for k in RECOVERY_FIELDS)):
+            raise RuntimeError('失航保护和直行寻优需要匹配 1.2.9 或更新兼容主板，未发送')
+        if key not in current['config']:
+            del wire[key]
+    if wire.get('unified_yaw_recheck') and (current.get('yaw_controller_id')!=RECHECK_ID or
+            current['config'].get('unified_yaw_recheck') is not False):
+        raise RuntimeError('主动复核需要空闲的 1.2.10 或更新兼容主板，未发送')
+    if 'unified_yaw_recheck' not in current['config']:
+        wire.pop('unified_yaw_recheck',None)
+    return wire
 
 
 def motion_wire_config(config, current):
@@ -21,8 +63,17 @@ def motion_wire_config(config, current):
     reported = current.get('config')
     if not isinstance(reported, dict):
         raise RuntimeError('主板未回读运动配置，请重新读取后再开始')
-    wire = preserve_hardware(config, reported)
+    wire = recovery_wire_config(preserve_hardware(config, reported),current)
     baseline = defaults()
+    for key in ('unified_yaw_disable_eq','unified_yaw_disable_dw','unified_yaw_response_dps',
+                'unified_yaw_autotrim','unified_bench_frame','unified_heading_gate',
+                'unified_identification_mode','unified_identification_gait'):
+        if key not in reported:
+            if wire[key] != baseline[key]:
+                raise RuntimeError('主板不支持 '+key+'，未发送动作')
+            del wire[key]
+    if config['unified_bench_frame'] and current.get('yaw_controller_id') not in ('heading-cycle-20261218',RECOVERY_ID,RECHECK_ID):
+        raise RuntimeError('R66 独立辨识和闭环需要匹配 1.2.8、1.2.9、1.2.10 或 1.2.11 主板，未发送动作')
     for key in SYMMETRIC_CALIBRATION_FIELDS:
         if key not in reported:
             if config[key] != baseline[key]:
@@ -40,6 +91,7 @@ class MotionLink:
         saved = app.workspace.store.load('motion', defaults())
         if isinstance(saved,dict):
             saved.pop('mount_deg',None) # Installation belongs to board NVS, never to a trial.
+            saved.pop('unified_yaw_recheck',None)
         # Add new schema defaults without changing existing channels/calibration.
         if isinstance(saved,dict) and not (set(saved)-set(defaults())):
             saved={**defaults(),**saved}
@@ -137,6 +189,58 @@ class MotionLink:
         self.accept(current, monitor)
         return current
 
+    def water_request(self, body, monitor):
+        a=self.app
+        required={'device_id','boot_id','parameter_revision','prior_session','weight_mn',
+                  'confirm_water','action','trial_id','wrist','clearance_checked','clearance_sha256'}
+        extra_um=None
+        if body.get('wrist')==2:
+            required.add('w4_extra_mm')
+            extra=body.get('w4_extra_mm')
+            if type(extra) not in (int,float) or not 0<extra<=W4_EXTRA_MM:
+                raise ValueError('展腕需核实含测量误差的额外侵入上界，未知或超出 0.68 mm 不布置')
+            # The wire format is integral micrometres. Never round an upper bound down.
+            extra_um=math.ceil(extra*1000)
+        if (set(body)!=required or body['confirm_water']!=WATER_ID or body['clearance_sha256']!=WATER_CLEARANCE
+                or any(type(body[k]) is not int for k in ('boot_id','parameter_revision','prior_session','weight_mn','wrist'))
+                or body['wrist'] not in (1,2) or body['clearance_checked'] is not True
+                or not 60<=body['weight_mn']<=95):
+            raise ValueError('组合试验只接受本次确认的装配和负载先验')
+        a.busy()
+        current=a.transport(monitor.url,'/api/motion',timeout=1.5)
+        if (current.get('water_protocol')!=WATER_ID or current.get('device_id')!=a.device_id
+                or current.get('water_clearance_sha256')!=WATER_CLEARANCE
+                or current.get('water_max_hz')!=1.5
+                or any(body[k]!=current.get(k) for k in ('device_id','boot_id','parameter_revision'))
+                or body['prior_session']!=current.get('session_id') or current.get('water_rest_ms')!=0
+                or current.get('pool_trial_state') not in ('idle','complete','cancelled','failed')
+                or current.get('pwm_enabled') is not False or current.get('active') is not False
+                or current.get('water_battery_ready') is not True or current.get('depth_sensor_valid') is not True
+                or current.get('pose_valid') is not True):
+            raise RuntimeError('主板、参数或会话已变，或电池、保护、深度、姿态、停机静置未就绪')
+        measured=current.get('water_pressure_measured_hz')
+        if (current.get('water_pressure_hz') not in (10,20,50) or type(measured) not in (int,float)
+                or not math.isfinite(measured) or measured<8):
+            raise RuntimeError('双腕态池试需要压力档位 10、20 或 50 Hz，实测至少 8 Hz')
+        if body['trial_id']==13:
+            p=current.get('yaw_probe') or {}
+            if (current.get('pool_trial_state')!='complete' or current.get('pool_trial_id')!=12
+                    or p.get('axis')!='K' or p.get('current') is not True or p.get('lock_ready') is not True
+                    or type(p.get('baseline_mask')) is not int or p['baseline_mask']!=0 or p.get('reason')!=0
+                    or p.get('cycles')!=10 or p.get('step')!=10
+                    or p.get('session')!=body['prior_session'] or p.get('stop_revision')!=body['parameter_revision']
+                    or p.get('previous_session')!=p['session']-1 or not 6<=p.get('paired_response_dps',0)<=60
+                    or (current.get('water') or {}).get('wrist')!=body['wrist']
+                    or (current.get('water') or {}).get('weight_mn')!=body['weight_mn']
+                    or (current.get('water') or {}).get('pressure_hz')!=current['water_pressure_hz']
+                    or (current.get('water') or {}).get('w4_extra_um')!=extra_um):
+                raise RuntimeError('需要同腕态、同净空上界、同负载先验、同压力档位的两轮有效 K 辨识，未启动锁航')
+        self.accept(current,monitor)
+        wire={k:v for k,v in body.items() if k!='w4_extra_mm'}
+        if extra_um is not None:
+            wire['w4_extra_um']=extra_um
+        return wire
+
     def command(self, body):
         a = self.app
         action = body.get('action')
@@ -145,12 +249,40 @@ class MotionLink:
         if a.source != 'live':
             raise RuntimeError('请先连接主板；离线预演不会发送运动命令')
         monitor = a.server.monitor
-        if action in ('start', 'pool_trial_start'):
-            a.yield_manual_for_takeover()
+        probe = action=='pool_trial_start' and type(body.get('trial_id')) is int and body['trial_id'] in (5,6,7)
+        water = action=='pool_trial_start' and type(body.get('trial_id')) is int and body['trial_id'] in (10,11,12,13,14)
+        if {'confirm_water','wrist','clearance_checked','clearance_sha256','w4_extra_mm','w4_extra_um'} & body.keys() and not water and action not in ('stop','pool_trial_stop'):
+            raise ValueError('组合试验不兼容其他运动命令')
+        if (('confirm_yaw_probe' in body or 'confirm_probe_window' in body) and not probe
+                and action not in ('stop','pool_trial_stop')):
+            raise ValueError('自动辨识确认仅限池试 5、6、7')
+        if water:
+            payload=self.water_request(body,monitor)
+        elif action in ('start', 'pool_trial_start'):
+            confirm = (action=='pool_trial_start' and type(body.get('trial_id')) is int
+                       and body['trial_id'] in (1,3) and body.get('confirm_yaw_recheck') is True)
+            config = validate(body.get('config'),allow_recheck=confirm)
+            if probe:
+                check_probe(body,config)
+            if 'confirm_yaw_recheck' in body and not config['unified_yaw_recheck']:
+                raise ValueError('主动复核确认与本次配置不一致')
+            if not probe:a.yield_manual_for_takeover()
             a.busy()
-            config = validate(body.get('config'))
             # Fresh identity/boot binding; do not replace a stale client's boot ID.
-            current = self.command_state(monitor, need_config=True)
+            if probe:
+                current=a.transport(monitor.url,'/api/motion',timeout=1.5)
+                self.accept(current,monitor)
+                if body['trial_id'] in WINDOWS and current.get('yaw_window_protocol')!=WINDOW_ID:
+                    raise RuntimeError('短窗或零差动检查需要匹配 1.2.12 主板，未发送')
+                if (current.get('yaw_probe_protocol')!=PROBE_ID or current.get('yaw_controller_id')!=RECHECK_ID
+                        or current.get('active') is not False or current.get('pwm_enabled') is not False
+                        or current.get('pool_trial_state') not in ('idle','complete','cancelled','failed')
+                        or body.get('device_id')!=a.device_id or type(body.get('parameter_revision')) is not int
+                        or body['parameter_revision']!=current.get('parameter_revision')
+                        or (current.get('yaw_probe') or {}).get('rest_ms',0)>0):
+                    raise RuntimeError('需要同一台空闲的 1.2.11 或更新兼容主板、当前参数修订及停机后至少 10 秒静置')
+            else:
+                current = self.command_state(monitor, need_config=True)
             if type(body.get('boot_id')) is not int or body['boot_id'] != current.get('boot_id'):
                 raise RuntimeError('主板已重启或状态过期，请刷新后重新开始')
             legacy=set('stabilize autonomous inertial_assist frequency_hz amplitude_us twist_us bias_us yaw_rate_dps kp_roll kd_roll kp_pitch kd_pitch kp_yaw kd_yaw kz_position kz_velocity kz_accel target_roll_deg target_pitch_deg frequency_slew_hz_s slew_us_s ramp_s duration_s channel direction center_us'.split())
@@ -173,8 +305,8 @@ class MotionLink:
             payload.update(config=wire)
             if action == 'pool_trial_start':
                 trial_id=body.get('trial_id')
-                if type(trial_id) is not int or trial_id not in (1, 2, 3, 4):
-                    raise ValueError('池试编号必须为 1、2、3 或 4')
+                if type(trial_id) is not int or not 1<=trial_id<=7:
+                    raise ValueError('池试编号必须为 1 至 7')
                 if not config['stabilize'] or not config['depth_hold'] or not config['autonomous']:
                     raise ValueError('池试要求启用姿态稳定、深度保持和板载自主运行')
                 if config['controller_id']!=3 and abs(config['depth_kp_us_per_m']) < 1e-3:
@@ -182,6 +314,9 @@ class MotionLink:
                 config['yaw_rate_dps']=0.0
                 payload['config']['yaw_rate_dps']=0.0
                 payload['trial_id']=trial_id
+                if confirm:payload['confirm_yaw_recheck']=True
+                if probe:payload['confirm_yaw_probe']=body['confirm_yaw_probe']
+                if trial_id in WINDOWS:payload['confirm_probe_window']=body['confirm_probe_window']
                 if trial_id==3:
                     forces=body.get('forward_force_demands_n')
                     if (not isinstance(forces,list) or len(forces)!=2 or
@@ -227,7 +362,7 @@ class MotionLink:
                 raise RuntimeError('主板尚未确认全部 PWM 停止')
             result = {**result, 'motion_state_pending': True}
         if action in ('start','pool_trial_start'):
-            self.save(config)
+            if not probe and not water:self.save({**config,'unified_yaw_recheck':False})
             a.workspace.event('板载池试启动命令已完成' if action=='pool_trial_start' else '板载运动启动命令已完成',
                               detail='20 s 放置后捕获深度并执行；任务在主板上运行')
         elif action == 'stop':

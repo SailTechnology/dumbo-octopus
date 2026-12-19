@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from control_client import ControlClient
 from control_catalog import operation
 from pool_download import decode_binary_page
+from movement_wire import decode_page as decode_motion_page
 
 
 class BoardHTTPError(RuntimeError):
@@ -76,6 +77,9 @@ class BoardLink:
                 elif (response.status == 200 and endpoint.startswith('/api/pool-sample?') and
                         response.getheader('Content-Type', '').startswith('application/octet-stream')):
                     data = decode_binary_page(body, response.getheader('X-Pool-Page'))
+                elif (response.status == 200 and endpoint.startswith('/api/movement-log?') and
+                        response.getheader('Content-Type','').startswith('application/octet-stream')):
+                    data = decode_motion_page(body, response.getheader('X-Motion-Page'))
                 else:
                     data = json.loads(body)
             except ValueError:
@@ -127,6 +131,8 @@ class BoardLink:
 
 
 class DeviceTransport:
+    movement_binary=True
+
     def __init__(self, fallback):
         self.fallback=fallback;self.link=None;self.command_client=None
 

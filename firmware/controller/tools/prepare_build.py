@@ -1,6 +1,7 @@
 """Stage repository sources in a real ASCII directory for Windows ESP tools."""
 import json
 import hashlib
+import re
 from pathlib import Path
 import shutil
 import sys
@@ -8,7 +9,11 @@ import sys
 sys.stdout.reconfigure(encoding="utf-8")
 source = Path(__file__).resolve().parents[1]
 stage = Path(sys.argv[1]).absolute()
-assert stage == Path("H:/Temp/Codex/dumbo-controller-bench/source")
+build_root = Path("H:/Temp/Codex/dumbo-controller-bench")
+relative = stage.relative_to(build_root)
+assert relative.name == "source" and len(relative.parts) in (1, 2)
+if len(relative.parts) == 2:
+    assert re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,47}", relative.parts[0])
 assert stage.resolve() == stage, "Build directory must be a real directory, not a junction"
 marker = stage / ".dumbo-build-source.json"
 previous = json.loads(marker.read_text(encoding="utf-8")) if marker.exists() else {}

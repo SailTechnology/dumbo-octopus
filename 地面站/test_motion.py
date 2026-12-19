@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from core import Workspace
-from motion import MotionLink, defaults, validate
+from motion import MotionLink, defaults, validate, motion_wire_config
 
 
 class MotionTests(unittest.TestCase):
@@ -26,6 +26,112 @@ class MotionTests(unittest.TestCase):
         self.link=MotionLink(self.app)
 
     def tearDown(self):self.tmp.cleanup()
+
+    def test_recovery_requires_signed_response_and_matching_firmware(self):
+        current=self.reply
+        current['yaw_controller_id']='heading-cycle-20261218'
+        c=defaults()
+        c.update(controller_id=3,stabilize=True,depth_hold=True,unified_bench_frame=True,
+                 unified_heading_gate=True,unified_yaw_response_dps=-12,unified_yaw_disable_dw=True)
+        for key in ('unified_yaw_recovery','unified_cruise_refine','unified_yaw_recheck'):
+            current['config'].pop(key)
+        self.assertNotIn('unified_yaw_recovery',motion_wire_config(validate(c),current))
+        with self.assertRaises(ValueError):validate(dict(c,unified_cruise_refine=True))
+        c['unified_yaw_recovery']=True
+        with self.assertRaises(ValueError):validate(dict(c,unified_yaw_response_dps=0))
+        with self.assertRaises(ValueError):validate(dict(c,yaw_rate_dps=2))
+        with self.assertRaisesRegex(RuntimeError,'1.2.9'):motion_wire_config(validate(c),current)
+        current['config']=defaults()
+        with self.assertRaisesRegex(RuntimeError,'1.2.9'):motion_wire_config(validate(c),current)
+        current['yaw_controller_id']='heading-recovery-20261218'
+        c['unified_cruise_refine']=True
+        self.assertTrue(motion_wire_config(validate(c),current)['unified_cruise_refine'])
+
+    def test_probe_requires_same_idle_board_axis_and_no_saved_override(self):
+        self.app.source='live'
+        self.reply.update(parameter_schema=1,heading_hold_available=True,parameter_revision=11,
+                          pool_trial_state='idle',yaw_controller_id='heading-recheck-20261218')
+        c=defaults()
+        c.update(controller_id=3,gait_mode=1,stabilize=True,autonomous=True,depth_hold=True,
+                 inertial_assist=False,unified_yaw_disable_dw=True,unified_yaw_disable_eq=False,
+                 unified_yaw_response_dps=0,unified_bench_frame=True,unified_heading_gate=False,
+                 unified_adaptation=False,forward_force_n=0,yaw_rate_dps=0,
+                 unified_identification_mode=2,unified_depth_kp=.8,unified_frequency_max_hz=1.5,
+                 unified_identification_gait=[1,0,0,0,0,0,0,0,45,-30,40,0])
+        body=dict(action='pool_trial_start',trial_id=5,device_id='test',parameter_revision=11,boot_id=31,
+                  config=c,confirm_yaw_probe='EQ')
+        with self.assertRaisesRegex(RuntimeError,'1.2.11'):self.link.command(body)
+        self.reply['yaw_probe_protocol']='r66_probe_v1'
+        for bad in (dict(action='start'),dict(trial_id=1),dict(trial_id=5.0),dict(confirm_yaw_probe=True),
+                    dict(confirm_yaw_probe='DW'),dict(confirm_yaw_recheck=True),dict(parameter_revision=9),
+                    dict(device_id='other'),dict(forward_force_demands_n=[.12,.27]),
+                    dict(config=dict(c,forward_force_n=.12)),dict(config=dict(c,unified_frequency_max_hz=1.6)),
+                    dict(config=dict(c,unified_identification_gait=[1,0,0,0,0,1,0,0,45,-30,40,0]))):
+            with self.assertRaises((ValueError,RuntimeError)):self.link.command({**body,**bad})
+        self.reply.update(yaw_probe=dict(rest_ms=1))
+        with self.assertRaises(RuntimeError):self.link.command(body)
+        self.reply.update(yaw_probe=dict(rest_ms=0))
+        self.assertTrue(all(payload is None for _,payload in self.calls))
+        before=copy.deepcopy(self.link.draft)
+        self.link.command(body)
+        self.assertEqual(self.calls[-1][1]['confirm_yaw_probe'],'EQ')
+        self.assertEqual(self.link.draft,before)
+        self.assertEqual(MotionLink(self.app).draft,before)
+        self.assertNotIn('confirm_probe_window',self.calls[-1][1])
+        for trial,profile in ((6,'short_8'),(7,'neutral_6')):
+            self.calls.clear()
+            cmd=dict(body,trial_id=trial,confirm_probe_window=profile)
+            self.reply.pop('yaw_window_protocol',None)
+            with self.assertRaisesRegex(RuntimeError,'1.2.12'):self.link.command(cmd)
+            self.reply['yaw_window_protocol']='r66_window_v1'
+            for bad in (dict(body,trial_id=trial),dict(cmd,trial_id=5),dict(cmd,trial_id=13-trial),
+                        dict(cmd,confirm_probe_window=True),dict(cmd,confirm_yaw_probe='DW')):
+                with self.assertRaises(ValueError):self.link.command(bad)
+            self.assertTrue(all(payload is None for _,payload in self.calls))
+            self.link.command(cmd)
+            sent=self.calls[-1][1]
+            self.assertEqual((sent['trial_id'],sent['confirm_probe_window']),(trial,profile))
+            self.assertEqual(sent['config']['unified_identification_gait'],c['unified_identification_gait'])
+            self.assertEqual(MotionLink(self.app).draft,before)
+
+    def test_recheck_is_confirmed_once_and_never_armed_by_legacy_config(self):
+        self.app.source='live'
+        self.reply.update(parameter_schema=1,heading_hold_available=True,
+                          yaw_controller_id='heading-recovery-20261218')
+        self.reply['config'].pop('unified_yaw_recheck')
+        c=dict(defaults(),controller_id=3,stabilize=True,autonomous=True,depth_hold=True,
+               unified_bench_frame=True,unified_heading_gate=True,unified_depth_kp=.8,
+               unified_yaw_response_dps=-12,unified_yaw_disable_dw=True,unified_yaw_recovery=True)
+        wire=motion_wire_config(validate(c),self.reply)
+        self.assertTrue(wire['unified_yaw_recovery'])
+        self.assertNotIn('unified_yaw_recheck',wire)
+        c.update(unified_yaw_recheck=True)
+        body=dict(action='pool_trial_start',trial_id=1,boot_id=31,config=c,confirm_yaw_recheck=True)
+        with self.assertRaisesRegex(ValueError,'单次确认'):self.link.save(c)
+        for change in (dict(action='start'),dict(trial_id=2),dict(trial_id=4),dict(trial_id=True),
+                       dict(confirm_yaw_recheck=1),dict(confirm_yaw_recheck=False),
+                       dict(config=dict(c,unified_yaw_response_dps=-5)),
+                       dict(config=dict(c,unified_yaw_recovery=False)),
+                       dict(config=dict(c,unified_depth_kp=0))):
+            with self.assertRaises(ValueError):self.link.command({**body,**change})
+        self.assertFalse(self.calls)
+        with self.assertRaisesRegex(RuntimeError,'1.2.10'):self.link.command(body)
+        self.reply['yaw_controller_id']='heading-recheck-20261218'
+        with self.assertRaisesRegex(RuntimeError,'1.2.10'):self.link.command(body)
+        for value in (True,0,None):
+            self.reply['config']['unified_yaw_recheck']=value
+            with self.assertRaisesRegex(RuntimeError,'1.2.10'):self.link.command(body)
+        self.assertTrue(all(payload is None for _,payload in self.calls))
+        self.reply['config']['unified_yaw_recheck']=False
+        for i in (1,3):
+            self.link.command(dict(body,trial_id=i,forward_force_demands_n=[.12,.27]))
+            wire=self.calls[-1][1]
+            self.assertIs(wire['confirm_yaw_recheck'],True)
+            self.assertIs(wire['config']['unified_yaw_recheck'],True)
+            self.assertIs(MotionLink(self.app).draft['unified_yaw_recheck'],False)
+        self.link.command(dict(action='start',boot_id=31,config=self.link.draft))
+        self.assertNotIn('confirm_yaw_recheck',self.calls[-1][1])
+        self.assertIs(self.calls[-1][1]['config']['unified_yaw_recheck'],False)
 
     def test_old_board_defaults_omit_only_unsupported_fields(self):
         self.app.source='live';self.reply['parameter_schema']=1

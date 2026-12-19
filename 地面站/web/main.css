@@ -2,3 +2,36 @@
 
 button.danger:hover, button.danger:focus-visible { background:#8f1723; color:#fff; border-color:#8f1723; }
 .led-dot{display:inline-block;width:12px;height:12px;border:1px solid #fff;border-radius:50%;vertical-align:middle}
+.water-panel{border-block:1px solid #adc7ca;padding:4px 0;margin-bottom:16px;overflow-wrap:anywhere}
+.water-panel .actions{gap:10px 12px}
+.water-panel h2{margin:0 auto 6px 0}
+.water-panel p{margin:6px 0;font-variant-numeric:tabular-nums}
+.water-panel p:empty{display:none}
+#water-bounds{color:#415863;font-size:14px}
+.water-panel select{max-width:100%;min-width:0}
+#water-live{font-weight:600;color:#11605d}
+.water-panel [hidden]{display:none}
+.water-review{border-top:1px solid #c5d8da;margin-top:10px;padding:8px 0;scroll-margin-top:146px}
+.water-review summary{cursor:pointer;color:#235464;font-weight:600}
+.water-review .review-line,#wr-distance:not([hidden]){display:flex;align-items:end;gap:10px 16px;flex-wrap:wrap}
+.water-review .review-line{margin-top:10px}
+.water-review label:has(input[type=checkbox]){display:flex;flex-direction:row;align-items:center;gap:6px;min-height:36px}
+.water-review label{max-width:100%;min-width:0}
+.water-review input,.water-review select{max-width:100%;min-width:0}
+.water-review input[type=number]{width:125px}
+#wr-status{font-weight:600;color:#11605d}
+#wr-status.review-alert,#wr-interruptions{color:#a3312a}
+#wr-source{color:#415863;font-size:13px}
+#wr-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:12px;line-height:1.45}
+#wr-metrics:empty{display:none}
+#wr-metrics dt{font-size:13px;color:#415863}
+#wr-metrics dd{font-size:16px;margin:0;font-weight:600;font-variant-numeric:tabular-nums}
+@media(max-width:620px){
+ .water-panel h2{width:100%;margin-bottom:0}
+ .water-panel .actions{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr)}
+ .water-panel h2{grid-column:1/-1}
+ .water-panel label,.water-panel button{min-width:0}
+ .water-panel input[type=number]{width:100%}
+ .water-panel .actions label:first-of-type,#water-gap{grid-column:1/-1}
+ .water-panel select{width:100%}
+}
