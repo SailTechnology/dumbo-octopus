@@ -58,6 +58,7 @@ typedef struct {
     bool depth_control_enabled;
     yaw_probe_result_t yaw_probe;
     water_result_t water;
+    water_plan_t pending;
     unsigned water_pressure_hz;
     uint64_t rest_until_ms;
 } servo_pool_trial_snapshot_t;
@@ -73,7 +74,7 @@ esp_err_t servo_test_command(bool enable, unsigned int pulse_us, unsigned int le
 esp_err_t servo_test_command_channel(unsigned int index, bool enable, unsigned int pulse_us, unsigned int lease_ms);
 esp_err_t servo_test_set_channel(unsigned int index, unsigned int pulse_us);
 esp_err_t servo_parameters_apply_save(const motion_config_t *config, uint32_t revision);
-void servo_test_stop(const char *reason);
+esp_err_t servo_test_stop(const char *reason);
 void servo_test_lock_out(bool locked);
 void servo_test_get(servo_test_snapshot_t *snapshot);
 void servo_group_get(servo_group_snapshot_t *snapshot);
@@ -90,6 +91,8 @@ esp_err_t servo_motion_start(const motion_config_t *config);
 esp_err_t servo_pool_trial_start(uint8_t trial_id, const motion_config_t *config,
                                  const float forward_force_n[POOL_TRIAL_FORWARD_LEVELS]);
 void servo_pool_trial_get(servo_pool_trial_snapshot_t *snapshot);
+esp_err_t servo_water_upload(const water_plan_t *plan);
+esp_err_t servo_water_launch(uint32_t plan_id,uint32_t revision,uint32_t session);
 esp_err_t servo_water_task_start(unsigned id,unsigned wrist,unsigned weight_mn,unsigned w4_extra_um,
                                  uint32_t revision,uint32_t session,const water_task_t *task);
 esp_err_t servo_water_start(unsigned id,unsigned wrist,unsigned weight_mn,unsigned w4_extra_um,

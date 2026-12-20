@@ -131,7 +131,9 @@ static esp_err_t telemetry_get(httpd_req_t *req)
         F(motion.body_rate_dps[0]),F(motion.body_rate_dps[1]),F(motion.body_rate_dps[2]),F(nav.temperature_c),nav.state?nav.state:"starting",
         yes(control.pwm_enabled),servo.pwm_frequency_hz,servo.servo,group.pulse_us[0],group.pulse_us[1],group.pulse_us[2],group.pulse_us[3],group.pulse_us[4],servo.reason?servo.reason:"idle",
         yes(motion.active),motion.session_id,motion.active&&now>=motion.started_ms?now-motion.started_ms:0,
-        F(motion.current_frequency_hz),F(motion.config.frequency_hz),F(motion.phase_rad),yes(motion.saturated),motion.reason?motion.reason:"idle",motion.missed_deadlines,
+        F(motion.current_frequency_hz),F(motion.config.frequency_hz),F(motion.phase_rad),yes(motion.saturated),
+        trial.sequence.manual_stop_only && trial.sequence.state==POOL_TRIAL_RUNNING && trial.sequence.reason ?
+            trial.sequence.reason : (motion.reason?motion.reason:"idle"),motion.missed_deadlines,
         yes(pose && motion.active && motion.heading_valid),F(motion.target_yaw_deg),F(motion.yaw_error_deg),
         F(motion.config.unified_yaw_response_dps),yes(!motion.config.unified_yaw_disable_eq),
         yc->state,F(yc->target_dps),F(yc->mean_rate_dps),F(yc->bias_dps),yc->updates,

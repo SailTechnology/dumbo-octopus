@@ -26,6 +26,17 @@ static void floats(cJSON *o,const char *key,const float *values,unsigned count)
     for(unsigned i=0;i<count;i++)cJSON_AddItemToArray(a,cJSON_CreateNumber(values[i]));
 }
 
+static void report_task(cJSON *parent,const water_task_t *t)
+{
+    cJSON *task=cJSON_AddObjectToObject(parent,"task");
+#define REPORT_FIELD(k,lo,hi) cJSON_AddNumberToObject(task,#k,t->k);
+    WATER_TASK_FIELDS(REPORT_FIELD)
+#undef REPORT_FIELD
+    cJSON_AddBoolToObject(task,"log_enabled",t->log_enabled);
+    if(t->ballast_g<0)cJSON_AddNullToObject(task,"ballast_g");
+    else cJSON_AddNumberToObject(task,"ballast_g",t->ballast_g);
+}
+
 static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const control_receipt_t *receipt)
 {
     motion_snapshot_t s; servo_motion_get(&s);
@@ -91,7 +102,21 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON_AddStringToObject(o,"yaw_window_protocol",YAW_WINDOW_PROTOCOL);
     cJSON_AddStringToObject(o,"water_protocol",WATER_PROTOCOL);
     cJSON_AddNumberToObject(o,"water_direct_id",WATER_DIRECT);
-    cJSON_AddNumberToObject(o,"water_task_version",1);
+    cJSON_AddStringToObject(o,"water_allocator",WATER_COORD_ID);
+    cJSON_AddNumberToObject(o,"water_task_version",3);
+    cJSON_AddStringToObject(o,"water_task_sha256",WATER_TASK_SHA256);
+    const water_plan_t *plan=&trial.pending;
+    if(plan->plan_id){
+        cJSON *v=cJSON_AddObjectToObject(o,"water_plan");
+        cJSON_AddNumberToObject(v,"plan_id",plan->plan_id);
+        cJSON_AddNumberToObject(v,"id",plan->id);
+        cJSON_AddNumberToObject(v,"wrist",plan->wrist);
+        cJSON_AddNumberToObject(v,"weight_mn",plan->weight_mn);
+        cJSON_AddNumberToObject(v,"w4_extra_um",plan->w4_extra_um);
+        cJSON_AddNumberToObject(v,"parameter_revision",plan->revision);
+        cJSON_AddNumberToObject(v,"prior_session",plan->session);
+        report_task(v,&plan->task);
+    }
     cJSON_AddBoolToObject(o,"imu_recording",nav.recording);
     cJSON_AddBoolToObject(o,"external_supply_mode",group.external_supply_mode);
     cJSON_AddBoolToObject(o,"protection_latched",group.protection.latched || single.locked_out);
@@ -108,20 +133,16 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     const water_result_t *water=&trial.water;
     if(water->id){
         cJSON *v=cJSON_AddObjectToObject(o,"water");
-        cJSON_AddStringToObject(v,"map",R66_CFD_ID);
+        cJSON_AddStringToObject(v,"map",water->id==WATER_COORD?WATER_COORD_ID:water->plan_id?WATER_EFFORT_ID:R66_CFD_ID);
         cJSON_AddNumberToObject(v,"id",water->id);
         cJSON_AddNumberToObject(v,"wrist",water->wrist);
         cJSON_AddNumberToObject(v,"pressure_hz",trial.water_pressure_hz);
         if(water->wrist==WATER_OPEN)cJSON_AddNumberToObject(v,"w4_extra_um",water->w4_extra_um);
         cJSON_AddNumberToObject(v,"amplitude_a_deg",water->task.enabled?water->task.a_deg:water_amplitude(water->wrist,water->id));
-        if(water->task.enabled){
-            cJSON *task=cJSON_AddObjectToObject(v,"task");
-#define REPORT_FIELD(k,lo,hi) cJSON_AddNumberToObject(task,#k,water->task.k);
-            WATER_TASK_FIELDS(REPORT_FIELD)
-#undef REPORT_FIELD
-        }
+        cJSON_AddNumberToObject(v,"plan_id",water->plan_id);
+        if(water->task.enabled)report_task(v,&water->task);
         cJSON_AddNumberToObject(v,"amplitude_b_deg",water->task.enabled?water->task.b_deg:40);
-        cJSON_AddBoolToObject(v,"prior_only",true);
+        cJSON_AddBoolToObject(v,"prior_only",!water->plan_id);
         cJSON_AddNumberToObject(v,"weight_mn",water->weight_mn);
         cJSON_AddNumberToObject(v,"source_session",water->source_session);
         cJSON_AddNumberToObject(v,"anchor_dps",water->anchor);
@@ -133,6 +154,15 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
         cJSON_AddNumberToObject(v,"beats",water->beats);
         cJSON_AddNumberToObject(v,"bias_dps",water->bias);
         cJSON_AddNumberToObject(v,"trim_mn",1000*water->trim_n);
+        if(water->id==WATER_COORD){
+            cJSON_AddStringToObject(v,"model_provider",R66_GAIT_PROVIDER);
+            cJSON_AddStringToObject(v,"model_source",r66_gait_source(water->wrist));
+            cJSON_AddNumberToObject(v,"model_support",water->model_support);
+            cJSON_AddNumberToObject(v,"lift_confidence",water->lift_confidence);
+            cJSON_AddNumberToObject(v,"yaw_confidence",water->yaw_confidence);
+            cJSON_AddNumberToObject(v,"lift_updates",water->lift_updates);
+            cJSON_AddNumberToObject(v,"trim_updates",water->trim_updates);
+        }
     }
     bool probe=pool_trial_probe(trial.sequence.trial_id);
     if(probe){

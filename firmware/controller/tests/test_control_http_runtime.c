@@ -103,6 +103,43 @@ int main(void)
     cJSON_AddItemToObject(water,"water_task",task);
     assert(decode("/api/motion","pool_trial_start",water,&trial_command));
     assert(trial_command.args.pool_trial.task.enabled && trial_command.args.pool_trial.task.max_hz==1.25f);
+    assert(trial_command.args.pool_trial.task.log_enabled && trial_command.args.pool_trial.task.ballast_g==-1);
+    assert(!decode("/api/motion","water_upload",water,&trial_command));
+    cJSON_AddBoolToObject(task,"log_enabled",false);
+    cJSON_AddNumberToObject(task,"ballast_g",45);
+    assert(!decode("/api/motion","water_upload",water,&trial_command));
+    cJSON_ReplaceItemInObjectCaseSensitive(water,"clearance_sha256",cJSON_CreateString(WATER_TASK_SHA256));
+    cJSON_ReplaceItemInObjectCaseSensitive(task,"a_deg",cJSON_CreateNumber(45));
+    assert(decode("/api/motion","water_upload",water,&trial_command));
+    assert(trial_command.op==CONTROL_WATER_UPLOAD && trial_command.args.pool_trial.task.ballast_g==45 &&
+           !trial_command.args.pool_trial.task.log_enabled);
+    assert(!decode("/api/motion","pool_trial_start",water,&trial_command));
+    assert(!decode("/api/motion","water_launch",water,&trial_command));
+    cJSON_ReplaceItemInObjectCaseSensitive(task,"ballast_g",cJSON_CreateNull());
+    assert(decode("/api/motion","water_upload",water,&trial_command));
+    assert(trial_command.args.pool_trial.task.ballast_g==-1);
+    cJSON_ReplaceItemInObjectCaseSensitive(task,"forward_pct",cJSON_CreateNumber(0));
+    assert(!decode("/api/motion","water_upload",water,&trial_command));
+    cJSON_ReplaceItemInObjectCaseSensitive(water,"trial_id",cJSON_CreateNumber(WATER_COORD));
+    assert(decode("/api/motion","water_upload",water,&trial_command));
+    assert(!decode("/api/motion","pool_trial_start",water,&trial_command));
+    cJSON_ReplaceItemInObjectCaseSensitive(task,"b_deg",cJSON_CreateNumber(36));
+    assert(!decode("/api/motion","water_upload",water,&trial_command));
+    cJSON_ReplaceItemInObjectCaseSensitive(task,"forward_pct",cJSON_CreateNumber(100));
+    assert(decode("/api/motion","water_upload",water,&trial_command));
+    cJSON_ReplaceItemInObjectCaseSensitive(water,"trial_id",cJSON_CreateNumber(WATER_DIRECT));
+    cJSON_ReplaceItemInObjectCaseSensitive(task,"b_deg",cJSON_CreateNumber(40));
+    cJSON_DeleteItemFromObjectCaseSensitive(task,"log_enabled");
+    cJSON_DeleteItemFromObjectCaseSensitive(task,"ballast_g");
+    cJSON_ReplaceItemInObjectCaseSensitive(water,"clearance_sha256",cJSON_CreateString(WATER_CLEARANCE_SHA256));
+    assert(!decode("/api/motion","pool_trial_start",water,&trial_command));
+    cJSON_ReplaceItemInObjectCaseSensitive(task,"a_deg",cJSON_CreateNumber(32));
+    cJSON *launch=cJSON_Parse("{\"plan_id\":5,\"parameter_revision\":4,\"prior_session\":3}");
+    assert(decode("/api/motion","water_launch",launch,&trial_command));
+    assert(trial_command.op==CONTROL_WATER_LAUNCH && trial_command.args.pool_trial.plan_id==5);
+    cJSON_AddNumberToObject(launch,"run_s",10);
+    assert(!decode("/api/motion","water_launch",launch,&trial_command));
+    cJSON_Delete(launch);
     cJSON_AddNumberToObject(task,"unknown",1);
     assert(!decode("/api/motion","pool_trial_start",water,&trial_command));
     cJSON_DeleteItemFromObjectCaseSensitive(task,"unknown");
@@ -130,7 +167,7 @@ int main(void)
     cJSON_DeleteItemFromObjectCaseSensitive(water,"gain_dps");
     for(unsigned id=8;id<=16;id++){
         cJSON_ReplaceItemInObjectCaseSensitive(water,"trial_id",cJSON_CreateNumber(id));
-        assert(decode("/api/motion","pool_trial_start",water,&trial_command)==(id>=10 && id<=15));
+        assert(decode("/api/motion","pool_trial_start",water,&trial_command)==(id>=10 && id<=14));
     }
     cJSON_Delete(water);
     assert(decode("/api/motion","start",trial_args,&trial_command));
@@ -253,6 +290,15 @@ int main(void)
     /* A legacy non-stop cannot bypass the common mailbox. */
     req=request("{\"action\":\"enable\",\"servo\":0,\"pulse_us\":1500}");control_receipt_t r;
     assert(control_http_request(&req,"/api/servo",&r)==ESP_ERR_INVALID_STATE);assert(!strcmp(r.result,"use_async_control"));all_stopped();
+    req=request("{\"action\":\"stop\"}");assert(control_http_request(&req,"/api/servo",&r)==ESP_OK);all_stopped();
+    failed_stop_channel=2;
+    for(unsigned i=0;i<5;i++)duties[i]=100;
+    req=request("{\"action\":\"stop\"}");
+    assert(control_http_request(&req,"/api/servo",&r)!=ESP_OK);
+    assert(!strcmp(r.result,"pwm_stop_unconfirmed"));
+    control_get(&snap);assert(snap.pwm_enabled);
+    for(unsigned i=0;i<5;i++)assert(duties[i]==(i==2?100:0));
+    failed_stop_channel=-1;
     req=request("{\"action\":\"stop\"}");assert(control_http_request(&req,"/api/servo",&r)==ESP_OK);all_stopped();
     req=(httpd_req_t){.query="command_id=ffffffffffffffffffffffffffffffff",.status=200};get(&req);assert(strstr(req.response,"unknown"));
     control_get(&snap);

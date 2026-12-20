@@ -81,7 +81,7 @@ def export(app, *, checkpoint=None, cache_dir=None, progress=None):
         binary=fast and kind=='samples'
         after=0
         end=(stop if binary else header['end'] if kind=='events' else 0)
-        if binary and not end:
+        if kind=='samples' and header.get('sample_end')==0:
             frames[0].update(sample_first=1,sample_end=0,sample_capacity_wrapped=False)
             if progress:progress(0,0,0,True)
             continue

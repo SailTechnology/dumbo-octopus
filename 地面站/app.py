@@ -309,19 +309,12 @@ class Application:
             if source != 'live':
                 raise ValueError('数据来源无效')
             url = board_url(payload.get('url', ''))
-            device = payload.get('device_id', '')
-            if not isinstance(device, str) or len(device) > 64:
-                raise ValueError('主板设备 ID 格式无效')
-            device = device.strip()
             data = self.transport(url, '/api/status')
             if data.get('project') == 'dumbo_beacon':
                 raise ValueError('这是独立信标，请从信标连接入口使用')
-            if not device:
-                device=data.get('device_id')
+            device=data.get('device_id')
             if not isinstance(device,str) or not device:
                 raise ValueError('设备未返回身份信息')
-            if data.get('device_id') != device:
-                raise ValueError('主板身份不符，未建立控制连接')
             # 旧状态接口不含 boot_id；hello 可为该次能力回读绑定启动会话。
             if data.get('boot_id') is None:
                 try:
@@ -329,24 +322,25 @@ class Application:
                 except (OSError, ValueError, RuntimeError, http.client.HTTPException):
                     hello = None
                 if isinstance(hello,dict) and type(hello.get('boot_id')) is int:
-                    if (hello.get('device_id') != data.get('device_id') or
-                        hello.get('version') != data.get('version') or
-                        (isinstance(hello.get('uptime_ms'),(int,float)) and isinstance(data.get('uptime_ms'),(int,float)) and hello['uptime_ms'] < data['uptime_ms'])):
-                        raise RuntimeError('能力握手期间主板身份或启动会话已改变，请重新连接')
+                    if hello.get('device_id'):
+                        data['device_id']=device=hello['device_id']
                     data['boot_id'] = hello['boot_id']
             if isinstance(self.transport,DeviceTransport):self.transport.bind(url,device,data.get('control_protocol',''))
             if data.get('servo_test',{}).get('profile_storage_supported'):
-                profiles=self.transport(url,'/api/servo-profile')
-                if profiles.get('device_id') != device or len(profiles.get('profiles',[])) != 5:
-                    raise RuntimeError('主板舵机档案身份或数量不符')
-                draft=copy.deepcopy(self.workspace.servos)
-                for i,profile in enumerate(profiles['profiles']):
-                    if profile.get('servo') != i:raise RuntimeError('主板舵机档案通道顺序不符')
-                    if profile.get('label') is not None:draft['channels'][i]['label']=profile['label']
-                    if profile.get('role') is not None:draft['channels'][i]['role']=profile['role']
-                    if profile.get('frame_hex') is not None:
-                        draft['channels'][i]['parameters']=bridge_codec.decode_block(bytes.fromhex(profile['frame_hex']))['parameters']
-                self.workspace.save_servos(draft)
+                try:
+                    profiles=self.transport(url,'/api/servo-profile')['profiles']
+                    if not isinstance(profiles,list) or len(profiles)!=5:
+                        raise ValueError('主板舵机档案不完整')
+                    draft=copy.deepcopy(self.workspace.servos)
+                    for i,profile in enumerate(profiles):
+                        if not isinstance(profile,dict) or profile.get('servo') != i:continue
+                        if profile.get('label') is not None:draft['channels'][i]['label']=profile['label']
+                        if profile.get('role') is not None:draft['channels'][i]['role']=profile['role']
+                        if profile.get('frame_hex') is not None:
+                            draft['channels'][i]['parameters']=bridge_codec.decode_block(bytes.fromhex(profile['frame_hex']))['parameters']
+                    self.workspace.save_servos(draft)
+                except (OSError,ValueError,RuntimeError,KeyError,TypeError,http.client.HTTPException) as error:
+                    self.workspace.event('舵机档案未同步','warning',str(error))
             self.retire_monitor()
             self.prepare_monitor(url, device)
             with self.lock:
@@ -356,9 +350,9 @@ class Application:
             self.board_session = BoardSession(self, self.server.monitor)
             try:
                 capability = self.transport(url, '/api/ptk')
-                if capability.get('device_id') == device and capability.get('servo') == 4 and capability.get('read_only') is True:
+                if capability.get('servo') == 4 and capability.get('read_only') is True:
                     self.capability = capability
-            except (OSError, ValueError, RuntimeError):
+            except (OSError, ValueError, RuntimeError, http.client.HTTPException):
                 pass
             self.workspace.event('已连接主板', detail=f'{device} · {data.get("version", "未知固件")}')
             try:
@@ -411,7 +405,7 @@ class Application:
         if record.get('valid') and self.board and self.board.get('servo_test',{}).get('profile_storage_supported'):
             frame=bytes.fromhex(record['raw_frame']).hex()
             saved=self.transport(self.require_live(),'/api/servo-profile',{'servo':record['servo'],'frame_hex':frame})
-            if saved.get('device_id')!=self.device_id or saved.get('servo')!=record['servo'] or saved.get('verified') is not True or saved.get('frame_hex')!=frame:
+            if saved.get('servo')!=record['servo'] or saved.get('verified') is not True or saved.get('frame_hex')!=frame:
                 raise RuntimeError('舵机参数已读到，但主板参数备份未通过读回核验')
         self.readbacks[record['servo']] = record
         self.workspace.store.save('ptk_readback', record)
@@ -434,7 +428,7 @@ class Application:
         if not self.board.get('servo_test',{}).get('profile_storage_supported'):
             raise RuntimeError('请先升级主板固件以保存名称')
         result=self.transport(url,'/api/servo-profile',{'servo':servo,'label':row['label'],'role':row['role']})
-        if result.get('device_id')!=self.device_id or result.get('servo')!=servo or result.get('verified') is not True or result.get('label')!=row['label'] or result.get('role')!=row['role']:
+        if result.get('servo')!=servo or result.get('verified') is not True or result.get('label')!=row['label'] or result.get('role')!=row['role']:
             raise RuntimeError('主板名称保存未通过读回核验')
         self.workspace.save_servos(draft)
         return {'ok':True,'servo':servo,'label':row['label'],'role':row['role']}
@@ -454,9 +448,10 @@ class Application:
         try:
             result = bridge.restore(payload.get('name', '')) if restore else bridge.write(payload.get('parameters'), payload.get('snapshot_id'))
             try:self.remember_ptk(result['snapshot'])
-            except (OSError,RuntimeError,ValueError) as error:
-                raise RuntimeError('舵机写入及独立读回已完成，但主板参数备份失败：'+str(error)) from error
-            self.workspace.event('舵机备份已恢复' if restore else '舵机参数已保存', detail=f"S{payload['servo']} · ACK 与独立读回均通过；原参数已备份")
+            except (OSError,RuntimeError,ValueError,http.client.HTTPException) as error:
+                result['warning']='舵机读回已确认，主板档案未同步：'+str(error)
+                self.workspace.event('舵机档案未同步','warning',result['warning'])
+            self.workspace.event('舵机备份已恢复' if restore else '舵机参数已确认', detail=f"S{payload['servo']} · {result['message']}")
             return result
         finally:
             bridge.io = lambda *a, **kw: self.transport(*a, **kw)
@@ -477,8 +472,8 @@ class Application:
         with self.lock:
             if self.source != 'live' or not self.device_id or not self.board:
                 raise RuntimeError('请先连接真实主板')
-            if self.board.get('device_id') != self.device_id or time.monotonic()-self.board_at >= 2.5:
-                raise RuntimeError('主板状态过期或身份改变，请等待重新连接')
+            if time.monotonic()-self.board_at >= 2.5:
+                raise RuntimeError('主板状态过期，正在等待新遥测')
             return self.server.monitor.url
 
     def mapping_snapshot(self):
@@ -523,10 +518,6 @@ class Application:
             monitor = self.server.monitor
             if self.source != 'live' or not self.device_id or not monitor.url:
                 raise RuntimeError('没有绑定可停止的主板')
-            if monitor.device_id and monitor.device_id != self.device_id:
-                raise RuntimeError('主板绑定身份不匹配，停止未确认')
-            if self.board and self.board.get('device_id') != self.device_id:
-                raise RuntimeError('主板缓存身份不匹配，停止未确认')
             if isinstance(self.transport,DeviceTransport):
                 link=self.transport.link
                 if link is None or link.url != monitor.url:
@@ -536,14 +527,13 @@ class Application:
     def depth(self, body=None):
         url = self.require_live()
         with self.lock:
+            monitor = self.server.monitor
             device = self.device_id
             boot = (self.board or {}).get('boot_id')
         if boot is None:
             raise RuntimeError('当前固件未提供启动会话，无法验证深度接口身份')
         wire = None
         if body is not None:
-            if body.get('device_id') != device or type(body.get('boot_id')) is not int or body['boot_id'] != boot:
-                raise ValueError('主板身份或启动会话不匹配')
             if body.get('action') not in ('zero','config'):
                 raise ValueError('深度操作仅支持 zero 或 config')
             allowed={'action','device_id','boot_id','rate_hz','timeout_ms','density_kg_m3'}
@@ -565,10 +555,10 @@ class Application:
         except BoardHTTPError as exc:
             if exc.status == 404: raise RuntimeError('当前主板固件不支持深度接口') from exc
             raise
-        if data.get('device_id') != device or data.get('boot_id') != boot:
-            raise RuntimeError('深度接口未返回匹配的主板身份与启动会话')
+        if data.get('protocol')!='dumbo_depth_v1' or data.get('boot_id',boot)!=boot:
+            raise RuntimeError('深度接口协议不匹配或操作期间主板已重启')
         with self.lock:
-            if self.source != 'live' or self.device_id != device or (self.board or {}).get('boot_id') != boot:
+            if self.source != 'live' or self.server.monitor is not monitor or (self.board or {}).get('boot_id') != boot:
                 raise RuntimeError('主板会话已改变')
         return data
 
@@ -600,7 +590,7 @@ class Application:
         if action == 'session':
             request['reg'] = 0x3d
         response = self.transport(url, '/api/ptk', request, timeout=8)
-        if response.get('device_id') != self.device_id or response.get('servo') != servo or response.get('read_only') is not True:
+        if response.get('servo') != servo or response.get('read_only') is not True:
             raise RuntimeError('舵机响应身份或只读属性不符')
         parameters = None
         codec_path = ROOT / 'bridge_codec.py'
@@ -650,14 +640,32 @@ class Application:
         return station.capture_start(request)
 
     def software_stop(self):
-        self.realtime_navigation.stop('已收到地面站全部停止请求')
         self.flap_center.cancel.set()
-        if self.source != 'live' and self.servo_live.session and self.servo_live.session.get('execution')!='onboard':
+        live = self.source == 'live'
+        results = []
+        pwm_stopped = False
+        # Dispatch to the controller before waiting for local navigation or capture.
+        if live:
+            try:
+                url = self.bound_stop_url()
+                response = self.transport(url, '/api/servo', {'action': 'stop', 'servo': 4})
+                control = response.get('control') or {}
+                program = response.get('servo_program') or {}
+                outputs = [row['pwm_enabled'] for row in (control, response, program) if 'pwm_enabled' in row]
+                if response.get('accepted') is not True or any(v is not False for v in outputs) or program.get('active') is True:
+                    raise RuntimeError('主板未确认关闭全部输出')
+                self.servo_live.confirm_stop(response)
+                pwm_stopped = bool(outputs)
+                results.append('主板已确认全部 PWM 停止' if pwm_stopped else '主板已受理急停，请核实 PWM 状态')
+            except (OSError, ValueError, RuntimeError, http.client.HTTPException) as error:
+                results.append('全部 PWM 停止未确认：'+str(error))
+        self.realtime_navigation.stop('已收到地面站全部停止请求')
+        if not live and self.servo_live.session and self.servo_live.session.get('execution')!='onboard':
             self.servo_live.session.update(active=False,oscillating=False)
         self.simulation.cancel()
         self.server.station.capture_cancel.set()
         self.server.monitor.fusion.stop_filter()
-        if self.source != 'live':
+        if not live:
             if self.beacon.control_enabled and self.beacon.target.get('url'):
                 try:
                     self.beacon.command({'action':'off'})
@@ -666,17 +674,6 @@ class Application:
                     return {'ok':False,'hardware':True,'message':'信标关闭未确认：'+str(error)}
             self.workspace.event('本机预演已停止')
             return {'ok': True, 'hardware': False, 'message': '本机已停止；未发送硬件命令'}
-        results = []
-        # Attempt both devices independently; an offline robot must not prevent
-        # shutting down a reachable beacon. Never report an unacknowledged stop.
-        try:
-            url = self.bound_stop_url()
-            response = self.transport(url, '/api/servo', {'action': 'stop', 'servo': 4})
-            results.append('全部 PWM 与发生器已停止' if response.get('accepted') is True else '全部 PWM 停止未确认')
-            if response.get('accepted') is True:
-                self.servo_live.confirm_stop(response)
-        except (OSError, ValueError, RuntimeError) as error:
-            results.append('全部 PWM 停止未确认：'+str(error))
         if (self.board or {}).get('pool_sample_protocol')=='pool_sample_v1':
             try:
                 url=self.server.monitor.url
@@ -697,7 +694,8 @@ class Application:
                 results.append('独立信标未确认关闭：'+str(error))
         message = '；'.join(results)+'；电源仍接通'
         self.workspace.event('软件停止结果', 'warning', message)
-        return {'ok': not any('未确认' in r for r in results), 'hardware': True, 'message': message}
+        return {'ok': not any('未确认' in r for r in results), 'hardware': True,
+                'pwm_stopped': pwm_stopped, 'message': message}
 
     def state(self):
         with self.lock:

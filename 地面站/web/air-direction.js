@@ -20,8 +20,7 @@ export function mountAirCheck(root,snapshot,otherBusy,applyDraft){
         <h3 id="air-axis"></h3>
         <p id="air-pulse"></p>
         <label><input type="checkbox" id="air-unloaded"> 已确认空载、中位与机械间隙</label>
-        <div class="actions"><button class="primary" id="air-run">单次校向</button>
-          <button id="air-stop">停止全部输出</button></div>
+        <div class="actions"><button class="primary" id="air-run">单次校向</button></div>
         <p id="air-message" role="status"></p>
         <div class="actions"><button id="air-plus"></button><button id="air-minus"></button>
           <button id="air-unclear">方向不清</button></div>
@@ -93,11 +92,11 @@ export function mountAirCheck(root,snapshot,otherBusy,applyDraft){
   }
   box.ontoggle=()=>{refresh();void load();};
   get('unloaded').onchange=paint;
-  get('stop').onclick=async()=>{
-    ++epoch;finished=null;paint();
-    try{await api('/gcs/api/stop',{});get('message').textContent='停止请求已返回，请核实 PWM 状态';}
-    catch(e){get('message').textContent='未确认停机：'+e.message;}
+  const cancel=()=>{
+    ++epoch;finished=null;get('unloaded').checked=false;paint();
+    get('message').textContent='校向已取消，请核实 PWM 状态';
   };
+  window.addEventListener('trial-stop',cancel);
   get('run').onclick=async()=>{
     if(busy||otherBusy()||get('run').disabled||identity(snapshot())!==binding)return;
     const {device_id,boot_id,revision}=snapshot();
@@ -150,5 +149,5 @@ export function mountAirCheck(root,snapshot,otherBusy,applyDraft){
     a.download='r66-air-'+device_id+'.json';a.click();URL.revokeObjectURL(a.href);
   };
   refresh();
-  return {refresh,busy:()=>busy,dispose(){closed=true;++epoch;cancelAnimationFrame(frame);scene?.dispose();}};
+  return {refresh,busy:()=>busy,dispose(){window.removeEventListener('trial-stop',cancel);closed=true;++epoch;cancelAnimationFrame(frame);scene?.dispose();}};
 }

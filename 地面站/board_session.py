@@ -61,11 +61,14 @@ def normalize_compact1(data):
         if (progress or 'yaw_recovery' in data or not isinstance(p,list) or len(p)!=14
                 or any(type(p[i]) is not int for i in (0,1,2,3,4,7,13)) or p[13] not in (1,2)
                 or any(type(p[i]) not in (int,float) or not math.isfinite(p[i]) for i in (5,6,8,9,10,11))
-                or type(p[12]) is not bool or p[0] not in (10,11,12,13,14,15) or not 1<=p[1]<=6
+                or type(p[12]) is not bool or p[0] not in (10,11,12,13,14,15,16) or not 1<=p[1]<=6
                 or (p[0]==15 and (p[5]!=0 or p[7]!=0))
-                or not 0<=p[2]<={12:10,14:6}.get(p[0],0) or not 0<=p[3]<=(60000 if p[0] in (10,11,15) else 20000)
+                or not 0<=p[2]<={12:10,14:6}.get(p[0],0) or not 0<=p[3]<=(60000 if p[0] in (10,11,15,16) else 20000)
                 or (p[3] and p[1]!=1) or not 0<=p[4]<=10001 or not 0<=p[5]<=60
-                or not 0<=p[6]<=60 or not 0<=p[7]<=10 or abs(p[8])>40):
+                or not 0<=p[6]<=60 or not 0<=p[7]<=(0xffffffff if p[0] in (10,11,16) else 10)
+                or abs(p[8])>(130.001 if p[0] in (10,11,15,16) else 40)
+                or (p[0]==16 and ((p[6]!=0 and not 12<=p[6]<=18) or
+                                    (p[5]!=p[6] if p[7] else p[5]!=0)))):
             raise ValueError('R66 组合试验进度无效')
         state=('idle','waiting_placement','running','complete','failed','cancelled','centering')[p[1]]
         m=result['motion']
@@ -75,7 +78,7 @@ def normalize_compact1(data):
                  depth_hold_active=p[12],depth_sensor_valid=p[12],
                  depth_sensor_m=p[9] if p[12] else None,depth_m=p[9] if p[12] else None,
                  depth_target_m=p[10] if p[12] else None,depth_error_m=p[9]-p[10] if p[12] else None,
-                 depth_rate_mps=p[11] if p[12] else None,yaw_feedback_enabled=p[0] in (13,15) and p[12] and p[6]>0)
+                 depth_rate_mps=p[11] if p[12] else None,yaw_feedback_enabled=p[0] in (13,15,16) and p[12] and p[6]>0)
     if 'z' in data:
         # Compact depth: 0 unzeroed, 1 zeroed but stale, 2 fresh; mm; Hz.
         d=data['z']
@@ -127,46 +130,66 @@ class BoardSession:
         self.next_eyes = self.next_eye_meta = 0.0
         self.eye_active = False
         self.cursor_initialized = False
-        self.initialized = False
+        self.pending = {'/api/parameters'}
+        self.generation = 0
+        self.refreshing = False
+        self.retry_at = 0.
 
     def initialize(self, boot):
-        """连接后各读取一次；失败不重复拉取，也不虚构设备参数。"""
-        a, m = self.app, self.monitor
-        try:
-            data = self.request('/api/parameters')
-            with a.lock:
-                if (a.source == 'live' and m is a.server.monitor and (a.board or {}).get('boot_id') == boot and
-                    data.get('device_id') == a.device_id and data.get('boot_id') == boot):
-                    a.motion.accept(data,m)
-        except (OSError,RuntimeError,ValueError,KeyError,TypeError,http.client.HTTPException):
-            pass
+        self._refresh(boot, self.generation, ('/api/parameters',))
 
     def refresh_after_restart(self, boot):
-        """重启时仅一轮重取；两次 hello 与当前缓存共同约束回包归属。"""
+        self._refresh(boot, self.generation, ('/api/status','/api/ptk','/api/parameters'))
+
+    def _bind_control(self, data):
+        transport, m = self.app.transport, self.monitor
+        if isinstance(transport, DeviceTransport) and data.get('control_protocol'):
+            transport.bind(m.url, data['device_id'], data['control_protocol'])
+        client = getattr(transport, 'command_client', None)
+        if client:
+            client.set_fast_state(data)
+
+    def _refresh(self, boot, generation, paths):
+        """Retry failed GETs independently. A late reply cannot revive an old session."""
         a, m = self.app, self.monitor
         try:
-            first=self.request('/api/hello')
-            status=self.request('/api/status')
-            capability=self.request('/api/ptk')
-            params=self.request('/api/parameters')
-            last=self.request('/api/hello')
-            if any(h.get('device_id')!=a.device_id or h.get('boot_id')!=boot for h in (first,last)):
-                return
-            if (status.get('device_id')!=a.device_id or status.get('version')!=last.get('version') or
-                capability.get('device_id')!=a.device_id or params.get('device_id')!=a.device_id or params.get('boot_id')!=boot):
-                return
+            for path in paths:
+                try:
+                    data = self.request(path)
+                    with a.lock:
+                        if (a.source!='live' or m is not a.server.monitor or self.generation!=generation
+                                or (a.board or {}).get('boot_id')!=boot):
+                            return
+                        if data.get('boot_id',boot)!=boot:
+                            continue
+                        if path=='/api/status':
+                            for key in ('pool_sample_protocol','control_protocol'):
+                                if key in data:a.board[key]=data[key]
+                            for key in ('profile_storage_supported','endstop_probe_supported','direct_target_updates','all_channel_direct_target_updates'):
+                                if key in (data.get('servo_test') or {}):
+                                    a.board.setdefault('servo_test',{})[key]=data['servo_test'][key]
+                            self._bind_control(a.board)
+                        elif path=='/api/ptk':
+                            a.capability=copy.deepcopy(data)
+                        else:
+                            a.motion.accept(data,m)
+                        self.pending.discard(path)
+                except (OSError,RuntimeError,ValueError,KeyError,TypeError,http.client.HTTPException):
+                    continue
+        finally:
             with a.lock:
-                if a.source!='live' or m is not a.server.monitor or (a.board or {}).get('boot_id')!=boot:
-                    return
-                for key in ('pool_sample_protocol','control_protocol'):
-                    if key in status: a.board[key]=status[key]
-                for key in ('profile_storage_supported','endstop_probe_supported','direct_target_updates','all_channel_direct_target_updates'):
-                    if key in (status.get('servo_test') or {}):
-                        a.board.setdefault('servo_test',{})[key]=status['servo_test'][key]
-                a.capability=copy.deepcopy(capability)
-                a.motion.accept(params,m)
-        except (OSError,RuntimeError,ValueError,KeyError,TypeError,http.client.HTTPException):
-            pass
+                if self.generation==generation:
+                    self.refreshing=False
+                    self.retry_at=time.monotonic()+2
+
+    def _schedule_refresh(self, boot):
+        with self.app.lock:
+            if not self.pending or self.refreshing or time.monotonic()<self.retry_at:
+                return
+            paths=tuple(p for p in ('/api/status','/api/ptk','/api/parameters') if p in self.pending)
+            self.refreshing=True
+            threading.Thread(target=self._refresh,args=(boot,self.generation,paths),
+                             daemon=True,name='board-refresh').start()
 
     def request(self, path):
         transport=self.app.transport
@@ -176,16 +199,39 @@ class BoardSession:
 
     def accept_board(self, data, now):
         a, m = self.app, self.monitor
-        if data.get('device_id') != a.device_id:
-            raise ValueError('主板身份不匹配')
+        incoming_device=data.get('device_id')
+        if not isinstance(incoming_device,str) or not incoming_device:
+            raise ValueError('主板未返回设备身份')
         if a.source != 'live' or m is not a.server.monitor:
             return
         with a.lock:
             previous = copy.deepcopy(a.board or {})
-            if (data.get('boot_id') is not None and data.get('boot_id') == previous.get('boot_id') and
+            changed_device=a.device_id!=incoming_device
+            if (not changed_device and data.get('boot_id') is not None and data.get('boot_id') == previous.get('boot_id') and
                 isinstance(data.get('server_ms'),(int,float)) and isinstance(previous.get('server_ms'),(int,float)) and
                 data['server_ms'] < previous['server_ms']):
                 return
+            rebooted=changed_device or bool(previous and (
+                (data.get('boot_id') is not None and previous.get('boot_id') is not None and data['boot_id']!=previous['boot_id']) or
+                (isinstance(data.get('uptime_ms'),(int,float)) and isinstance(previous.get('uptime_ms'),(int,float)) and data['uptime_ms']<previous['uptime_ms']) or
+                (data.get('version') and previous.get('version') and data['version']!=previous['version'])))
+            a.device_id=m.device_id=incoming_device
+            if rebooted:
+                self.generation+=1
+                self.pending={'/api/status','/api/ptk','/api/parameters'}
+                self.refreshing=False
+                self.retry_at=0.
+                self.cursor_initialized=False
+                a.ptk_bridges.clear()
+                a.ptk=None
+                a.readbacks={}
+                a.capability={}
+                a.motion.observed={}
+                a.motion.received=0
+                if isinstance(a.transport,DeviceTransport):
+                    a.transport.bind(m.url,incoming_device)
+        if rebooted:
+            a.servo_live.bind(incoming_device,restart=True)
         if self.mode == 'new':
             # 将精简遥测转换为旧状态的展示字段；未提供的值保持未知。
             data = copy.deepcopy(data)
@@ -246,7 +292,7 @@ class BoardSession:
                     elif 'probe_progress' in motion:
                         for key in ('water_progress','water','yaw_probe'):
                             merged.pop(key,None)
-                    elif prior.get('pool_trial_id') in (5,6,7,10,11,12,13,14,15):
+                    elif prior.get('pool_trial_id') in (5,6,7,10,11,12,13,14,15,16):
                         for key in ('probe_progress','yaw_probe','pool_trial_id','pool_trial_state','pool_trial_stage',
                                     'pool_trial_wait_remaining_ms','pool_trial_reason','water_progress','water'):
                             merged.pop(key,None)
@@ -267,18 +313,9 @@ class BoardSession:
             eyes = None
         with a.lock:
             if a.source != 'live' or m is not a.server.monitor: return
-            previous = a.board or {}
-            rebooted=bool(previous and ((data.get('boot_id') is not None and previous.get('boot_id') is not None and data['boot_id'] != previous['boot_id']) or
-                             (isinstance(data.get('uptime_ms'),(int,float)) and isinstance(previous.get('uptime_ms'),(int,float)) and data['uptime_ms'] < previous['uptime_ms']) or
-                             (data.get('version') and previous.get('version') and data['version'] != previous['version'])))
-            if rebooted:
-                for bridge in a.ptk_bridges.values(): bridge.invalidate()
-                a.readbacks = {}
-                a.capability = {}
             a.board, a.board_at = data, now
-            transport = a.transport
-            if self.mode == 'new' and getattr(transport, 'command_client', None):
-                transport.command_client.set_fast_state(data)
+            if self.mode=='new':
+                self._bind_control(data)
         with m.lock:
             m.board = copy.deepcopy(data)
             m.navigation = copy.deepcopy(nav)
@@ -296,7 +333,7 @@ class BoardSession:
                 m.eyes = {**old, **eyes}
             m.last_ok, m.error = now, ''
         if rebooted and self.mode=='new' and type(data.get('boot_id')) is int:
-            threading.Thread(target=self.refresh_after_restart,args=(data['boot_id'],),daemon=True,name='board-reboot-refresh').start()
+            self._schedule_refresh(data['boot_id'])
 
     def poll_eyes(self, now):
         a, m = self.app, self.monitor
@@ -395,9 +432,7 @@ class BoardSession:
                     data = normalize_compact1(data)
                     self.mode = 'new'
                     self.accept_board(data, time.monotonic())
-                    if not self.initialized:
-                        self.initialized=True
-                        threading.Thread(target=self.initialize,args=(data.get('boot_id'),),daemon=True,name='board-initial-parameters').start()
+                    self._schedule_refresh(data.get('boot_id'))
             if self.mode == 'legacy':
                 if now >= self.next_motion:
                     self.next_motion = now + .3

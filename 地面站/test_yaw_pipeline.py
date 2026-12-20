@@ -16,7 +16,7 @@ class YawPipeline(unittest.TestCase):
         program = os.environ['R66_LOG_HARNESS']
         command = ['wsl.exe', '-e'] if os.name == 'nt' and not program.lower().endswith('.exe') else []
         command.append(program)
-        for axis in ('EQ', 'DW', 'W1', 'W2', 'DIRECT', 'TASK'):
+        for axis in ('EQ', 'DW', 'W1', 'W2', 'DIRECT', 'TASK', 'NOLOG', 'COORD1', 'COORD2'):
             with self.subTest(axis=axis):
                 raw = subprocess.check_output(command + [axis])
                 pages = iter(map(json.loads, raw.splitlines()))
@@ -33,6 +33,15 @@ class YawPipeline(unittest.TestCase):
                                       server=SimpleNamespace(monitor=SimpleNamespace(url='fixture')))
                 exported = movement_logs.export(app)
                 self.assertIsNone(next(pages, None))
+                fixture_dir = os.environ.get('R66_WATER_FIXTURE_DIR')
+                if fixture_dir and axis in ('W1', 'W2', 'DIRECT', 'COORD1', 'COORD2'):
+                    (Path(fixture_dir) / f'{axis}-synthetic.jsonl').write_bytes(exported)
+                if axis=='NOLOG':
+                    header,*events=map(json.loads,exported.splitlines())
+                    self.assertEqual(header['sample_end'],0)
+                    self.assertTrue(all(r['type']=='event' for r in events))
+                    self.assertTrue(any(r['action']=='water_setup' and 'log=0 ballast_g=45' in r['detail'] for r in events))
+                    self.assertTrue(any('motion_complete' in r['detail'] for r in events))
                 script = 'test_yaw_registration.mjs' if axis in ('EQ','DW') else 'test_water_review.mjs'
                 subprocess.run(['node', script, '--board-pages', axis],
                                cwd=Path(__file__).parent, input=exported, check=True)

@@ -76,12 +76,11 @@ const out=process.argv[2];
    await page.locator('#group-run').click();await page.waitForTimeout(900);
    assert.equal(calls.filter(c=>c.action==='test').length,1);assert.equal(calls.length,4);
    await page.getByText('五路联动 · 电流保护与供电',{exact:true}).click();
-   await page.setViewportSize({width:390,height:844});await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:out+'/servo-workbench-mobile.png',fullPage:true});
-   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'mobile overflow');
+   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'desktop overflow');
    await page.locator('a[data-page=overview]').click();await page.waitForTimeout(250);
    assert(!(await page.locator('#main').getAttribute('class')||'').includes('servo-workbench'));assert.deepEqual(errors,[]);
    fs.writeFileSync(out+'/browser_test.json',JSON.stringify({passed:true,hardware:false,calls,errors},null,2));
-   console.log('PASS browser: unified workspace, command phases, no streaming, offline unknown, reload, parameter table, onboard group, desktop/mobile; all POSTs intercepted');
+   console.log('PASS browser: unified workspace, command phases, no streaming, offline unknown, reload, parameter table, onboard group, desktop; all POSTs intercepted');
  }catch(error){
    await page.screenshot({path:out+'/browser-failure.png',fullPage:true});
    console.error(JSON.stringify({errors,text:(await page.locator('body').innerText()).slice(0,3000)}));

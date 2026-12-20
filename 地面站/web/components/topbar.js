@@ -34,7 +34,8 @@ export function mountTopbar(host, navigate) {
   host.innerHTML = `<nav aria-label="主导航"><button data-page="motion">池试</button><button data-page="logs">日志</button>
     <select id="tools" aria-label="工具"><option value="">工具</option>${pages.map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select></nav>
     <div class="status"><button id="connect">正在搜索主板…</button> <span id="live-status">等待遥测</span></div>
-    <button class="danger" id="stop">■ 全部停止</button>
+    <span id="stop-status" role="alert"></span>
+    <button type="button" class="danger" id="stop" aria-label="急停" title="停止全部 PWM 和运动任务，不切断电源">■ 急停</button>
     <dialog id="connection"><h2>主板连接</h2><div id="found">正在读取发现状态…</div>
     <div class="actions"><button id="scan">搜索主板</button><label>主板地址<input id="board-url" placeholder="http://172.20.10.2"></label>
     <button id="manual">手动连接</button><button id="disconnect">断开</button><button id="close">关闭</button></div>
@@ -42,7 +43,9 @@ export function mountTopbar(host, navigate) {
   host.querySelectorAll('[data-page]').forEach(button => button.onclick = () => navigate(button.dataset.page));
   host.querySelector('#tools').onchange = e => {if(e.target.value)navigate(e.target.value);else navigate('motion');};
   const dialog = host.querySelector('dialog');
-  host.querySelector('#connect').onclick = () => { dialog.showModal(); void discover(); };
+  // Modal dialogs make the only stop button inert.
+  host.querySelector('#connect').onclick = () => { dialog.show(); void discover(); };
+  host.addEventListener('keydown',e=>{if(e.key==='Escape'&&dialog.open)dialog.close();});
   host.querySelector('#close').onclick = () => dialog.close();
 
   async function discover() {
@@ -71,11 +74,25 @@ export function mountTopbar(host, navigate) {
     store.cancelPreview?.(); await api('/gcs/api/connect', { source: 'offline' }); dialog.close(); notify('已请求断开');
   });
   // 急停始终接受点击，不使用普通 task 的执行中互斥。
+  const stopStatus=host.querySelector('#stop-status');
+  let stopRequest=0;
   host.querySelector('#stop').onclick = async () => {
+    const request=++stopRequest;
+    if(dialog.open)dialog.close();
+    const response=api('/gcs/api/stop', {});
     window.dispatchEvent(new Event('trial-stop'));
     store.cancelPreview?.();
-    try { const result = await api('/gcs/api/stop', {}); notify(result.message || '停止请求已完成；舵机电源可能仍接通'); }
-    catch (error) { notify('停止未确认：' + error.message, true); }
+    stopStatus.textContent='等待急停回执';
+    try {
+      const result=await response;
+      if(request!==stopRequest)return;
+      stopStatus.textContent=result.ok===true&&result.pwm_stopped===true?'':'主板停机未确认';
+      notify(result.message || '急停请求已返回，请核实 PWM 状态',!!stopStatus.textContent);
+    } catch (error) {
+      if(request!==stopRequest)return;
+      stopStatus.textContent='急停未确认';
+      notify('急停未确认：' + error.message, true);
+    }
   };
   function update() {
     const s = store.state, link = s.link || {}, p = s.power || {}, group = s.servo_group || {}, leds = s.status_leds || s.leds || {};

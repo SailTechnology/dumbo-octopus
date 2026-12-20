@@ -174,7 +174,6 @@
 #ft-output table :is(th,td) { padding-block:5px; }
 .air-panel .actions { display:flex; gap:6px; flex-wrap:wrap; margin:10px 0; }
 #air-message { min-height:1.5em; color:#695110; overflow-wrap:anywhere; }
-#air-stop { color:#a22a26; border-color:#d9aaa7; }
 #air-steps button { min-width:50px; padding:6px; }
 #air-steps button[aria-pressed=true] { color:#fff; background:#116958; }
 @media(max-width:840px) {

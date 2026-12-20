@@ -1,4 +1,5 @@
 import {readExport,runTimes} from './yaw-registration.js';
+import {archive} from './fin-mapping.js';
 
 export const reasons=['','传感器或时序','运行边界','拍长','角速度积分不符','拍频范围','响应过弱或超限',
   '拟合或留出误差','双向响应不符','停机中断','超时','基线漂转','深度或倾角','反序预测不符'];
@@ -13,12 +14,15 @@ const legacy='r66_wrist_k3';
 export const versions={[protocol]:'K4B',[recoveryGuard]:'K4R',[support]:'K4S',[yawGuard]:'K4Y',[trim]:'K4T',[guarded]:'K4G',r66_wrist_k4:'K4',[legacy]:'K3'};
 const withRecovery=[protocol,recoveryGuard];
 const withYawGuard=[...withRecovery,support,yawGuard];
-const waterTrials=[10,11,12,13,14,15];
-const headingTrial=trial=>trial===13||trial===15;
-// water_direct_response(): nominal 1 Hz yaw rate from the K4B lift prior, not measured.
+const waterTrials=[10,11,12,13,14,15,16];
+const headingTrial=trial=>trial===13||trial===15||trial===16;
+export const coordMap='r66-coord-v1';
+export const forwardTrial=run=>run?.trial===11||(run?.trial===16&&run.task?.forward_pct>0);
+// Historical 1.2 fixed preset; 1.4 reports a control scale and no fitted gain.
 const fixedGain=7.4*.75*1.9222938;
-// r66_water.h warning flags; compact live telemetry may omit allocation_flags.
+// 1.2 fixed preset only. 1.3 reused bits 20/21 for pitch/course.
 export const waterWarning={depth:262144,heave:524288,course:1048576,weak:2097152,roll:4194304,pitch:8388608,rate:16777216};
+const warningMask=Object.values(waterWarning).reduce((a,b)=>a|b,0);
 export function probeReason(reason,mask,trial,pitchOnly=false){
   if(reason!==11&&reason!==12)return reasons[reason]||'状态异常';
   if(!Number.isInteger(mask)||mask<1||mask>(trial===14?63:31))return '基线或支撑不稳，缺少有效分项';
@@ -27,8 +31,19 @@ export function probeReason(reason,mask,trial,pitchOnly=false){
   return items.filter((_,i)=>mask&(1<<i)).join('、');
 }
 export const clearance='c40b67dbd3814f8aac756f860016c8a9d1be3c967cdca342d050d7d03a40b550';
-export const waterAmplitude=(wrist,id)=>wrists[wrist]?(wrist===1?45:35)-([12,13,14,15].includes(id)?1.25:0):null;
+export const taskProof='23b5c808f1fbfc2dd1dbc26a7644c92ed38611e980f1599464b7b4aada21cc4f';
+export const waterAmplitude=(wrist,id,online=false)=>online&&wrist===2&&[10,15,16].includes(id)?45:
+  wrists[wrist]?(wrist===1?45:35)-([12,13,14,15].includes(id)?1.25:0):null;
 const prior='r66-cfd-1213-4b3dc31a986b';
+const effort='r66-effort-v1';
+const cfdProvider='r66-cfd-first-v1';
+const cfdSource='cfd_bare_plus_delta';
+const cfdData='r66-cfd-first-v1-20261220';
+const cfdDataSha='b8686aed78a16aafb4f59f88e4b4593975124348129ff16b2d7beed2ca74c9ba';
+const cfdReference='geometric_center_v1';
+const cfdReferenceSha='bc0776bfa7cc9f8187e1ddb3b5a8b1ba69b5c9920017d4b7ff29164b02f87797';
+const cfdGeometrySha='33e2c9e6ab75e413e0b53c8639a290e1cf97c801626fe0d74da8fe1ddde315c6';
+const cfdMotionSha='8d1ca8bc4c0b8886d01cc0d9880ea1bc9137d085fa02e42b7e276484642f0443';
 const check=(ok,why)=>{if(!ok)throw Error(why);};
 const inRange=(v,a,b)=>Number.isFinite(v)&&v>=a&&v<=b;
 const near=(v,w,e=.0001)=>Number.isFinite(v)&&Math.abs(v-w)<=e;
@@ -45,8 +60,29 @@ function event(run,action){
 
 function taskSettings(run,envelope,trial,wrist,version){
   const events=run.events.filter(e=>e.action==='water_task');
-  if(!events.length&&[undefined,'0'].includes(envelope.task))return null;
-  check(version===protocol&&envelope.task==='1'&&[10,11,15].includes(trial)&&
+  if(trial!==16&&!events.length&&[undefined,'0'].includes(envelope.task))return null;
+  const coord=trial===16;
+  const online=coord?envelope.map===coordMap:envelope.map===effort;
+  let model;
+  if(coord){
+    model=event(run,'coord_model');
+    const valid='协同模型来源、数据集或腕态不符';
+    check(online&&model.ref===archive.model_reference_sha256&&inRange(Number(model.sz),.01,10),valid);
+    if(model.provider===cfdProvider){
+      const data=event(run,'coord_data'),ref=event(run,'coord_reference'),assets=event(run,'coord_assets');
+      check(model.source===cfdSource&&data.data===cfdData&&data.data_sha===cfdDataSha&&
+        ref.cfd_ref===cfdReference&&ref.cfd_ref_sha===cfdReferenceSha&&
+        assets.geometry===cfdGeometrySha&&assets.motion===cfdMotionSha,valid);
+      model={...model,...data,...ref,...assets};
+    }else check(model.provider==='r66-bench-prior-v1'&&model.source===(wrist===1?'bare':'open8mm')&&
+      !run.events.some(e=>['coord_data','coord_reference','coord_assets'].includes(e.action)),valid);
+  }
+  const setup=run.events.find(e=>e.action==='water_setup')?.fields;
+  if(online||setup?.proof!==undefined){
+    check(online&&event(run,'water_setup').proof===taskProof&&Number(setup.plan)>0&&
+      event(run,'motion_load').adapt==='1','在线任务包络、配平模式或任务号不符');
+  }
+  check(version===protocol&&envelope.task==='1'&&[10,11,15,16].includes(trial)&&
     (wrist!==2||envelope.w4_extra_um==='680'),'任务标记、模式或腕态不符');
   const data=event(run,'water_task');
   const vector=(s,n)=>{
@@ -59,17 +95,46 @@ function taskSettings(run,envelope,trial,wrist,version){
   const wait_ms=Number(data.wait),run_s=Number(data.run),forward_pct=Number(data.fwd);
   check(Number.isInteger(wait_ms)&&inRange(wait_ms,1000,60000)&&Number.isInteger(run_s)&&inRange(run_s,3,120)&&
     inRange(min_hz,.8,1.5)&&inRange(start_hz,min_hz,max_hz)&&max_hz<=1.5&&
-    inRange(a_deg,trial===11?25:30,waterAmplitude(wrist,trial))&&inRange(b_deg,trial===11?20:40,40)&&
+    inRange(a_deg,trial===11?25:30,waterAmplitude(wrist,trial,online))&&inRange(b_deg,trial===11?20:coord&&forward_pct>0?30:40,40)&&
     depth_kp>0&&depth_kp<=3&&depth_ki<=1&&depth_kd<=4&&yaw_kp<=.2&&yaw_kd<=.15&&
-    (trial!==15||yaw_kp>0)&&inRange(yaw_pct,1,100)&&inRange(forward_pct,1,100),'任务参数越界');
-  return {min_hz,start_hz,max_hz,a_deg,b_deg,depth_kp,depth_ki,depth_kd,yaw_kp,yaw_kd,yaw_pct,forward_pct,wait_ms,run_s};
+    (![15,16].includes(trial)||yaw_kp>0)&&inRange(yaw_pct,1,100)&&
+    (inRange(forward_pct,1,100)||(coord&&forward_pct===0)),'任务参数越界');
+  return {online,...(coord?{model}:{}),min_hz,start_hz,max_hz,a_deg,b_deg,depth_kp,depth_ki,depth_kd,yaw_kp,yaw_kd,yaw_pct,forward_pct,wait_ms,run_s};
+}
+
+function checkCoordFrame(r,t,limit){
+  const [hz,w,br,dw,ar,eq,rb,fb,a,ap,b,da]=r.gait_parameters,e=.0001;
+  check(near(hz,r.frequency_hz)&&inRange(hz,t.min_hz-e,t.max_hz+e)&&inRange(ap,-45-e,-15+e)&&
+    Math.abs(w)<=.30+e&&Math.max(Math.abs(ar),Math.abs(br))<=.06+e&&Math.abs(rb)<=4+e&&
+    Math.abs(fb)<=3+e&&Math.abs(da)<=2+e&&inRange(b,30-e,t.b_deg+e),'协同步态超出本轮参数域');
+  for(const side of [-1,1]){
+    const amp=a+side*da,base=1+Math.abs(w-side*dw);
+    check(inRange(amp,30-e,t.a_deg+e)&&Math.abs(eq+side*rb)+amp<=limit+e&&
+      Math.abs(fb)+b<=40+e,'逐侧整拍包络越界');
+    check(2*Math.PI*hz*Math.max(amp*(base+2*Math.abs(ar)),b*(base+2*Math.abs(br)))<=450.01,'整拍指令角速度越界');
+  }
+  if(t.forward_pct===0)check(rb===0&&fb===0&&da===0&&b===40&&near(a,Math.min(t.a_deg,limit-Math.abs(eq))),
+    '零推进协同悬停族不符');
+  const p=r.predicted_wrench,g=r.target_wrench,d=r.allocation_residual;
+  check([[p,6],[g,5],[d,5],[r.rpy_deg,3],[r.adaptive_parameters,5]].every(([v,n])=>
+    Array.isArray(v)&&v.length===n&&v.every(Number.isFinite))&&inRange(r.adaptive_parameters[3],.79999,1.20001)&&
+    Number.isInteger(r.allocation_evaluations)&&inRange(r.allocation_evaluations,1,47)&&
+    (r.allocation_flags&16385)===16385,'协同模型、求解次数或先验标记无效');
+  const roll=r.rpy_deg[0]*Math.PI/180,pitch=r.rpy_deg[1]*Math.PI/180;
+  const yz=p[1]*Math.sin(roll)+p[2]*Math.cos(roll);
+  const y=[p[3],p[4],Number(t.model.sz)*(-p[0]*Math.sin(pitch)+yz*Math.cos(pitch)),
+    eq/3.75,p[0]*Math.cos(pitch)+yz*Math.sin(pitch)];
+  check(inRange(r.forward_fraction,0,1)&&r.forward_request_n>=0&&
+    near(g[4],r.forward_request_n*r.forward_fraction,.00001)&&
+    y.every((v,i)=>near(g[i]-v,d[i],.00002)),'协同目标、预测与残差不一致');
 }
 
 function checkEnvelope(rows,run,trial,wrist,version,task){
+  const fixedPreset=trial===15 && Number(event(run,'motion_envelope').lag)===.4;
   const map=event(run,'motion_mapping'),center=map.center?.split('/').map(Number);
   check(map.ch==='1/0/4/3'&&map.dir==='-1/-1/-1/-1'&&map.span==='1000/1000/1000/1000'&&
     Number(map.flap)===120&&center?.length===5&&[0,1,3,4].every(i=>center[i]===1500),'通道标定不符');
-  const limit=wrist===1?47.5:37.5,s2=rows[0].pwm_us?.[2];
+  const limit=wrist===1?47.5:task?.online&&trial!==11?46:37.5,s2=rows[0].pwm_us?.[2];
   check(s2===null||Number.isInteger(s2)&&inRange(s2,500,2500),'S2 脉宽无效');
   for(const [i,r] of rows.entries()){
     const u=r.pwm_us,q=r.gait_parameters,prev=rows[i-1];
@@ -86,19 +151,22 @@ function checkEnvelope(rows,run,trial,wrist,version,task){
       continue;
     }
     const hz=r.frequency_hz,warp=trial!==11?0:-.2+(wrist===1?.14*Math.min(1,Math.max(0,(hz-1.3)/.2)):0);
-    check(inRange(hz,(task?.min_hz??.8)-.00001,(task?.max_hz??1.5)+.00001)&&near(q[0],hz)&&
-      near(q[1],warp*(task?.forward_pct??100)/100)&&near(q[8],task?.a_deg??waterAmplitude(wrist,trial))&&
+    const amplitude=task?.online?Math.min(task.a_deg,limit-Math.abs(q[5])):task?.a_deg??waterAmplitude(wrist,trial);
+    if(trial===16)checkCoordFrame(r,task,limit);
+    else check(inRange(hz,(task?.min_hz??.8)-.00001,(task?.max_hz??1.5)+.00001)&&near(q[0],hz)&&
+      near(q[1],warp*(task?.forward_pct??100)/100)&&near(q[8],amplitude)&&
       q[9]===-30&&near(q[10],task?.b_deg??40)&&[2,4,6,7,11].every(j=>q[j]===0),'拍频或步态超出本次指令域');
-    const maxEq=[12,13,15].includes(trial)?3.75*(task?.yaw_pct??100)/100+.00001:0;
+    const maxEq=[12,13,15,16].includes(trial)?3.75*(task?.yaw_pct??100)/100+.00001:0;
     check(near(q[3],-.02*q[5],.00001)&&Math.abs(q[5])<=maxEq,'EQ 与 DW 组合不符');
     const course=trial===11||trial===15||(trial===13&&withYawGuard.includes(version))?30:60;
-    const normal=[10,11,15].includes(trial);
+    const normal=[10,11,15,16].includes(trial);
     const valid=(v,limit)=>normal?Number.isFinite(scalar(v)):inRange(scalar(v),-limit,limit);
     check(Number.isFinite(scalar(r.depth_integral_force_n))&&valid(r.depth_error_m,.08001)&&
       inRange(scalar(r.yaw_error_deg),normal?-180:-course,normal?180:course)&&valid(r.depth_rate_mps,.10001)&&
       Number.isInteger(r.allocation_flags)&&r.allocation_flags>=0,'深度、航向或限幅记录异常');
-    if(trial===15)check(r.rpy_deg?.length===3&&r.rpy_deg.every(Number.isFinite)&&
-      Math.abs(r.rpy_deg[0])<=180&&Math.abs(r.rpy_deg[1])<20,'倾角记录异常或俯仰达到 20° 保护阈值');
+    if(trial===15||trial===16)check(r.rpy_deg?.length===3&&r.rpy_deg.every(Number.isFinite)&&
+      Math.abs(r.rpy_deg[0])<=180&&Math.abs(r.rpy_deg[1])<=90&&(!fixedPreset||Math.abs(r.rpy_deg[1])<20),
+      '倾角记录异常或达到历史俯仰保护阈值');
   }
   return rows[0].control_ticks===0?rows.slice(1):rows;
 }
@@ -212,6 +280,73 @@ function depthTrace(rows,task){
     pitch_peak_deg:attitude?peak(rows.map(r=>r.rpy_deg[1])):null};
 }
 
+function depthSlope(t,z){
+  const tc=mean(t),zc=mean(z);
+  return 1000*mean(t.map((x,i)=>(x-tc)*(z[i]-zc)))/mean(t.map(x=>(x-tc)**2));
+}
+
+function pressureSlope(rows,fromMs){
+  if(rows.some(r=>r.flags&128))return null;
+  const samples=rows.filter(r=>r.uptime_ms-scalar(r.depth_sample_age_ms)>=fromMs);
+  const pressure=pressureTrace(samples);
+  if(!pressure || pressure.distinct<8 || pressure.max_gap_ms>250)return null;
+  const points=new Map(samples.map(r=>[r.uptime_ms-scalar(r.depth_sample_age_ms),100*scalar(r.depth_m)]));
+  return depthSlope([...points.keys()],[...points.values()]);
+}
+
+// Window times refer to the board's actual start, not placement or the first
+// remaining frame in a wrapped buffer. Never use the window as a verdict.
+export function reviewWindow(session,from_s,to_s){
+  const starts=session.events.filter(e=>e.action==='state'&&e.fields.reason==='pool_trial_running');
+  check(starts.length===1&&Number.isSafeInteger(starts[0].uptime_ms),'缺少唯一的起拍时间');
+  check(Number.isFinite(from_s)&&Number.isFinite(to_s)&&from_s>=0&&to_s>from_s,'请核对区间起止时间');
+  const start=starts[0].uptime_ms,from=start+from_s*1000,to=start+to_s*1000;
+  const rows=session.samples.filter(r=>r.uptime_ms>=from&&r.uptime_ms<to);
+  check(rows.length>1&&rows[0].uptime_ms-from<=40&&to-rows.at(-1).uptime_ms<=40&&
+    rows.every((r,i)=>!i||r.seq===rows[i-1].seq+1&&inRange(r.uptime_ms-rows[i-1].uptime_ms,1,40)),
+    '该区间没有连续的运动记录');
+  const hz=rows.map(r=>r.frequency_hz);
+  const angle=i=>rows.every(r=>Number.isFinite(r.rpy_deg?.[i]))?peak(rows.map(r=>r.rpy_deg[i])):null;
+  const amplitude=rows.map(r=>r.gait_parameters?.[8]);
+  // Four fin channels only. Pack voltage is not individual servo bus voltage.
+  const watts=rows.map(r=>{
+    const v=scalar(r.voltage_v),a=[0,1,3,4].map(i=>r.current_a?.[i]);
+    return Number.isFinite(v)&&v>0&&a.every(Number.isFinite)?v*a.reduce((x,y)=>x+y,0):null;
+  });
+  const duration=rows.at(-1).uptime_ms-rows[0].uptime_ms;
+  const power=watts.every(Number.isFinite)?watts.slice(1).reduce((sum,w,i)=>
+    sum+(watts[i]+w)*.5*(rows[i+1].uptime_ms-rows[i].uptime_ms),0)/duration:null;
+  return {from_s,to_s,frames:rows.length,range_hz:hz.every(Number.isFinite)?[Math.min(...hz),Math.max(...hz)]:null,
+    mean_a_deg:amplitude.every(Number.isFinite)?mean(amplitude):null,estimated_fin_power_w:power,
+    roll_peak_deg:angle(0),pitch_peak_deg:angle(1),depth_slope_cm_s:pressureSlope(rows,from)};
+}
+
+// Descriptive only, also for interrupted sessions. Do not bridge sample gaps
+// or turn repeated logger snapshots into new pressure measurements.
+function observations(rows,maxHz){
+  let start=0,best=null,wraps=0,step=null;
+  for(let i=0;i<rows.length;i++){
+    const r=rows[i],prev=rows[i-1];
+    const adjacent=prev && r.seq===prev.seq+1 && inRange(r.uptime_ms-prev.uptime_ms,1,40);
+    if(adjacent && [r.rpy_deg?.[2],prev.rpy_deg?.[2],scalar(r.yaw_error_deg),scalar(prev.yaw_error_deg)].every(Number.isFinite)
+       && Math.abs(r.rpy_deg[2]-prev.rpy_deg[2])>180){
+      wraps++;
+      step=Math.max(step??0,Math.abs(scalar(r.yaw_error_deg)-scalar(prev.yaw_error_deg)));
+    }
+    if(!adjacent)start=i;
+    if(maxHz===null || !near(r.frequency_hz,maxHz,.001) || (r.flags&128)){start=i+1;continue;}
+    const ms=r.uptime_ms-rows[start].uptime_ms;
+    if(ms>=1000 && (!best || ms>best.ms))best={start,end:i,ms};
+  }
+  const slope=best?pressureSlope(rows.slice(best.start,best.end+1),rows[best.start].uptime_ms):null;
+  const yaw=rows.map(r=>scalar(r.yaw_error_deg)).filter(Number.isFinite);
+  const last=scalar(rows.at(-1).yaw_error_deg);
+  return {frames:rows.length,span_s:(rows.at(-1).uptime_ms-rows[0].uptime_ms)/1000,
+    yaw_peak_deg:yaw.length?peak(yaw):null,last_yaw_error_deg:Number.isFinite(last)?last:null,
+    yaw_wraps:wraps,max_wrap_error_step_deg:step,max_hz:maxHz,
+    longest_at_max_s:best?best.ms/1000:null,depth_slope_at_max_cm_s:slope};
+}
+
 // Diagnostic only. Deduplicate the pressure conversions before fitting the
 // trend. Neither the trim state nor the frequency margin is measured thrust.
 function supportTrace(rows,tail,run,version){
@@ -226,9 +361,11 @@ function supportTrace(rows,tail,run,version){
   if(recovery.length)check(withRecovery.includes(version)&&run.wrist===2&&[12,14].includes(run.trial)&&
     recovery.every(r=>inRange(r.uptime_ms-run.start_ms,2580,4970)&&r.gait_parameters[5]===0),
     '基线补偿腕态、动作或时间异常');
-  const cap=r=>marked(r)?Math.min(40,.5*run.weight_mn):40;
+  const cap=r=>run.trial===16?150-run.weight_mn:
+    run.task?.online?70*run.task.max_hz**2-run.weight_mn:marked(r)?Math.min(40,.5*run.weight_mn):40;
+  const bottom=run.trial===16?20-run.weight_mn:run.task?.online?70*run.task.min_hz**2-run.weight_mn:-40;
   const trim=r=>1000*scalar(r.depth_integral_force_n);
-  check(rows.every(r=>inRange(trim(r),-40.001,cap(r)+.001)),'配平超界');
+  check(rows.every(r=>inRange(trim(r),bottom-.001,cap(r)+.001)),'配平超界');
   const hz=tail.map(r=>r.frequency_hz);
   const samples=new Map();
   for(const r of tail){
@@ -238,14 +375,13 @@ function supportTrace(rows,tail,run,version){
   const t=[...samples.keys()],z=[...samples.values()];
   const rate=t.length>1?1000*(t.length-1)/(t.at(-1)-t[0]):0;
   const enough=t.length>=20&&rate>=8&&t.at(-1)-t[0]>=2500&&run.center_ms-t.at(-1)<=250;
-  const tc=mean(t),zc=mean(z);
-  const slope=enough?1000*mean(t.map((x,i)=>(x-tc)*(z[i]-zc)))/mean(t.map(x=>(x-tc)**2)):null;
+  const slope=enough?depthSlope(t,z):null;
   const pitch=tail.map(r=>r.rpy_deg?.[1]);
   return {engaged:weak,activation_s:weak?(rows[first].uptime_ms-run.start_ms)/1000:null,
     recovery_frames:recovery.length,recovery_first_s:recovery.length?(recovery[0].uptime_ms-run.start_ms)/1000:null,
     relative_end:weak?Math.min(1,1-run.tail_trim_mn/run.weight_mn):null,
     top_hz:(run.task?.max_hz??1.5)-Math.max(...hz),bottom_hz:Math.min(...hz)-(run.task?.min_hz??.8),
-    at_limit_pct:100*mean(tail.map(r=>Number(trim(r)>=cap(r)-.01||trim(r)<=-39.99))),
+    at_limit_pct:100*mean(tail.map(r=>Number(trim(r)>=cap(r)-.01||trim(r)<=bottom+.01))),
     depth_slope_cm_s:slope,conversion_rms_cm:enough?rms(z):null,
     pitch_pp_deg:pitch.every(Number.isFinite)?Math.max(...pitch)-Math.min(...pitch):null};
 }
@@ -265,17 +401,48 @@ function rejectedTrace(run,first,version){
     const start=run.events.find(e=>e.action==='state'&&e.fields.reason==='pool_trial_running');
     if(first!==run.samples[0]||!start||!near(first.uptime_ms,start.uptime_ms,40)||
        Number(envelope.wrist)!==first.water_wrist||Number(envelope.water)!==first.water_id||
-       envelope.map!==prior||Number(config.rev)!==first.revision||Number(config.fmax)!==(task?.max_hz??1.5)||
-       ![10,11,12,13,14,15].includes(first.water_id)||!wrists[first.water_wrist])return null;
+       envelope.map!==(task?.model?coordMap:task?.online?effort:prior)||Number(config.rev)!==first.revision||Number(config.fmax)!==(task?.max_hz??1.5)||
+       !waterTrials.includes(first.water_id)||!wrists[first.water_wrist])return null;
     extraBound(envelope,first.water_wrist,version);
     return depthTrace(checkEnvelope(run.samples,run,first.water_id,first.water_wrist,version,task),task);
   }catch{return null;}
 }
 
-function analyze(run,poolTrials,version){
+function waterTimes(run,poolTrials,trial,task){
+  const manual=task?.online&&event(run,'water_setup').end==='manual';
+  let start,center=null,stop,reason;
+  if(manual){
+    const [first,last]=run.events.filter(e=>e.action==='state');
+    start=first?.uptime_ms;stop=last?.uptime_ms;reason=last?.fields.reason;
+    check(first?.result===0&&first.fields.reason==='pool_trial_running'&&
+      first.fields.pwm==='1'&&first.fields.motion==='1'&&last?.result===0&&
+      ['manual_control_stop','pool_trial_manual_stop'].includes(reason)&&
+      last.fields.pwm==='0'&&last.fields.motion==='0'&&
+      Number.isInteger(start)&&Number.isInteger(stop)&&stop>start,'运行或人工急停未确认');
+  }else{
+    [start,center,stop]=runTimes(run.events,'pool_trial_running');
+    const nominal=task?task.run_s*1000:{10:16000,11:8000,13:18000,15:60000}[trial];
+    check(near(stop-center,2300,60)&&(nominal?near(center-start,nominal,60):inRange(center-start,10800,19060)),
+      '主动段或回中时长不符');
+  }
+  const edges=manual?[[2,start],[5,stop]]:[[2,start],[6,center],[3,stop]];
+  let endEvent;
+  for(const [state,t] of edges){
+    const matches=poolTrials.filter(e=>Number(e.fields.trial)===trial&&Number(e.fields.state)===state&&
+      e.result===0&&e.fields.depth_control==='1'&&near(e.uptime_ms,t,60)&&
+      (state!==5||e.fields.reason===reason));
+    check(matches.length===1,'缺少板端执行或停止事件');
+    endEvent=matches[0];
+  }
+  if(manual)check(!poolTrials.some(e=>e!==endEvent&&e.uptime_ms>=start&&e.uptime_ms<=stop&&
+    ['3','4','5','6'].includes(e.fields.state)),'主动段内存在冲突的停止事件');
+  return {start,center,stop,manual:!!manual,reason,endEvent};
+}
+
+function analyze(run,poolTrials,version,confirmedStops){
   const samples=run.samples,initial=samples[0];
   const trial=initial.water_id,wrist=initial.water_wrist,revision=initial.revision;
-  check([10,11,12,13,14,15].includes(trial)&&[1,2].includes(wrist)&&Number.isInteger(revision),'动作、腕态或修订缺失');
+  check(waterTrials.includes(trial)&&[1,2].includes(wrist)&&Number.isInteger(revision),'动作、腕态或修订缺失');
   const rejection=run.events.find(e=>e.action==='yaw_probe'&&e.fields.reason!=='0');
   if(rejection){
     const win=run.events.find(e=>e.action==='probe_window')?.fields;
@@ -283,26 +450,20 @@ function analyze(run,poolTrials,version){
     const reason=Number(rejection.fields.reason);
     throw Error('板端拒收：'+probeReason(reason,withRecovery.includes(version)?Number(win?.baseline_mask):null,trial,win?.pitch!==undefined)+stats);
   }
-  const [start,center,stop]=runTimes(run.events,'pool_trial_running');
   const envelope=event(run,'motion_envelope'),config=event(run,'motion_config');
   const weight=Number(envelope.prior_mN);
   const task=taskSettings(run,envelope,trial,wrist,version);
   const pressureHz=[...withYawGuard,trim].includes(version)?Number(envelope.pressure_hz):null;
   if(pressureHz!==null)check([10,20,50].includes(pressureHz),'压力档位不符');
-  check(Number(envelope.water)===trial&&Number(envelope.wrist)===wrist&&envelope.map===prior&&
+  check(Number(envelope.water)===trial&&Number(envelope.wrist)===wrist&&envelope.map===(task?.model?coordMap:task?.online?effort:prior)&&
     Number.isInteger(weight)&&inRange(weight,task?20:60,task?150:95)&&Number(config.rev)===revision&&Number(config.fmax)===(task?.max_hz??1.5),
     '动作包络、先验或参数事件不符');
-  for(const [state,t] of [[2,start],[6,center],[3,stop]]){
-    check(poolTrials.some(e=>Number(e.fields.trial)===trial&&Number(e.fields.state)===state&&e.result===0&&
-      e.fields.depth_control==='1'&&near(e.uptime_ms,t,60)),'缺少板端执行或停止事件');
-  }
-  const duration=center-start,nominal=task?task.run_s*1000:{10:16000,11:8000,13:18000,15:60000}[trial];
-  check(near(stop-center,2300,60)&&(nominal?near(duration,nominal,60):inRange(duration,10800,19060)),
-    '主动段或回中时长不符');
+  const {start,center,stop,manual,reason,endEvent}=waterTimes(run,poolTrials,trial,task);
+  const activeEnd=center??stop;
   const rows=checkEnvelope(samples,run,trial,wrist,version,task);
-  check(rows.length&&near(rows[0].uptime_ms,start,40)&&inRange(center-rows.at(-1).uptime_ms,0,40),'运动样本首尾缺失');
-  const tail=rows.filter(r=>r.uptime_ms>=center-3000);
-  check(tail.length>=140&&tail[0].uptime_ms<=center-2965&&!tail.some(r=>r.flags&128),'末 3 秒缺帧或压力隔离');
+  check(rows.length&&near(rows[0].uptime_ms,start,40)&&inRange(activeEnd-rows.at(-1).uptime_ms,0,40),'运动样本首尾缺失');
+  const tail=rows.filter(r=>r.uptime_ms>=activeEnd-3000);
+  check(tail.length>=140&&tail[0].uptime_ms<=activeEnd-2965&&!tail.some(r=>r.flags&128),'末 3 秒缺帧或压力隔离');
   const trace=depthTrace(rows,task),recent=pressureTrace(tail);
   check(trace.pressure&&recent?.distinct>=12&&recent.max_gap_ms<=250&&
     tail.every(r=>near(scalar(r.depth_target_m),scalar(tail[0].depth_target_m))&&
@@ -311,13 +472,26 @@ function analyze(run,poolTrials,version){
   const d=r=>100*r.depth_error_m[0],y=r=>r.yaw_error_deg[0],hz=rows.map(r=>r.frequency_hz);
   const out={session:run.id,trial,wrist,revision,task,pressure_hz:pressureHz,weight_mn:weight,w4_extra_um:extraBound(envelope,wrist,version),
     s2_us:initial.pwm_us[2]??0,start_ms:start,center_ms:center,stop_ms:stop,
+    manual_stop:manual,active_ms:activeEnd-start,stop_reason:reason,
     frames:rows.length,range_hz:[Math.min(...hz),Math.max(...hz)],tail_hz:mean(tail.map(r=>r.frequency_hz)),
     depth_peak_cm:peak(rows.map(d)),depth_tail_cm:rms(tail.map(d)),yaw_peak_deg:peak(rows.map(y)),yaw_tail_deg:rms(tail.map(y)),
     heave_peak_cm_s:100*peak(rows.map(r=>scalar(r.depth_rate_mps))),
-    excursion_frames:rows.filter(r=>r.allocation_flags&0x3c0000).length,
+    excursion_frames:rows.filter(r=>r.allocation_flags&warningMask).length,
     clipped_frames:rows.filter(r=>r.allocation_flags&128).length,
     isolated_frames:rows.filter(r=>r.flags&128).length,force_limited_pct:100*mean(rows.map(r=>Number(!!(r.allocation_flags&1024)))),
     tail_trim_mn:scalar(rows.at(-1).depth_integral_force_n)*1000,depth_trace:trace};
+  const setup=run.events.find(e=>e.action==='water_setup')?.fields;
+  if(setup){
+    check(setup.log==='1'&&Number(setup.prior_mN)===weight&&Number.isInteger(Number(setup.ballast_g))&&
+      inRange(Number(setup.ballast_g),-1,5000),'任务配重或日志模式不符');
+    out.ballast_g=setup.ballast_g==='-1'?null:Number(setup.ballast_g);
+    out.plan_id=Number(setup.plan);
+    if(task?.online){
+      const a=rows.map(r=>r.gait_parameters[8]);
+      out.online={proof:setup.proof,a_range_deg:[Math.min(...a),Math.max(...a)],
+        balance_hz:trial===16?null:Math.sqrt(Math.max(0,weight+out.tail_trim_mn)/70)};
+    }
+  }
   if(withYawGuard.includes(version))out.support=supportTrace(rows,tail,out,version);
   const cycles=trial===14?6:version===legacy?8:10;
   if(trial===12||trial===14){
@@ -327,11 +501,33 @@ function analyze(run,poolTrials,version){
   if(trial===12){
     checkExcitation(rows,start,center,run.id%2?-1:1,cycles);
   }
-  if(headingTrial(trial)){
+  if(trial===16){
+    const range=xs=>[Math.min(...xs),Math.max(...xs)];
+    out.coord={source:task.model.source,provider:task.model.provider,peak_evaluations:Math.max(...rows.map(r=>r.allocation_evaluations)),
+      b_range_deg:range(rows.map(r=>r.gait_parameters[10])),
+      predicted_forward_mn:range(rows.map(r=>1000*(r.target_wrench[4]-r.allocation_residual[4]))),
+      tail_z_residual_mn:1000*rms(tail.map(r=>r.allocation_residual[2]))};
+  }
+  if(task?.online&&[15,16].includes(trial)){
+    const last=rows.at(-1);
+    check(envelope.source==='0'&&Number(envelope.anchor)===0&&Number(envelope.lag)===0&&
+      rows.every((r,i)=>r.yaw_autotrim===true&&inRange(r.yaw_response_dps,12,18)&&
+        inRange(r.yaw_bias_dps,-3,3)&&r.water_anchor_dps===0&&
+        Number.isInteger(r.water_updates)&&Number.isInteger(r.yaw_trim_updates)&&
+        r.water_updates>=(i?rows[i-1].water_updates:0)&&r.yaw_trim_updates>=(i?rows[i-1].yaw_trim_updates:0)&&
+        (r.water_updates?near(r.water_gain_dps,r.yaw_response_dps):r.water_gain_dps===0&&r.yaw_response_dps===15)),
+      '在线锁航状态或来源不符');
+    out.lock={online:true,first_observed_s:(rows[0].uptime_ms-start)/1000,
+      gain_dps:last.yaw_response_dps,updates:last.water_updates,bias_dps:last.yaw_bias_dps,
+      trim_updates:last.yaw_trim_updates};
+  }else if(headingTrial(trial)){
     const last=rows.at(-1),fixed=trial===15;
+    const pd=fixed && (setup!==undefined || (envelope.lag==='0' && last.water_gain_dps===0));
     if(fixed){
+      if(pd && !task)check(wrist===2&&weight===70&&out.w4_extra_um===680,'展腕固定预设不符');
       check(event(run,'motion_load').adapt==='0'&&envelope.source==='0'&&envelope.ref_hz==='0'&&
-        envelope.anchor==='0'&&Number(envelope.lag)===.4&&near(last.water_gain_dps,fixedGain)&&
+        envelope.anchor==='0'&&(pd?Number(envelope.lag)===0&&last.water_gain_dps===0:
+          Number(envelope.lag)===.4&&near(last.water_gain_dps,fixedGain))&&
         samples.every(r=>r.water_anchor_dps===0&&r.water_updates===0&&r.water_gain_dps===last.water_gain_dps),
         '固定参数锁航的来源、增益或更新记录异常');
     }else check(inRange(last.water_anchor_dps,6,60)&&near(last.water_anchor_dps,Number(envelope.anchor),.01)&&
@@ -339,11 +535,11 @@ function analyze(run,poolTrials,version){
         Number.isInteger(r.water_updates)&&r.water_updates>=(i?rows[i-1].water_updates:0)),'锁航锚点或更新记录无效');
     const enabled=rows.findIndex(r=>r.yaw_response_dps!==undefined);
     const firstMs=rows[enabled]?.uptime_ms-start;
-    check((fixed?inRange(firstMs,690,1060):inRange(firstMs,3440,7060))&&
+    check((pd?inRange(firstMs,0,60):fixed?inRange(firstMs,690,1060):inRange(firstMs,3440,7060))&&
       rows.slice(enabled).every(r=>inRange(r.yaw_response_dps,6,60)&&Number.isFinite(r.yaw_bias_dps)&&
         (fixed?typeof r.yaw_lost==='boolean':r.yaw_lost===false)),'没有连续有效的锁航反馈');
-    if(fixed)check(rows.slice(enabled).every(r=>r.yaw_response_dps===last.water_gain_dps&&
-      r.yaw_bias_dps===0&&r.yaw_trim_updates===0&&r.yaw_autotrim===false&&scalar(r.ramp)===1),
+    if(fixed)check(rows.slice(enabled).every(r=>r.yaw_response_dps===(pd?15:last.water_gain_dps)&&
+      r.yaw_bias_dps===0&&r.yaw_trim_updates===0&&r.yaw_autotrim===false&&(pd?inRange(scalar(r.ramp),0,1):scalar(r.ramp)===1)),
       '固定参数锁航出现变增益、偏置或自动修正');
     const refHz=Number(envelope.ref_hz);
     const gap=fixed?null:peak(rows.slice(enabled).map(r=>r.frequency_hz-refHz));
@@ -351,11 +547,11 @@ function analyze(run,poolTrials,version){
       check(rows.slice(0,enabled).every(r=>r.gait_parameters[5]===0),'接管前存在纠偏指令');
       if(!fixed&&out.support.engaged)check(firstMs>=3960,'开腕弱支撑锁航过早');
     }
-    out.lock={fixed,source_session:Number(envelope.source),ref_hz:refHz,lag_s:Number(envelope.lag),
+    out.lock={fixed,scale_dps:pd?15:null,source_session:Number(envelope.source),ref_hz:refHz,lag_s:Number(envelope.lag),
       first_observed_s:firstMs/1000,peak_gap_hz:gap,
       anchor_dps:last.water_anchor_dps,gain_dps:last.water_gain_dps,
       bias_dps:last.yaw_bias_dps,updates:last.water_updates};
-    if(fixed)out.disturbance={
+    if(fixed&&!pd)out.disturbance={
       roll_frames:rows.filter(r=>(r.allocation_flags&waterWarning.roll)||Math.abs(r.rpy_deg[0])>=20).length,
       roll_peak_deg:peak(rows.map(r=>r.rpy_deg[0])),pitch_peak_deg:peak(rows.map(r=>r.rpy_deg[1])),
       depth_frames:rows.filter(r=>(r.allocation_flags&waterWarning.depth)||Math.abs(d(r))>8.001).length,
@@ -364,11 +560,12 @@ function analyze(run,poolTrials,version){
       course_frames:rows.filter(r=>(r.allocation_flags&waterWarning.course)||Math.abs(y(r))>30).length,
       recovery_warning_frames:rows.filter(r=>(r.allocation_flags&waterWarning.weak)||r.yaw_lost||r.yaw_cycle_state===5).length};
   }
+  if(manual)confirmedStops.add(endEvent);
   return out;
 }
 
 function verifyLinks(r,previous,version){
-  if(r.trial===15||(!r.probe?.paired_dps&&!r.lock))return;
+  if([15,16].includes(r.trial)||(!r.probe?.paired_dps&&!r.lock))return;
   const same=previous&&!previous.error&&previous.trial===12&&previous.session+1===r.session&&
     previous.wrist===r.wrist&&previous.w4_extra_um===r.w4_extra_um&&
     previous.pressure_hz===r.pressure_hz&&
@@ -395,9 +592,22 @@ function verifyLinks(r,previous,version){
   p.paired_lag_s=(p.lag_s+last.lag_s)/2;
 }
 
+// Use the synchronized sensor quaternion (w,x,y,z), not the mounted body angles.
+// Keep the JSONL untouched, including missing and uncalibrated samples.
+export function worldAcceleration(row){
+  const q=row.attitude_quaternion_wxyz,a=row.accel_mps2,g=scalar(row.gravity_mps2);
+  if(!row.imu_calibrated || !(Number.isFinite(g)&&g>0) ||
+     !Array.isArray(q)||q.length!==4||!q.every(Number.isFinite)||Math.abs(Math.hypot(...q)-1)>.001 ||
+     !Array.isArray(a)||a.length!==3||!a.every(Number.isFinite))return null;
+  const [w,x,y,z]=q,[ax,ay,az]=a;
+  const tx=2*(y*az-z*ay),ty=2*(z*ax-x*az),tz=2*(x*ay-y*ax);
+  return [ax+w*tx+y*tz-z*ty,ay+w*ty+z*tx-x*tz,az+w*tz+x*ty-y*tx-g];
+}
+
 // A 50 Hz log can contain repeated snapshots of a single IMU conversion.
 // Never interpret the old independent-INS field as a live acceleration.
-function accelerationTrace(rows){
+function accelerationTrace(rows,source){
+  let maxAge=null,ratePeak=null;
   let count=0,peakNorm=0,peakZ=0,last=0,saturation=0,previous;
   for(const r of rows){
     const current=r.imu_saturation_events;
@@ -405,7 +615,11 @@ function accelerationTrace(rows){
       if(current>=previous)saturation+=current-previous;
       previous=current;
     }
-    const a=r.linear_accel_world_mps2;
+    const age=scalar(r.imu_age_ms);
+    if(Number.isFinite(age))maxAge=Math.max(maxAge??0,age);
+    if(Array.isArray(r.raw_gyro_dps)&&r.raw_gyro_dps.length===3&&r.raw_gyro_dps.every(Number.isFinite))
+      ratePeak=Math.max(ratePeak??0,Math.hypot(...r.raw_gyro_dps));
+    const a=source==='imu_accel_and_vqf_wxyz'?worldAcceleration(r):r.linear_accel_world_mps2;
     if(!(r.flags&4)||!r.imu_calibrated||!Number.isSafeInteger(r.imu_sensor_time_us)||
        r.imu_sensor_time_us<=last||!inRange(scalar(r.imu_age_ms),0,20)||
        !Array.isArray(a)||a.length!==3||!a.every(Number.isFinite))continue;
@@ -414,7 +628,9 @@ function accelerationTrace(rows){
     peakNorm=Math.max(peakNorm,Math.hypot(...a));
     peakZ=Math.max(peakZ,Math.abs(a[2]));
   }
-  return {distinct:count,frames:rows.length,peak_mps2:count?peakNorm:null,
+  const lastAge=scalar(rows.at(-1).imu_age_ms);
+  return {distinct:count,frames:rows.length,max_age_ms:maxAge,last_age_ms:Number.isFinite(lastAge)?lastAge:null,
+    rate_peak_dps:ratePeak,peak_mps2:count?peakNorm:null,
     vertical_peak_mps2:count?peakZ:null,saturation_increase:saturation};
 }
 
@@ -423,34 +639,52 @@ export function readWaterLog(text){
   check(Object.hasOwn(versions,h.water_protocol)&&h.water_clearance_sha256===clearance&&h.water_lift_prior===prior,
     '不是配套的 K4B、K4R、K4S、K4Y、K4T、K4G、K4 或 K3 运动日志，或净空校验不符');
   // Failure during placement has no new session ID and no corresponding samples.
-  const interruptions=poolTrials.filter(e=>[10,11,12,13,14,15].includes(Number(e.fields.trial))&&
-    ['4','5'].includes(e.fields.state)).map(e=>({trial:Number(e.fields.trial),uptime_ms:e.uptime_ms,
-      state:e.fields.state==='4'?'failed':'cancelled',reason:e.fields.reason}));
+  const interruptions=[],confirmedStops=new Set();
   const report={kind:'r66_water_review_v1',device_id:h.device_id,boot_id:h.boot_id,protocol:h.water_protocol,clearance_sha256:clearance,interruptions,
     sample_first:h.sample_first,sample_end:h.sample_end,sample_capacity_wrapped:h.sample_capacity_wrapped,
     fixture:h.device_id==='test',runs:[]};
   for(const run of [...sessions.values()].sort((a,b)=>a.id-b.id)){
     const first=run.samples.find(x=>x.water_id);
+    const setup=run.events.find(e=>e.action==='water_setup')?.fields;
+    if(!first && setup?.log==='0'){
+      const env=event(run,'motion_envelope');
+      const trial=Number(env.water),wrist=Number(env.wrist);
+      const task=run.events.some(e=>e.action==='water_task')?taskSettings(run,env,trial,wrist,h.water_protocol):null;
+      report.runs.push({session:run.id,trial,wrist,task,frames:0,log_enabled:false,
+        plan_id:Number(setup.plan),ballast_g:setup.ballast_g==='-1'?null:Number(setup.ballast_g),
+        weight_mn:Number(setup.prior_mN),stop_reason:run.events.find(e=>e.action==='state'&&e.fields.pwm==='0')?.fields.reason});
+      continue;
+    }
     if(!first)continue;
-    const imu=h.accel_source==='vqf_sensor_to_world_minus_gravity_z'?accelerationTrace(run.samples):null;
+    const maximum=Number(run.events.find(e=>e.action==='motion_config')?.fields.fmax);
+    const observed=observations(run.samples,inRange(maximum,.8,1.5)?maximum:null);
+    const imu=['imu_accel_and_vqf_wxyz','vqf_sensor_to_world_minus_gravity_z'].includes(h.accel_source)?
+      accelerationTrace(run.samples,h.accel_source):null;
     try{
-      const result=analyze(run,poolTrials,h.water_protocol);
+      const result=analyze(run,poolTrials,h.water_protocol,confirmedStops);
       verifyLinks(result,report.runs.at(-1),h.water_protocol);
-      report.runs.push({...result,imu});
+      report.runs.push({...result,imu,observed});
     }catch(e){
       const state=run.events.find(x=>x.action==='state'&&x.fields.motion==='0'&&x.fields.pwm==='0');
-      report.runs.push({session:run.id,trial:first.water_id,wrist:first.water_wrist,error:e.message,imu,
+      report.runs.push({session:run.id,trial:first.water_id,wrist:first.water_wrist,error:e.message,imu,observed,
+        ...(setup?{plan_id:Number(setup.plan),weight_mn:Number(setup.prior_mN),
+          ballast_g:setup.ballast_g==='-1'?null:Number(setup.ballast_g)}:{}),
         stop_reason:state?.fields.reason||null,depth_trace:rejectedTrace(run,first,h.water_protocol)});
     }
+  }
+  for(const e of poolTrials){
+    if(waterTrials.includes(Number(e.fields.trial))&&['4','5'].includes(e.fields.state)&&!confirmedStops.has(e))
+      interruptions.push({trial:Number(e.fields.trial),uptime_ms:e.uptime_ms,
+        state:e.fields.state==='4'?'failed':'cancelled',reason:e.fields.reason});
   }
   check(report.runs.length||interruptions.length,'日志中没有双腕态运动样本');
   return {report,sessions};
 }
 
 export function noteEvidence(run,samples,note){
-  check(!run.error&&[10,11,13,15].includes(run.trial)&&note?.video?.trim()&&note.contact_free===true,'缺少影像编号或无接触确认');
+  check(!run.error&&[10,11,13,15,16].includes(run.trial)&&note?.video?.trim()&&note.contact_free===true,'缺少影像编号或无接触确认');
   const result={video:note.video.trim(),contact_free:true};
-  if(run.trial===11){
+  if(forwardTrial(run)){
     const {along_cm,drift_cm,error_cm}=note;
     check(Number.isFinite(along_cm)&&Number.isFinite(drift_cm)&&Number.isFinite(error_cm)&&error_cm>0&&
       note.same_interval===true,'需要等时、同向、已标定的位移和合计误差界');
@@ -460,7 +694,7 @@ export function noteEvidence(run,samples,note){
       direction:net>error_cm?'前进':net< -error_cm?'后退':'未分辨'};
   }
   check(inRange(note.end_s,0,(run.center_ms-run.start_ms)/1000-1),'扰动结束时刻须在主动段且保留至少 1 秒');
-  const heading=run.trial===13||run.trial===15;
+  const heading=headingTrial(run.trial);
   if(heading){
     check(Number.isFinite(note.begin_s)&&note.begin_s>(run.lock||run.direct)?.first_observed_s&&note.begin_s<note.end_s,
       '扰动开始必须晚于首个锁航样本，且早于扰动结束');
@@ -478,6 +712,7 @@ export function noteEvidence(run,samples,note){
 }
 
 export function verdict(run){
+  if(run.log_enabled===false)return '运动日志关闭 · 仅有事件记录';
   if(run.error)return run.error+(run.stop_reason&&run.stop_reason!=='motion_complete'?' · '+run.stop_reason:'');
   const p=run.probe,e=run.evidence;
   if(run.trial===14){
@@ -494,8 +729,8 @@ export function verdict(run){
     return p.previous_session?'未配对':'仅单轮';
   }
   if(run.depth_tail_cm>(run.trial===11?3:2))return '深差超标';
-  if([13,15].includes(run.trial)&&run.yaw_tail_deg>5)return '航向超标';
-  if(run.trial===11)return e?e.direction+' · 净 '+e.net_cm.toFixed(1)+' cm':'深差达标，待核位移';
+  if(headingTrial(run.trial)&&run.yaw_tail_deg>5)return '航向超标';
+  if(forwardTrial(run))return e?e.direction+' · 净 '+e.net_cm.toFixed(1)+' cm':(run.trial===16?'深差与航向达标，待核位移':'深差达标，待核位移');
   return !e?'末段达标，未标扰动':!e.observed_excursion?'扰动结束后未观察到越界':
     e.recovery_s===null?'未持续回稳':'回稳 '+e.recovery_s.toFixed(2)+' s';
 }

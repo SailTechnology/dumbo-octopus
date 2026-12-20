@@ -1,19 +1,53 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {readWaterLog,noteEvidence,verdict,probeReason,clearance} from './web/water-review.js';
+import {readWaterLog,reviewWindow,noteEvidence,verdict,probeReason,clearance,worldAcceleration,waterWarning} from './web/water-review.js';
 import {archive} from './web/fin-mapping.js';
-import {directStatus,stopReason} from './web/components/water.js';
+import {stopReason} from './web/components/water.js';
+import {checkPackage,matchesTask} from './web/water-package.js';
 
-test('disturbance warnings and reported stop causes are distinct',()=>{
-  const live=directStatus({yaw_feedback_enabled:true,depth_error_m:-.1,depth_rate_mps:.15,yaw_error_deg:-90,yaw_lost:true});
-  assert.match(live,/固定参数锁航.*深差 -10.0.*升沉 15.0.*航向误差 -90.0.*回正响应告警/);
-  assert.equal(live.match(/偏差告警/g).length,3);
-  assert.match(directStatus({allocation_flags:2097152}),/回正响应告警/);
-  assert.match(directStatus({allocation_flags:4194304}),/横滚告警/);
-  assert.match(directStatus({body_rpy_deg:[-20,0,0]}),/横滚告警 -20.0°/);
-  assert.doesNotMatch(directStatus({body_rpy_deg:[19.9,0,0]}),/横滚告警/);
-  assert.doesNotMatch(directStatus({depth_error_m:.08,depth_rate_mps:-.1,yaw_error_deg:30}),/告警/);
+test('ground station rotates synchronized IMU samples, but not invalid or stale INS values',()=>{
+  const row={imu_calibrated:true,gravity_mps2:[9.8],accel_mps2:[1.25,0,9.8],
+    attitude_quaternion_wxyz:[Math.SQRT1_2,0,0,Math.SQRT1_2],linear_accel_world_mps2:[999,0,0]};
+  const [x,y,z]=worldAcceleration(row);
+  assert.ok(Math.abs(x)<1e-6&&Math.abs(y-1.25)<1e-6&&Math.abs(z)<1e-6);
+  assert.equal(worldAcceleration({...row,imu_calibrated:false}),null);
+  assert.equal(worldAcceleration({...row,accel_mps2:[0,null,1]}),null);
+  assert.equal(worldAcceleration({...row,attitude_quaternion_wxyz:[0,0,0,0]}),null);
+  assert.deepEqual(Object.values(waterWarning),[18,19,20,21,22,23,24].map(bit=>1<<bit));
+});
+
+test('portable draft is data only; readback includes physical ballast and log mode',()=>{
+  const pkg=checkPackage(JSON.parse(readFileSync(new URL('./examples/water-hold-60s.json',import.meta.url))));
+  assert.throws(()=>checkPackage({...pkg,action:'start'}));
+  assert.equal(pkg.water_task.a_deg,45);
+  assert.throws(()=>checkPackage({...pkg,schema:'dumbo-water-task/v2'}));
+  for(const patch of [{ballast_g:-1},{log_enabled:0},{a_deg:46},{b_deg:42},{run_s:121},{max_hz:.85}]){
+    assert.throws(()=>checkPackage({...pkg,water_task:{...pkg.water_task,...patch}}));
+  }
+  const board={id:15,wrist:2,weight_mn:70,w4_extra_um:680,task:{...pkg.water_task}};
+  assert.ok(matchesTask(board,pkg));
+  board.task.ballast_g=0;
+  assert.ok(!matchesTask(board,pkg));
+  board.task.ballast_g=null;board.task.log_enabled=false;
+  assert.ok(!matchesTask(board,pkg));
+});
+
+test('coordinated V3 accepts a full B hover or bounded cruise, not old single-step tasks',()=>{
+  const base=JSON.parse(readFileSync(new URL('./examples/water-hold-60s.json',import.meta.url)));
+  for(const wrist of [1,2]){
+    const pkg={...base,wrist,trial_id:16,water_task:{...base.water_task,forward_pct:0}};
+    assert.equal(checkPackage(pkg),pkg);
+    assert.throws(()=>checkPackage({...pkg,schema:'dumbo-water-task/v2'}));
+    assert.throws(()=>checkPackage({...pkg,trial_id:15}));
+    for(const patch of [{b_deg:39},{a_deg:29},{yaw_kp:0},{forward_pct:80,b_deg:29},{forward_pct:.5}])
+      assert.throws(()=>checkPackage({...pkg,water_task:{...pkg.water_task,...patch}}));
+    const cruise={...pkg,water_task:{...pkg.water_task,forward_pct:85,b_deg:30}};
+    assert.equal(checkPackage(cruise),cruise);
+  }
+});
+
+test('historical stop records remain readable',()=>{
   assert.match(stopReason({pool_trial_reason:'water_tilt',reason:'idle'}),/20°.*water_tilt/);
   assert.match(stopReason({reason:'water_pitch'}),/^俯仰达到 20°.*water_pitch/);
   assert.match(stopReason({reason:'water_rate'}),/航向速率超限或无效/);
@@ -92,6 +126,74 @@ test('fixed 60 s heading is independent of paired heading and rejects interrupte
   }
 });
 
+test('fixed PD leaves large motions to offline analysis',()=>{
+  const {header,events,frames}=directFixture(2);
+  const env=events.find(e=>e.action==='motion_envelope');
+  env.detail=env.detail.replace('lag=0.4','lag=0')+' task=1';
+  events.splice(3,0,{...env,action:'water_setup',detail:'session=1 plan=8 log=1 ballast_g=45 prior_mN=70'},
+    {...env,action:'water_task',detail:'session=1 wait=20000 run=60 hz=0.8/1/1.5 ab=33.75/40 z=0.68/0.13/0.95 yaw=0.054/0.0233/100 fwd=100'});
+  for(const row of frames)Object.assign(row,{water_gain_dps:0,yaw_response_dps:15,yaw_bias_dps:0,
+    yaw_trim_updates:0,yaw_autotrim:false,yaw_lost:false});
+  frames[500].rpy_deg=[120,35,179];frames[500].yaw_error_deg=[-64.50];
+  frames[501].rpy_deg=[0,0,-179];frames[501].yaw_error_deg=[-66.54];
+  for(let i=800;i<1100;i++){
+    frames[i].frequency_hz=frames[i].gait_parameters[0]=1.5;
+    frames[i].depth_m=[.2+(i-800)*.0002];
+    frames[i].depth_error_m=[(i-800)*.0002];
+  }
+  const run=readWaterLog([header,...events,...frames].map(r=>JSON.stringify(r)).join('\n')).report.runs[0];
+  assert.equal(run.error,undefined);
+  assert.equal(run.lock.scale_dps,15);assert.equal(run.excursion_frames,0);
+  assert.equal(run.disturbance,undefined);
+  assert.equal(run.observed.yaw_wraps,1);
+  assert.ok(Math.abs(run.observed.max_wrap_error_step_deg-2.04)<.001);
+  assert.equal(run.observed.longest_at_max_s,5.98);
+  assert.ok(Math.abs(run.observed.depth_slope_at_max_cm_s-1)<.0001);
+  assert.equal(run.depth_trace.pitch_peak_deg,35);
+  assert.equal(run.depth_trace.roll_peak_deg,120);
+  assert.equal(run.ballast_g,45);assert.equal(run.weight_mn,70);assert.equal(run.plan_id,8);
+});
+
+test('interrupted session: offline window follows start event and distinct pressure conversions',()=>{
+  const {header,events,frames}=directFixture(2);
+  header.accel_source='imu_accel_and_vqf_wxyz';
+  header.sample_end=1500;
+  const rows=frames.slice(0,1500);
+  for(const [i,r] of rows.entries()){
+    r.frequency_hz=1.5;
+    r.depth_sample_age_ms=[20*(i%5)];
+    r.depth_m=[.2+.00094*Math.floor(i/5)];
+    r.voltage_v=[8];r.current_a=[.1,.2,5,.3,.4];
+    r.rpy_deg=[-5.46,4.30,0];
+  }
+  rows[1200].yaw_error_deg=[-85.59];
+  rows.at(-1).yaw_error_deg=[4.04];
+  rows.at(-1).imu_age_ms=[13];
+  const {report,sessions}=readWaterLog([header,...events.filter(e=>e.uptime_ms<50000),...rows].map(JSON.stringify).join('\n'));
+  const r=report.runs[0],session=sessions.get(1);
+  assert.ok(r.error);
+  assert.equal(r.imu.last_age_ms,13);
+  assert.equal(r.observed.last_yaw_error_deg,4.04);
+  assert.equal(r.observed.yaw_peak_deg,85.59);
+  const w=reviewWindow(session,24,30);
+  assert.equal(w.frames,300);
+  assert.deepEqual(w.range_hz,[1.5,1.5]);
+  assert.equal(w.roll_peak_deg,5.46);
+  assert.equal(w.pitch_peak_deg,4.30);
+  assert.equal(w.mean_a_deg,33.75);
+  assert.equal(w.estimated_fin_power_w,8);
+  session.samples[1234].current_a[0]=null;
+  assert.equal(reviewWindow(session,24,30).estimated_fin_power_w,null);
+  assert.ok(Math.abs(w.depth_slope_cm_s-.94)<1e-6);
+  assert.throws(()=>reviewWindow(session,24,31),/连续/);
+  assert.throws(()=>reviewWindow(session,30,24),/时间/);
+  session.samples[1300].flags|=128;
+  assert.equal(reviewWindow(session,24,30).depth_slope_cm_s,null);
+  session.samples.splice(1350,1);
+  assert.throws(()=>reviewWindow(session,24,30),/连续/);
+  assert.throws(()=>reviewWindow({...session,events:[]},1,2),/起拍/);
+});
+
 // Use the logger emitted by test_movement_log.c, never a live log.
 if(process.argv[2]==='--board-pages'&&process.argv[3]==='DIRECT'){
   const input=readFileSync(0,'utf8');
@@ -104,12 +206,55 @@ if(process.argv[2]==='--board-pages'&&process.argv[3]==='DIRECT'){
     assert.equal(r.wrist,2);
     assert.equal(r.w4_extra_um,680);
     assert.equal(r.imu.distinct,3000);
-    assert.ok(r.direct.first_observed_s<=.04&&!r.lock&&!r.probe);
+    assert.ok(r.lock.online&&r.lock.first_observed_s<=.04&&!r.probe);
+    assert.equal(r.online.a_range_deg[1],45);
+    assert.ok(r.online.a_range_deg[0]>=42.25&&r.online.a_range_deg[0]<45);
+    assert.ok(readWaterLog(input.replace('proof=','proof=wrong')).report.runs[0].error);
+    const altered=input.trim().split('\n').map(line=>JSON.parse(line));
+    const short=altered.find(row=>row.gait_parameters?.[8]>42&&row.gait_parameters[8]<44.99);
+    short.gait_parameters[8]=45;
+    assert.match(readWaterLog(altered.map(JSON.stringify).join('\n')).report.runs[0].error,/步态/);
     assert.ok(r.yaw_peak_deg>5&&r.yaw_tail_deg<1&&r.depth_peak_cm>2.99);
     r.evidence=noteEvidence(r,sessions.get(r.session).samples,
       {video:'direct',contact_free:true,begin_s:5,end_s:6});
     assert.match(verdict(r),/回稳/);
     assert.ok(readWaterLog(input.replace('w4_extra_um=680','w4_extra_um=520')).report.runs[0].error);
+  });
+}else if(process.argv[2]==='--board-pages'&&process.argv[3]==='NOLOG'){
+  const input=readFileSync(0,'utf8');
+  test('event-only task cannot masquerade as a measured trial',()=>{
+    const r=readWaterLog(input).report.runs[0];
+    assert.equal(r.log_enabled,false);assert.equal(r.frames,0);assert.equal(r.ballast_g,45);
+    assert.match(verdict(r),/仅有事件/);
+  });
+}else if(process.argv[2]==='--board-pages'&&['COORD1','COORD2'].includes(process.argv[3])){
+  const input=readFileSync(0,'utf8'),wrist=Number(process.argv[3].at(-1));
+  test('coordinated controller to replay W'+wrist,()=>{
+    const {runs}=readWaterLog(input).report;
+    assert.equal(runs.length,1);
+    const r=runs[0];
+    assert.equal(r.error,undefined);
+    assert.equal(r.trial,16);
+    assert.equal(r.wrist,wrist);
+    assert.equal(r.task.run_s,9);
+    assert.equal(r.task.forward_pct,wrist===1?0:85);
+    assert.equal(r.coord.source,'cfd_bare_plus_delta');
+    assert.ok(r.lock.online&&r.coord.peak_evaluations<=47&&r.online.balance_hz===null);
+    assert.equal(r.imu.distinct,450);
+    const wrong=input.replace('source='+r.coord.source,'source='+(wrist===1?'open8mm':'bare'));
+    assert.match(readWaterLog(wrong).report.runs[0].error,/模型来源/);
+    const lines=input.trimEnd().split('\n');
+    const index=lines.findIndex(line=>JSON.parse(line).control_ticks>100);
+    assert.ok(index>=0);
+    const mutate=fn=>{
+      const copy=lines.slice(),row=JSON.parse(copy[index]);
+      fn(row);copy[index]=JSON.stringify(row);
+      return readWaterLog(copy.join('\n')).report.runs[0];
+    };
+    assert.match(mutate(f=>{f.gait_parameters[8]=45;f.gait_parameters[6]=4;}).error,/逐侧整拍/);
+    assert.match(mutate(f=>{f.allocation_residual[4]+=.01;}).error,/残差/);
+    assert.equal(mutate(f=>{f.depth_integral_force_n=[-.060];}).error,undefined);
+    assert.match(mutate(f=>{f.depth_integral_force_n=[.071];}).error,/配平超界/);
   });
 }else if(process.argv[2]==='--board-pages'&&process.argv[3]==='TASK'){
   const input=readFileSync(0,'utf8');
@@ -121,7 +266,7 @@ if(process.argv[2]==='--board-pages'&&process.argv[3]==='DIRECT'){
     assert.equal(r.task.max_hz,1.25);
     assert.equal(r.task.wait_ms,12000);
     assert.equal(r.task.a_deg,32);
-    assert.ok(r.excursion_frames>0&&r.depth_peak_cm>19.9&&r.heave_peak_cm_s>18);
+    assert.ok(r.excursion_frames===0&&r.depth_peak_cm>19.9&&r.heave_peak_cm_s>18);
     assert.ok(readWaterLog(input.replace('run=9 ','run=60 ')).report.runs[0].error);
     assert.ok(readWaterLog(input.replace('water_task','removed_task')).report.runs[0].error);
   });
@@ -158,7 +303,7 @@ if(process.argv[2]==='--board-pages'&&process.argv[3]==='DIRECT'){
     assert.ok(hold.imu.distinct>=750 && hold.imu.peak_mps2>.29 && hold.imu.peak_mps2<.31);
     assert.equal(hold.imu.saturation_increase,0);
     assert.ok(hold.imu.vertical_peak_mps2<.00001);
-    const withoutSource=input.replace('vqf_sensor_to_world_minus_gravity_z','legacy');
+    const withoutSource=input.replace('imu_accel_and_vqf_wxyz','legacy');
     assert.equal(readWaterLog(withoutSource).report.runs[1].imu,null);
     assert.equal(zero.support.engaged,false);
     assert.ok(zero.support.top_hz>=0&&zero.support.bottom_hz>=0);

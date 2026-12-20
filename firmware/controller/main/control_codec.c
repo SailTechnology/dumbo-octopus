@@ -35,7 +35,7 @@ static bool boolean(const cJSON *o,const char *key,bool *v)
     *v=cJSON_IsTrue(n);return true;
 }
 
-static bool decode_water_task(const cJSON *o,water_task_t *t)
+static bool decode_water_task(const cJSON *o,water_task_t *t,bool upload)
 {
     if(!cJSON_IsObject(o))return false;
     unsigned count=0,expected=0;
@@ -45,6 +45,17 @@ static bool decode_water_task(const cJSON *o,water_task_t *t)
 #define DECODE_TASK(k,lo,hi) if(!real(o,#k,&v))return false; t->k=(float)v; ++expected;
     WATER_TASK_FIELDS(DECODE_TASK)
 #undef DECODE_TASK
+    t->log_enabled=true;
+    t->ballast_g=-1;
+    if(upload){
+        uint32_t grams;
+        if(!boolean(o,"log_enabled",&t->log_enabled))return false;
+        if(!cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(o,"ballast_g"))){
+            if(!integer(o,"ballast_g",&grams,5000))return false;
+            t->ballast_g=(int)grams;
+        }
+        expected+=2;
+    }
     t->enabled=true;
     return count==expected && water_task_valid(t);
 }
@@ -54,7 +65,8 @@ static bool decode(const char *route,const char *action,const cJSON *o,control_c
     if(!cJSON_IsObject(o)||!action)return false;
     if(!strcmp(action,"stop")){c->op=CONTROL_STOP;return true;}
     /* A misrouted wrist command must not become an unguarded legacy start. */
-    if((strcmp(route,"/api/motion") || strcmp(action,"pool_trial_start")) &&
+    bool upload=!strcmp(action,"water_upload");
+    if((strcmp(route,"/api/motion") || (strcmp(action,"pool_trial_start") && !upload)) &&
        (cJSON_GetObjectItemCaseSensitive(o,"water_task") ||
         cJSON_GetObjectItemCaseSensitive(o,"confirm_water") ||
         cJSON_GetObjectItemCaseSensitive(o,"wrist") ||
@@ -148,18 +160,32 @@ static bool decode(const char *route,const char *action,const cJSON *o,control_c
             return parameter_decode(cJSON_GetObjectItemCaseSensitive(o,"config"),&c->args.parameters.config) &&
                    !c->args.parameters.config.unified_yaw_recheck;
         }
-        if(!strcmp(action,"pool_trial_start")){
-            c->op=CONTROL_POOL_TRIAL_START;
+        if(!strcmp(action,"water_launch")){
+            const cJSON *item;
+            cJSON_ArrayForEach(item,o){
+                const char *k=item->string;
+                if(strcmp(k,"plan_id") && strcmp(k,"parameter_revision") && strcmp(k,"prior_session") &&
+                   strcmp(k,"device_id") && strcmp(k,"boot_id") && strcmp(k,"action"))return false;
+            }
+            c->op=CONTROL_WATER_LAUNCH;
+            return integer(o,"plan_id",&c->args.pool_trial.plan_id,UINT32_MAX) && c->args.pool_trial.plan_id &&
+                integer(o,"parameter_revision",&c->args.pool_trial.revision,UINT32_MAX) &&
+                integer(o,"prior_session",&c->args.pool_trial.session,UINT32_MAX);
+        }
+        if(upload || !strcmp(action,"pool_trial_start")){
+            c->op=upload?CONTROL_WATER_UPLOAD:CONTROL_POOL_TRIAL_START;
             uint32_t trial_id;
-            if(!integer(o,"trial_id",&trial_id,WATER_DIRECT)||trial_id<1)return false;
+            if(!integer(o,"trial_id",&trial_id,WATER_COORD)||trial_id<1 ||
+               (trial_id==WATER_COORD && !upload))return false;
             c->args.pool_trial.trial_id=(uint8_t)trial_id;
             const cJSON *water=cJSON_GetObjectItemCaseSensitive(o,"confirm_water");
             const cJSON *proof=cJSON_GetObjectItemCaseSensitive(o,"clearance_sha256");
             const cJSON *task=cJSON_GetObjectItemCaseSensitive(o,"water_task");
+            if(upload && (!task || !water_trial(trial_id)))return false;
             if(task && !water_profile(trial_id))return false;
             if(water_profile(trial_id)){
                 if(!cJSON_IsString(water) || strcmp(water->valuestring,WATER_PROTOCOL) ||
-                   !cJSON_IsString(proof) || strcmp(proof->valuestring,WATER_CLEARANCE_SHA256))return false;
+                   !cJSON_IsString(proof) || strcmp(proof->valuestring,upload?WATER_TASK_SHA256:WATER_CLEARANCE_SHA256))return false;
                 const cJSON *item;
                 cJSON_ArrayForEach(item,o){
                     const char *k=item->string;
@@ -180,7 +206,8 @@ static bool decode(const char *route,const char *action,const cJSON *o,control_c
                 if(!integer(o,"weight_mn",&c->args.pool_trial.weight_mn,task?150:95) ||
                    c->args.pool_trial.weight_mn<(task?20u:60u))return false;
                 c->args.pool_trial.task=(water_task_t){0};
-                if(task && (!decode_water_task(task,&c->args.pool_trial.task) ||
+                if(task && (!decode_water_task(task,&c->args.pool_trial.task,upload) ||
+                    (!upload && c->args.pool_trial.task.a_deg>water_amplitude(c->args.pool_trial.wrist,trial_id)) ||
                     !water_task_allowed(&c->args.pool_trial.task,trial_id,c->args.pool_trial.wrist,
                         c->args.pool_trial.weight_mn,c->args.pool_trial.w4_extra_um)))return false;
                 if(!task && trial_id==WATER_DIRECT && !water_direct_preset(c->args.pool_trial.wrist,

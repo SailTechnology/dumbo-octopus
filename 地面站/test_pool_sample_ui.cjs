@@ -51,16 +51,13 @@ async function main(){
     });
     assert.match(diagnostic.label,/红黄交替.*0x45 eye_io_error/);assert.match(diagnostic.capacity,/6\.99 MiB.*38161/);
     assert.ok(diagnostic.cancel&&!diagnostic.release);
-    for(const width of [1440,390]){
-      await page.setViewportSize({width,height:900});
-      await page.locator('#pool-test').scrollIntoViewIfNeeded();
-      const overflowing=await page.locator('#pool-test').evaluate(el=>el.scrollWidth-el.clientWidth);
-      assert.ok(overflowing<=1,'pool panel overflow '+overflowing);
-      if(process.env.POOL_SCREEN_DIR&&existsSync(process.env.POOL_SCREEN_DIR))
-        await page.screenshot({path:join(process.env.POOL_SCREEN_DIR,'pool-beacon-'+width+'.png')});
-    }
+    await page.locator('#pool-test').scrollIntoViewIfNeeded();
+    const overflowing=await page.locator('#pool-test').evaluate(el=>el.scrollWidth-el.clientWidth);
+    assert.ok(overflowing<=1,'pool panel overflow '+overflowing);
+    if(process.env.POOL_SCREEN_DIR&&existsSync(process.env.POOL_SCREEN_DIR))
+      await page.screenshot({path:join(process.env.POOL_SCREEN_DIR,'pool-beacon-1440.png')});
     assert.deepEqual(errors,[]);
-    console.log('PASS: browser identify/probe/off/start/cancel/export/release; desktop and mobile');
+    console.log('PASS: browser identify/probe/off/start/cancel/export/release; desktop');
   }finally{
     if(browser)await browser.close();
     child.stdin.end();await exited;

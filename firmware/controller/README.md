@@ -1,5 +1,13 @@
 # 小飞象章鱼主控开发
 
+池试候选 `1.5.0-n8r8`：[操作卡](../../R66_WATER_1220.md)。普通任务 10/11/15 的反馈在 `include/r66_feedback.h`，在线配平在 `include/r66_online.h`，工程辨识在 `include/r66_identification.h`，轨迹与输出包络在 `include/r66_water.h`。只有 `main/servo_test.c` 管理输出。偏差统计和 IMU 去重力在地面站离线复盘。
+
+任务协议 v3：地面站经 `/api/control` 发送 `motion.water_upload`，从 `GET /api/motion` 读取 `water_task_sha256` 与 `water_plan` 并核对包络和参数。显式 `motion.water_launch` 只引用已核对的任务号和当前身份、修订与会话，不允许夹带新参数。任务包不写 NVS，不能改变安装标定、保护或 PWM 载波。非零任务号选用在线控制，旧工程直启不能扩大行程。
+
+任务 10/11/15 的垂向指令坐标为 `r66-effort-v1`；任务 16 使用 `r66-cfd-first-v1` 的裸鳍 CFD 核心和历史台架差量，并在运动中用深度与航向反馈修正等效配平和响应。CFD 数据不含机体和腕膜；展腕、收腕分别使用 8 mm 展腕和拆腕台架先验，不在两者之间插值。选腕态不驱动腕部。首页 10/11/15/16 到时仅提醒，需人工急停。使用 `tools/check_w4_online.py <完整项目根目录> --output <核查文件>` 可在具备原始 CAD 和 FCL 的环境复核 [W4 几何记录](docs/w4_online.json)。`tests/test_water_online.c` 为等幅简化闭环对照，非实机或高保真 CFD。
+
+离线回归：`tools/test_servo_group_offline.py`、`test_control_http_offline.py`、`test_water_log_offline.py`、`test_ota_offline.py`。传入 `--cc` 和独立 `--output`，后三项另传 `--cjson` 指向 cJSON.c。真实编译用 `tools/dev.ps1 -Action build -BoardEnv esp32s3_zero_n8r8`；BIN 的字节 176 至 207 必须与同次 ELF 的 SHA-256 相等。编译不是实机验收。
+
 2026-11-17：`0.8.4-n8r8` 将限位间往复摆动迁入主板周期任务，地面站只发启动、调速和停止，断网不改变节拍。协议、保护和验证范围见 [板载往复任务](SERVO_PROGRAM.md)。部署状态以本次实机回执为准，编译通过不代表已刷写。
 
 2026-10-29 后续：按用户要求补充参数写入、中点小幅变更和自动恢复流程，候选版本 `0.6.12-n8r8` 已完成离线验证与编译准备。因电脑切到校园网且 `SaiPhone` 热点不可见，尚未上传或实际写入。待完成的实板步骤及本轮授权的 8.6 V 空载容差见 [PTK 写入测试说明](PTK_WRITE_BENCH.md)。

@@ -53,8 +53,8 @@ function drawHorizon(canvas, state) {
   ctx.stroke();
 }
 export async function mount(root){
- root.innerHTML=`<h1>运动与步态</h1><div class="grid"><div><div id="depth"></div><section class="card"><h2>实时姿态与输出</h2><div id="attitude" class="metric">等待遥测</div><canvas id="horizon" width="460" height="150"></canvas><div class="actions"><a href="#mapping" class="button" target="_blank" rel="noopener">R66 三维对照 ↗</a></div><details><summary>旧版静态总装</summary><button id="model-open">加载本地三维模型</button><canvas id="model" width="460" height="320"></canvas><p id="model-status">按需加载，不影响实时监测。</p></details><p id="gyro"></p><div class="scroll"><table><thead><tr><th>通道</th><th>角色</th><th>PWM μs</th><th>指令角</th><th>电流 A</th></tr></thead><tbody id="outputs"></tbody></table></div><canvas id="trend" width="460" height="100"></canvas><p class="small">曲线为最近 30 秒接收的遥测，角度为指令或观测值，不代表舵机角度反馈。</p></section></div><div><section class="card"><h2>双鳍步态控制</h2><div class="actions"><button id="start" class="primary">▶ 启动实机运动</button><button id="stop">■ 停止运动</button><button id="apply">实时应用参数</button><button id="save">应用并保存到主板 NVS</button><button id="read">读取主板</button></div><p id="parameter-status" class="notice">正在读取参数草稿…</p><div class="actions"><select id="profile"><option value="">选择方案</option></select><input id="profile-name" placeholder="方案名称"><button id="profile-save">保存方案</button><button id="export">导出 JSON</button><label>导入 JSON<input type="file" id="import" accept="application/json"></label></div><div class="actions"><button id="freq-minus">拍频 −0.05 Hz</button><input id="freq-range" aria-label="拍频滑块" type="range" min="0.05" max="5" step="0.05" value="0.5"><button id="freq-plus">拍频 +0.05 Hz</button></div><p><a href="#installation">通道、中位、方向与行程在永久安装参数表中设置</a>；动作方案只修改本次动作。</p><div id="parameters"></div><div class="actions"><label>轴序号 0～3<input type="number" id="axis" min="0" max="3" value="0"></label><button id="alignment">从舵机内部读回换算</button></div><p id="alignment-status"></p></section></div></div>`;
- root.querySelector('#parameter-status').insertAdjacentHTML('afterend','<section class="card"><h2>板载池试序列</h2><div class="actions"><button id="pool-trial-4">① 深度方向校验 5 cm</button><button id="pool-trial-1">② 定深 120 s</button><button id="pool-trial-2">③ 上下移动 30 cm</button><button id="pool-trial-3">④ 直线前进 2 档</button><button id="pool-trial-stop">停止池试</button></div><p id="pool-trial-status" class="notice">启动后指示灯变色，20 s 内把机器人放入水中；到时以当前深度作为定深参考，以当前 IMU 航向作为锁定目标并开始运动。前进组中档推力需求 0.12 N 30 s，高档推力需求 0.27 N 30 s；实际拍频和 A/B 行程由统一分配器决定。</p><div class="actions"><label>中档推力 / N<input id="trial-force-1" type="number" min="0" max="10" step="0.01" value="0.12"></label><label>高档推力 / N<input id="trial-force-2" type="number" min="0" max="10" step="0.01" value="0.27"></label></div></section>');
+ root.innerHTML=`<h1>运动与步态</h1><div class="grid"><div><div id="depth"></div><section class="card"><h2>实时姿态与输出</h2><div id="attitude" class="metric">等待遥测</div><canvas id="horizon" width="460" height="150"></canvas><div class="actions"><a href="#mapping" class="button" target="_blank" rel="noopener">R66 三维对照 ↗</a></div><details><summary>旧版静态总装</summary><button id="model-open">加载本地三维模型</button><canvas id="model" width="460" height="320"></canvas><p id="model-status">按需加载，不影响实时监测。</p></details><p id="gyro"></p><div class="scroll"><table><thead><tr><th>通道</th><th>角色</th><th>PWM μs</th><th>指令角</th><th>电流 A</th></tr></thead><tbody id="outputs"></tbody></table></div><canvas id="trend" width="460" height="100"></canvas><p class="small">曲线为最近 30 秒接收的遥测，角度为指令或观测值，不代表舵机角度反馈。</p></section></div><div><section class="card"><h2>双鳍步态控制</h2><div class="actions"><button id="start" class="primary">▶ 启动实机运动</button><button id="apply">实时应用参数</button><button id="save">应用并保存到主板 NVS</button><button id="read">读取主板</button></div><p id="parameter-status" class="notice">正在读取参数草稿…</p><div class="actions"><select id="profile"><option value="">选择方案</option></select><input id="profile-name" placeholder="方案名称"><button id="profile-save">保存方案</button><button id="export">导出 JSON</button><label>导入 JSON<input type="file" id="import" accept="application/json"></label></div><div class="actions"><button id="freq-minus">拍频 −0.05 Hz</button><input id="freq-range" aria-label="拍频滑块" type="range" min="0.05" max="5" step="0.05" value="0.5"><button id="freq-plus">拍频 +0.05 Hz</button></div><p><a href="#installation">通道、中位、方向与行程在永久安装参数表中设置</a>；动作方案只修改本次动作。</p><div id="parameters"></div><div class="actions"><label>轴序号 0～3<input type="number" id="axis" min="0" max="3" value="0"></label><button id="alignment">从舵机内部读回换算</button></div><p id="alignment-status"></p></section></div></div>`;
+ root.querySelector('#parameter-status').insertAdjacentHTML('afterend','<section class="card"><h2>板载池试序列</h2><div class="actions"><button id="pool-trial-4">① 深度方向校验 5 cm</button><button id="pool-trial-1">② 定深 120 s</button><button id="pool-trial-2">③ 上下移动 30 cm</button><button id="pool-trial-3">④ 直线前进 2 档</button></div><p id="pool-trial-status" class="notice">启动后指示灯变色，20 s 内把机器人放入水中；到时以当前深度作为定深参考，以当前 IMU 航向作为锁定目标并开始运动。前进组中档推力需求 0.12 N 30 s，高档推力需求 0.27 N 30 s；实际拍频和 A/B 行程由统一分配器决定。</p><div class="actions"><label>中档推力 / N<input id="trial-force-1" type="number" min="0" max="10" step="0.01" value="0.12"></label><label>高档推力 / N<input id="trial-force-2" type="number" min="0" max="10" step="0.01" value="0.27"></label></div></section>');
  root.querySelector('#pool-trial-status').insertAdjacentHTML('beforebegin',
    '<label class="pool-recheck"><input type="checkbox" id="pool-recheck" autocomplete="off">仅本次定深或双档前进：失航后主动复核 12 拍</label>');
  const recheck=root.querySelector('#pool-recheck');
@@ -150,9 +150,6 @@ if(config.unified_identification_mode && !confirm(config.unified_bench_frame&&co
 await api('/gcs/api/motion',{action:'start',boot_id:view.board?.boot_id,config});
 notify('运动启动请求已完成');
 });
-bind(root,'stop',async()=>{recheck.checked=false;await api('/gcs/api/motion',{action:'stop'});
-notify('停止请求已完成');
-});
  const startPoolTrial=async trial_id=>{
  const selected=recheck.checked;
  recheck.checked=false;
@@ -172,7 +169,6 @@ notify('停止请求已完成');
  await api('/gcs/api/motion',body);notify('池试已布置；20 s 后按放入时深度开始');
 };
 for(const id of [1,2,3,4])bind(root,`pool-trial-${id}`,async()=>startPoolTrial(id));
-bind(root,'pool-trial-stop',async()=>{recheck.checked=false;await api('/gcs/api/motion',{action:'pool_trial_stop'});notify('池试停止命令已完成');});
  bind(root,'profile-save',async()=>{await request('profile',{name:root.querySelector('#profile-name').value,config:capture()});
 render();
 notify('方案已保存');
@@ -197,14 +193,11 @@ notify('已导入草稿，尚未应用');
  root.querySelector('#alignment').textContent='前往安装参数表';
  root.querySelector('#alignment').onclick=()=>{location.hash='installation';};
  let timer;
- const topStop=document.querySelector('#top #stop');
  const cancelPending=()=>{
    clearTimeout(timer);recheck.checked=false;
    root.dispatchEvent(new Event('cancel-motion'));
  };
- topStop?.addEventListener('click',cancelPending,true);
- for(const btn of root.querySelectorAll('#water-stop,#stop,#pool-trial-stop'))
-   btn.addEventListener('click',cancelPending,true);
+ window.addEventListener('trial-stop',cancelPending);
  const wristSelected=()=>!!root.querySelector('#water-wrist').value;
  root.querySelector('#water-wrist').addEventListener('change',()=>clearTimeout(timer));
 root.addEventListener('input',e=>{if(['frequency_hz','unified_frequency_max_hz'].includes(e.target.dataset.key)&&store.state.motion?.active&&!wristSelected()){clearTimeout(timer);
@@ -264,7 +257,11 @@ root.querySelector('#forward-allocation').textContent=Number.isFinite(targetWren
 root.querySelector('#heading-lock').textContent=m.heading_valid===true&&Number.isFinite(m.target_yaw_deg)?`目标 ${m.target_yaw_deg.toFixed(1)}° · 误差 ${Number(m.yaw_error_deg||0).toFixed(1)}°`:'等待有效 IMU 航向';
 if((m.water_progress||m.water) && m.fresh && trialState!=='idle'){
   root.querySelector('#pool-trial-status').textContent=root.querySelector('#water-live').textContent;
-  if(trialState==='running'){
+  if(trialState==='running'&&m.pool_trial_id===16){
+    root.querySelector('#depth-hold-status').textContent='R66 · 协同定深锁航';
+    root.querySelector('#vertical-force').textContent=Number.isFinite(targetWrench[2])&&Number.isFinite(residual[2])?
+      `${targetWrench[2].toFixed(4)} / ${(targetWrench[2]-residual[2]).toFixed(4)} N 等效`:'待模型回读';
+  }else if(trialState==='running'){
     if(![13,15].includes(m.pool_trial_id))root.querySelector('#heading-lock').textContent='仅观测，无回正';
     root.querySelector('#depth-hold-status').textContent='R66 · 拍频定深'+(m.pool_trial_id===15?' · 展腕直启锁航':m.pool_trial_id===13?' · K 组合锁航':'');
     const wrist=(m.water_progress||m.water).wrist;
@@ -317,7 +314,7 @@ ctx.stroke();
 const unsubscribe=subscribe(update);
 const horizonTimer = setInterval(() => drawHorizon(root.querySelector('#horizon'), store.state), 500);
 root._dispose=()=>{unsubscribe();
-topStop?.removeEventListener('click',cancelPending,true);
+window.removeEventListener('trial-stop',cancelPending);
 clearTimeout(timer);
 clearInterval(horizonTimer);
 disposeDepth();

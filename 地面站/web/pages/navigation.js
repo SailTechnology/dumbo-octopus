@@ -30,7 +30,7 @@ function graph(points, xkey, ykey, xLabel, yLabel, bounds, equalScale=false) {
 export async function mount(root) {
   if(disposeCurrent) disposeCurrent();
   root.innerHTML=`<h1>实时定位观察</h1>
-  <section class="card"><div class="actions"><button id="nav-start" class="primary">开始旁路定位</button><button id="nav-stop">停止</button><label><input id="nav-experimental" type="checkbox"> 尝试估计本次启动航向（实验）</label></div><p class="small">仅显示与记录定位结果。新开机没有历史航向基准时，需勾选实验选项后开始；灰色候选尚不可作为控制依据。</p><p id="nav-status" aria-live="polite">正在读取状态</p></section>
+  <section class="card"><div class="actions"><button id="nav-start" class="primary">开始旁路定位</button><button id="nav-stop">停止旁路定位</button><label><input id="nav-experimental" type="checkbox"> 尝试估计本次启动航向（实验）</label></div><p class="small">仅显示与记录定位结果。新开机没有历史航向基准时，需勾选实验选项后开始；灰色候选尚不可作为控制依据。</p><p id="nav-status" aria-live="polite">正在读取状态</p></section>
   <section class="card"><h2>当前位置</h2><p id="nav-position">等待数据</p><p class="small">单位 cm；Z 以池底为零向上，代表顶部压力口代理点。</p><p id="nav-detail"></p><p id="nav-log"></p></section>
   <div class="grid"><section class="card"><h2>本会话水平轨迹</h2><svg id="nav-xy" viewBox="0 0 560 230" role="img" aria-label="水平轨迹" style="width:100%;height:auto"></svg></section><section class="card"><h2>本会话高度曲线</h2><svg id="nav-z" viewBox="0 0 560 230" role="img" aria-label="高度曲线" style="width:100%;height:auto"></svg></section></div><p class="small">蓝色：合格跟踪；灰色：实验候选。断流及资格切换处断开。长记录抽稀展示，每图最多 6000 点，保留会话首尾；完整原始输出见日志目录。</p>`;
   let active=true, timer=null, busy=false, polling=false, revision=0, lastFetch=null, snap=null, fetchError='';

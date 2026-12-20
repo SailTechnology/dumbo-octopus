@@ -149,10 +149,10 @@ class ControlTests(unittest.TestCase):
     def test_stop_ack_remains_valid_when_optional_readback_is_lost(self):
         self.drop_readback=True;self.assertTrue(self.send('stop')['accepted']);self.assertEqual(self.phase(),'completed')
 
-    def test_wrong_device_sends_no_command(self):
+    def test_cached_device_replaced_by_live_control_status(self):
         self.transport.command_client.device_id='another00001'
-        with self.assertRaisesRegex(RuntimeError,'身份'):self.send()
-        self.assertEqual(self.posts,[])
+        self.assertTrue(self.send()['accepted'])
+        self.assertEqual(self.posts[0]['control']['device_id'],'fixture00001')
 
     def test_catalog_has_unique_operations_and_servo_defaults_are_unknown(self):
         self.assertEqual(len(COMMANDS),len({c['operation'] for c in COMMANDS}))

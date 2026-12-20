@@ -38,6 +38,7 @@ typedef struct {
     float goal_m;
     float velocity_mps;
     float hold_s;
+    bool manual_stop_only;
     uint32_t placement_ms;
     float travel_m;
     float speed_mps;
@@ -233,7 +234,9 @@ static inline pool_trial_state_t pool_trial_update(pool_trial_sequence_t *s,
         if(pool_trial_probe(s->trial_id) && now_us-s->stage_start_us>=(uint64_t)(
            (s->trial_id==POOL_TRIAL_YAW_PROBE?POOL_TRIAL_YAW_TIMEOUT_S:POOL_TRIAL_WINDOW_TIMEOUT_S)*1000000))
             pool_trial_fail(s,"yaw_probe_timeout");
-        if ((s->trial_id == 1 || s->trial_id == 2 || s->trial_id == 4) && pool_trial_hold_done(s, now_us)) {
+        if (s->trial_id == 1 && s->manual_stop_only) {
+            if (pool_trial_hold_done(s, now_us)) s->reason = "duration_reached_manual_stop";
+        } else if ((s->trial_id == 1 || s->trial_id == 2 || s->trial_id == 4) && pool_trial_hold_done(s, now_us)) {
             s->state = POOL_TRIAL_COMPLETE;
             s->stage = POOL_TRIAL_STAGE_FINISHED;
             s->reason = "complete";

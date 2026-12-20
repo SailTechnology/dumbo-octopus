@@ -47,14 +47,15 @@ static yaw_probe_work_t s_yaw_probe_work;
 static motion_config_t s_probe_backup,s_probe_input;
 static bool s_yaw_probe_owner,s_probe_backup_saved;
 static bool s_water_owner;
+static uint32_t s_plan_sequence;
 static water_work_t s_water_work;
 /* The 50 Hz log can contain held conversions. Bind the pressure mode for
  * the full trial and its adjacent identification pair. */
-static bool water_pressure_ready(const depth_snapshot_t *d,bool tuned)
+static bool water_pressure_ready(const depth_snapshot_t *d,bool ordinary)
 {
     return d->valid && d->zeroed && d->age_ms<=MOTION_DEPTH_MAX_MS && isfinite(d->depth_m) &&
         (d->config.rate_hz==10 || d->config.rate_hz==20 || d->config.rate_hz==50) &&
-        (tuned || (isfinite(d->measured_rate_hz) && d->measured_rate_hz>=8));
+        (ordinary || (isfinite(d->measured_rate_hz) && d->measured_rate_hz>=8));
 }
 static uint64_t s_water_return_ms,s_water_return_tick;
 static uint16_t s_water_last_us[5];
@@ -126,6 +127,9 @@ static void publish(void)
     s_group.updated_ms = s_state.updated_ms;
     s_group.deadline_ms = s_state.deadline_ms;
     s_pool_trial.rest_until_ms=s_identification_ready_ms;
+    water_plan_t *pending=&s_pool_trial.pending;
+    if(s_state.enabled || s_state.locked_out || s_water_owner)
+        pending->plan_id=0;
     portENTER_CRITICAL(&s_snapshot_lock);
     s_snapshot = s_state;
     s_group_snapshot = s_group;
@@ -173,6 +177,7 @@ void servo_test_get(servo_test_snapshot_t *snapshot)
 /* All LEDC writes are serialized by this module's mutex. */
 static void stop_locked(const char *reason)
 {
+    s_pool_trial.pending.plan_id=0;
     if(s_motion.end_ms && s_motion.config.unified_bench_frame &&
        s_motion.config.unified_identification_mode==U_IDENTIFICATION_FIXED) {
         s_identification_ready_ms=(esp_timer_get_time()+999)/1000+10000;
@@ -243,13 +248,13 @@ static void stop_locked(const char *reason)
         ++s_motion.parameter_revision;s_motion.parameters_saved=false;
     }
     s_probe=false;
-    s_state.enabled = false;
-    s_group.enabled = false;
+    /* Do not report all outputs off when a channel failed to stop. */
+    s_state.enabled = s_group.enabled = err != ESP_OK;
     s_group.group_active = false;
     s_group.test_active = false;
     s_state.deadline_ms = 0;
     s_state.session_deadline_ms = 0;
-    s_state.reason = reason;
+    s_state.reason = err==ESP_OK ? reason : "pwm_stop_failed";
     s_state.last_error = err;
     fin_bench_stopped_locked(reason,err==ESP_OK);
 }
@@ -259,10 +264,11 @@ static void stop_locked(const char *reason)
 static void water_return_locked(uint64_t now)
 {
     const motion_config_t *c=&s_motion.config;
-    if(now<s_water_return_tick || now-s_water_return_tick>20 ||
+    if(now<s_water_return_tick || now-s_water_return_tick>MOTION_IMU_MAX_MS ||
        s_pool_trial.water.wrist!=s_water_work.wrist){
         stop_locked("water_return_invalid");return;
     }
+    if(now-s_water_return_tick>20)s_water_return_ms+=now-s_water_return_tick-20;
     s_water_return_tick=now;
     float t=fminf(1,(float)(now-s_water_return_ms)/WATER_RETURN_MS);
     float scale=1-t*t*(3-2*t);
@@ -271,7 +277,8 @@ static void water_return_locked(uint64_t now)
         float center=c->center_us[i]+c->trim_us[i];
         pulses[i]=(uint16_t)lroundf(center+scale*(s_water_last_us[i]-center));
     }
-    if(!water_pulses_allowed(s_water_work.wrist,c,pulses)){
+    bool expanded=s_pool_trial.water.plan_id && s_pool_trial.water.id!=WATER_FORWARD;
+    if(!water_pulses_allowed(s_water_work.wrist,expanded,c,pulses)){
         stop_locked("water_clearance");return;
     }
     for(unsigned i=0;i<5;i++){
@@ -350,13 +357,15 @@ static bool battery_guard_locked(const power_snapshot_t *power,uint64_t now)
     return true;
 }
 
-void servo_test_stop(const char *reason)
+esp_err_t servo_test_stop(const char *reason)
 {
-    if (!s_mutex) return;
+    if (!s_mutex) return ESP_ERR_INVALID_STATE;
     xSemaphoreTakeRecursive(s_mutex, portMAX_DELAY);
     stop_locked(reason);
+    esp_err_t result=s_state.ready ? s_state.last_error : ESP_ERR_INVALID_STATE;
     publish();
     xSemaphoreGiveRecursive(s_mutex);
+    return result;
 }
 
 void servo_test_lock_out(bool locked)
@@ -709,7 +718,7 @@ static esp_err_t motion_output_begin_locked(const motion_config_t *config,const 
 static const char *water_capture_locked(const power_snapshot_t *power,const navigation_snapshot_t *nav,
                                         const depth_snapshot_t *depth,uint64_t now)
 {
-    if(!water_pressure_ready(depth,s_pool_trial.water.task.enabled) || depth->config.rate_hz!=s_pool_trial.water_pressure_hz)
+    if(!water_pressure_ready(depth,water_trial(s_pool_trial.water.id)) || depth->config.rate_hz!=s_pool_trial.water_pressure_hz)
         return "water_pressure";
     if(nav->recording)return "imu_recording";
     if(!motion_imu_fresh(nav,now))return "imu_invalid";
@@ -797,8 +806,58 @@ esp_err_t servo_water_start(unsigned id,unsigned wrist,unsigned weight_mn,unsign
     return servo_water_task_start(id,wrist,weight_mn,w4_extra_um,revision,session,NULL);
 }
 
+/* The upload does not claim outputs, change the active configuration or arm a timer. */
+esp_err_t servo_water_upload(const water_plan_t *plan)
+{
+    if(!plan || !water_task_allowed(&plan->task,plan->id,plan->wrist,plan->weight_mn,plan->w4_extra_um))
+        return ESP_ERR_INVALID_ARG;
+    if(!s_mutex)return ESP_ERR_INVALID_STATE;
+    xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
+    pool_trial_state_t state=s_pool_trial.sequence.state;
+    esp_err_t err=ESP_ERR_INVALID_STATE;
+    if(!s_state.enabled && !s_motion.active && !s_program.active && !s_group.test_active &&
+       !s_gpio8_claimed && !s_ota_locked && !s_state.locked_out && !yaw_experiment_locked() &&
+       state!=POOL_TRIAL_WAIT_PLACEMENT && state!=POOL_TRIAL_RUNNING && state!=POOL_TRIAL_CENTERING){
+        s_pool_trial.pending=*plan;
+        s_pool_trial.pending.revision=s_motion.parameter_revision;
+        s_pool_trial.pending.session=s_motion.session_id;
+        if(!++s_plan_sequence)++s_plan_sequence;
+        s_pool_trial.pending.plan_id=s_plan_sequence;
+        publish();
+        err=ESP_OK;
+    }
+    xSemaphoreGiveRecursive(s_mutex);
+    return err;
+}
+
+static esp_err_t water_start_checked(unsigned id,unsigned wrist,unsigned weight_mn,unsigned w4_extra_um,
+                                     uint32_t revision,uint32_t session,const water_task_t *task,uint32_t plan_id);
+
+esp_err_t servo_water_launch(uint32_t plan_id,uint32_t revision,uint32_t session)
+{
+    (void)revision;
+    (void)session;
+    if(!s_mutex || !plan_id)return ESP_ERR_INVALID_STATE;
+    xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
+    const water_plan_t plan=s_pool_trial.pending;
+    esp_err_t err=ESP_ERR_INVALID_STATE;
+    if(plan.plan_id==plan_id){
+        err=water_start_checked(plan.id,plan.wrist,plan.weight_mn,plan.w4_extra_um,
+                                plan.revision,plan.session,&plan.task,plan_id);
+    }
+    xSemaphoreGiveRecursive(s_mutex);
+    return err;
+}
+
 esp_err_t servo_water_task_start(unsigned id,unsigned wrist,unsigned weight_mn,unsigned w4_extra_um,
                                  uint32_t revision,uint32_t session,const water_task_t *task)
+{
+    if(id==WATER_COORD)return ESP_ERR_INVALID_ARG;
+    return water_start_checked(id,wrist,weight_mn,w4_extra_um,revision,session,task,0);
+}
+
+static esp_err_t water_start_checked(unsigned id,unsigned wrist,unsigned weight_mn,unsigned w4_extra_um,
+                                     uint32_t revision,uint32_t session,const water_task_t *task,uint32_t plan_id)
 {
     if(task){
         if(!water_task_allowed(task,id,wrist,weight_mn,w4_extra_um))return ESP_ERR_INVALID_ARG;
@@ -808,7 +867,7 @@ esp_err_t servo_water_task_start(unsigned id,unsigned wrist,unsigned weight_mn,u
         return ESP_ERR_INVALID_ARG;
     if(!s_mutex)return ESP_ERR_INVALID_STATE;
     depth_snapshot_t depth;depth_snapshot(&depth);
-    if(!water_pressure_ready(&depth,task!=NULL))return ESP_ERR_INVALID_STATE;
+    if(!water_pressure_ready(&depth,water_trial(id)))return ESP_ERR_INVALID_STATE;
     xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
     esp_err_t err=ESP_ERR_INVALID_STATE;
     uint64_t now_us=esp_timer_get_time(),now=now_us/1000;
@@ -816,26 +875,21 @@ esp_err_t servo_water_task_start(unsigned id,unsigned wrist,unsigned weight_mn,u
     if(s_state.enabled || !s_state.ready || s_state.locked_out || s_gpio8_claimed || s_ota_locked ||
        s_motion.active || s_program.active || s_group.test_active || yaw_experiment_locked() ||
        fin_bench_live() || fin_bench_replay_enabled_locked() ||
-       (!task && id!=WATER_DIRECT && now<s_identification_ready_ms) ||
+       (!water_trial(id) && now<s_identification_ready_ms) ||
        !s_group.protection.enabled || s_group.protection.latched || s_group.external_supply_mode ||
        !s_group.battery_valid || s_state.pwm_frequency_hz!=200 ||
-       s_motion.parameter_revision!=revision || s_motion.session_id!=session ||
        seq->state==POOL_TRIAL_WAIT_PLACEMENT || seq->state==POOL_TRIAL_RUNNING ||
        seq->state==POOL_TRIAL_CENTERING)goto done;
+    if(water_trial(id)){
+        revision=s_motion.parameter_revision;
+        session=s_motion.session_id;
+    }else if(revision!=s_motion.parameter_revision || session!=s_motion.session_id)goto done;
     for(unsigned i=0;i<5;++i)
         if(!motion_range(s_group.protection.limit_a[i],.1f,5))goto done;
     motion_config_t input=motion_defaults();
     input.autonomous=input.stabilize=input.depth_hold=input.unified_bench_frame=true;
-    input.inertial_assist=false;input.frequency_hz=1;input.unified_net_weight_n=weight_mn/1000.f;
-    input.unified_frequency_max_hz=YAW_K_MAX_HZ;
-    input.unified_depth_kp=WATER_KP;input.unified_depth_ki=WATER_KI;input.unified_depth_kd=WATER_KD;
-    if(task){
-        input.frequency_hz=task->start_hz;
-        input.unified_frequency_max_hz=task->max_hz;
-        input.unified_depth_kp=task->depth_kp;
-        input.unified_depth_ki=task->depth_ki;
-        input.unified_depth_kd=task->depth_kd;
-    }
+    input.inertial_assist=false;input.unified_net_weight_n=weight_mn/1000.f;
+    water_gains(&input,task);
     installation_motion_preserve(&input,&s_motion.config);
     imu_mount_get(input.mount_deg,NULL);
     if(!motion_config_valid(&input) || !water_config(&input))goto done;
@@ -847,13 +901,10 @@ esp_err_t servo_water_task_start(unsigned id,unsigned wrist,unsigned weight_mn,u
         r->stop_revision && r->stop_revision==revision && now>=r->stopped_ms && now-r->stopped_ms<=300000 &&
         parameter_equal(&input,&s_probe_input) &&
         !memcmp(input.mount_deg,s_probe_input.mount_deg,sizeof input.mount_deg);
-    water_result_t water={.id=id,.wrist=wrist,.weight_mn=weight_mn,.w4_extra_um=w4_extra_um};
+    water_result_t water={.id=id,.wrist=wrist,.weight_mn=weight_mn,.w4_extra_um=w4_extra_um,.plan_id=plan_id};
     yaw_probe_result_t next={0};
     bool probe=id==WATER_ZERO || id==WATER_PAIR;
-    if(id==WATER_DIRECT){
-        water.gain=water_direct_response();
-        water.lag=.4f;
-    }else if(id==WATER_LOCK){
+    if(id==WATER_LOCK){
         if(!same || !water_pair_ready(r))goto done;
         water.source_session=session;
         water.anchor=water.gain=r->paired_response;
@@ -866,11 +917,10 @@ esp_err_t servo_water_task_start(unsigned id,unsigned wrist,unsigned weight_mn,u
     }
     if(!pool_trial_begin(seq,water_sequence(id),now_us,task?task->run_s:water_seconds(id),POOL_TRIAL_DEFAULT_TRAVEL_M,
                          POOL_TRIAL_DEFAULT_SPEED_MPS,POOL_TRIAL_DEFAULT_ACCEL_MPS2))goto done;
+    seq->manual_stop_only=water_trial(id);
     if(task){
         water.task=*task;
         seq->placement_ms=(uint32_t)task->wait_s*1000u;
-        if(s_identification_ready_ms>now+seq->placement_ms)
-            seq->placement_ms=(uint32_t)(s_identification_ready_ms-now);
     }
     s_pool_trial.water=water;s_pool_trial.depth_control_enabled=true;
     s_pool_trial.water_pressure_hz=depth.config.rate_hz;
@@ -1097,8 +1147,8 @@ static void servo_task(void *argument)
                 trial_depth.age_ms<=MOTION_DEPTH_MAX_MS;
             /* No PWM during placement. Check the live sample at capture,
              * not a transient read failure while the robot is being placed. */
-            bool tuned=s_water_owner && s_pool_trial.water.task.enabled;
-            bool hold=tuned && s_motion.active && trial_depth.zeroed &&
+            bool ordinary=s_water_owner && water_trial(s_pool_trial.water.id);
+            bool hold=ordinary && s_motion.active && trial_depth.zeroed &&
                 now>=s_motion.depth_sample_ms && now-s_motion.depth_sample_ms<=MOTION_DEPTH_MAX_MS;
             /* Never forward a transient NaN to the outer sequencer either.
              * During placement there is no previous target to fall back to. */
@@ -1107,7 +1157,7 @@ static void servo_task(void *argument)
                 valid_depth=true;
             }
             if(s_water_owner && (s_pool_trial.sequence.state==POOL_TRIAL_RUNNING || s_yaw_probe_owner) &&
-               ((!hold && !water_pressure_ready(&trial_depth,tuned)) ||
+               ((!hold && !water_pressure_ready(&trial_depth,ordinary)) ||
                trial_depth.config.rate_hz!=s_pool_trial.water_pressure_hz))
                 pool_trial_fail(&s_pool_trial.sequence,"water_pressure");
             if(yaw_experiment_locked() && !s_group.protection.enabled)
@@ -1232,10 +1282,10 @@ static void servo_task(void *argument)
             s_motion.inertial_z=(float)nav.motion_z;
             if(s_motion.config.depth_hold) {
                 depth_snapshot_t depth; depth_snapshot(&depth);
-                bool tuned=s_water_owner && s_pool_trial.water.task.enabled;
+                bool ordinary=s_water_owner && water_trial(s_pool_trial.water.id);
                 bool gap=!depth.valid || !isfinite(depth.depth_m) || depth.age_ms>MOTION_DEPTH_MAX_MS ||
                          depth.sample_time_ms<s_motion.depth_raw_ms;
-                if(tuned && gap && depth.zeroed && s_motion.depth_valid &&
+                if(ordinary && gap && depth.zeroed && s_motion.depth_valid &&
                    now>=s_motion.depth_sample_ms && now-s_motion.depth_sample_ms<=MOTION_DEPTH_MAX_MS){
                     s_motion.depth_rejected=true;
                 }else{
@@ -1244,14 +1294,15 @@ static void servo_task(void *argument)
                 }
             }
             if(s_motion.config.unified_yaw_response_dps!=0 || s_yaw_probe_owner || s_water_owner) {
-                unsigned max_age=s_water_owner && water_trial(s_pool_trial.water.id)?MOTION_IMU_MAX_MS:10;
+                bool ordinary=s_water_owner && water_trial(s_pool_trial.water.id);
+                unsigned max_age=ordinary?MOTION_IMU_MAX_MS:10;
                 bool rejected=now<nav.updated_ms || now-nav.updated_ms>max_age;
                 bool clipped=false;
                 for(unsigned i=0;i<3;i++){
                     rejected=rejected || !isfinite(nav.raw_gyro_rps[i]);
                     clipped=clipped || fabs(nav.raw_gyro_rps[i])*57.29577951308232>=249;
                 }
-                if(s_water_owner && s_pool_trial.water.task.enabled){
+                if(ordinary){
                     /* A brief gyro full-scale hit during a push is not a
                      * sustained loss of feedback. Hold the rate filter. */
                     if(!clipped)s_water_work.gyro_clip_ms=0;
@@ -1261,10 +1312,10 @@ static void servo_task(void *argument)
                 s_motion.unified.yaw_cycle.sensor_rejected=rejected || clipped;
                 if((s_yaw_probe_owner || s_water_owner) && rejected){
                     if(s_yaw_probe_owner)yaw_probe_abort(&s_pool_trial.yaw_probe,YP_SENSOR);
-                    pool_trial_fail(&s_pool_trial.sequence,"yaw_probe_imu");
-                    stop_locked("yaw_probe_imu");
+                    const char *reason=ordinary?"water_imu":"yaw_probe_imu";
+                    pool_trial_fail(&s_pool_trial.sequence,reason);
+                    stop_locked(reason);
                 }
-                if(direct_high_rate)s_motion.unified.flags|=WATER_RATE_EXCURSION;
             }
             const char *failure=s_motion.active && s_water_owner?
                 water_advance(&s_water_work,&s_pool_trial.water,&s_motion,now,motion_imu_fresh(&nav,now),
@@ -1294,6 +1345,8 @@ static void servo_task(void *argument)
                     s_state.last_error=err;
                 }
                 else {
+                    if(s_water_owner && s_pool_trial.water.id==WATER_COORD)
+                        water_coord_commit(&s_water_work,&s_pool_trial.water,&s_motion);
                     uint32_t dt=(uint32_t)interval;
                     if(!s_motion.interval_count || dt<s_motion.interval_min_ms)s_motion.interval_min_ms=dt;
                     if(dt>s_motion.interval_max_ms)s_motion.interval_max_ms=dt;

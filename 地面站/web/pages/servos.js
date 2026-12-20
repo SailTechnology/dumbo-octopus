@@ -1,16 +1,17 @@
 import {api,bind,esc,notify,pretty} from '../api.js';
 import {store,subscribe,makeLatestSender} from '../store.js';
-let heldSession=null;
+let heldSession=null,stopEpoch=0;
 export async function mount(root){
- root.innerHTML=`<h1>舵机与保护</h1><div class="actions" id="channels"></div><div class="grid"><div><section class="card"><h2>行程整定与手动保持</h2><div class="actions"><button id="read">读取当前舵机参数</button><button id="write">写入舵机 EEPROM</button><select id="backups"><option value="">历史备份</option></select><button id="restore">恢复备份</button></div><p id="read-status" class="notice">先读取通道参数</p><div class="actions"><button id="hold" class="primary">▶ 开启保持测试（中位）</button><button id="stop">■ 停止当前输出</button><button id="minus">−20 小幅试动</button><button id="plus">+20 小幅试动</button></div><div id="position"></div><p id="preview-status" class="notice">当前正在编辑草稿；点击【开启保持测试】可驱动舵机实时跟随</p><div class="actions"><label>整体平移<input type="number" id="offset" value="0"></label><button id="shift">平移草稿</button><button id="symmetric">按较短侧对称收拢</button></div><details><summary>其他内部参数</summary><div id="advanced" class="actions"></div></details></section><section class="card"><h2>板载往复与五路自检</h2><div class="actions"><label>单程时间 / 秒<input id="seconds" type="number" value="2" min="0.1" step="0.1"></label><button id="sweep">▶ 开始板载往复</button><button id="sweep-speed">调整运行速度</button><button id="sweep-stop">■ 停止往复</button><button id="group-test">五路空载小幅联动测试</button></div><p id="sweep-status">等待状态</p></section></div><div><section class="card"><h2>电气保护与供电</h2><p id="protect" class="notice">等待保护状态</p><div class="actions"><button id="reset">解除故障锁定</button><label>供电模式<select id="power"><option value="battery">电池供电</option><option value="external_supply">外接稳压电源</option></select></label><button id="power-apply">应用供电模式</button><span id="pwm-frequency">PWM 200 Hz</span></div><div class="actions"><label><input type="checkbox" id="protection" checked>软件过流保护</label><button id="protection-apply">应用开关</button><label>五路限流 A<input id="limits" value="5,5,5,5,5"></label><button id="limits-apply">应用电流阈值</button></div><p class="small">停止 PWM 不等于切断舵机电源。</p></section><section class="card"><h2>IMU 安装方向角</h2><div class="actions"><label>Roll °<input id="imu0" type="number" value="0"></label><label>Pitch °<input id="imu1" type="number" value="0"></label><label>Yaw °<input id="imu2" type="number" value="0"></label><button id="imu-read">读取</button><button id="imu-write">写入并读回</button></div><p id="imu-status">尚未读取</p></section><section class="card"><h2>通道名称与角色</h2><div class="actions"><label>名称<input id="label"></label><label>角色<input id="role"></label><button id="identity">保存主板档案</button></div></section></div></div>`;
+ root.innerHTML=`<h1>舵机与保护</h1><div class="actions" id="channels"></div><div class="grid"><div><section class="card"><h2>行程整定与手动保持</h2><div class="actions"><button id="read">读取当前舵机参数</button><button id="write">写入舵机 EEPROM</button><select id="backups"><option value="">历史备份</option></select><button id="restore">恢复备份</button></div><p id="read-status" class="notice">先读取通道参数</p><div class="actions"><button id="hold" class="primary">▶ 开启保持测试（中位）</button><button id="minus">−20 小幅试动</button><button id="plus">+20 小幅试动</button></div><div id="position"></div><p id="preview-status" class="notice">当前正在编辑草稿；点击【开启保持测试】可驱动舵机实时跟随</p><div class="actions"><label>整体平移<input type="number" id="offset" value="0"></label><button id="shift">平移草稿</button><button id="symmetric">按较短侧对称收拢</button></div><details><summary>其他内部参数</summary><div id="advanced" class="actions"></div></details></section><section class="card"><h2>板载往复与五路自检</h2><div class="actions"><label>单程时间 / 秒<input id="seconds" type="number" value="2" min="0.1" step="0.1"></label><button id="sweep">▶ 开始板载往复</button><button id="sweep-speed">调整运行速度</button><button id="group-test">五路空载小幅联动测试</button></div><p id="sweep-status">等待状态</p></section></div><div><section class="card"><h2>电气保护与供电</h2><p id="protect" class="notice">等待保护状态</p><div class="actions"><button id="reset">解除故障锁定</button><label>供电模式<select id="power"><option value="battery">电池供电</option><option value="external_supply">外接稳压电源</option></select></label><button id="power-apply">应用供电模式</button><span id="pwm-frequency">PWM 200 Hz</span></div><div class="actions"><label><input type="checkbox" id="protection" checked>软件过流保护</label><button id="protection-apply">应用开关</button><label>五路限流 A<input id="limits" value="5,5,5,5,5"></label><button id="limits-apply">应用电流阈值</button></div><p class="small">停止 PWM 不等于切断舵机电源。</p></section><section class="card"><h2>IMU 安装方向角</h2><div class="actions"><label>Roll °<input id="imu0" type="number" value="0"></label><label>Pitch °<input id="imu1" type="number" value="0"></label><label>Yaw °<input id="imu2" type="number" value="0"></label><button id="imu-read">读取</button><button id="imu-write">写入并读回</button></div><p id="imu-status">尚未读取</p></section><section class="card"><h2>通道名称与角色</h2><div class="actions"><label>名称<input id="label"></label><label>角色<input id="role"></label><button id="identity">保存主板档案</button></div></section></div></div>`;
  let selected=heldSession?.servo??0, snapshots={}, drafts={}, ws={}, imu=null;
  const fields=['min_angle','neutral','max_angle'];
 let sender=makeLatestSender(async x=>{await api('/gcs/api/servos/live',x);
 if(root.isConnected)root.querySelector('#preview-status').textContent='预览请求已完成；尚未写入 EEPROM';
 },e=>{if(root.isConnected)root.querySelector('#preview-status').textContent='预览未确认：'+e.message+'；可继续拖动或停止。';
 });
- store.cancelPreview=()=>{heldSession=null;
+ store.cancelPreview=()=>{++stopEpoch;heldSession=null;
 void sender.cancelAndDrain();
+if(root.isConnected)root.querySelector('#preview-status').textContent='预览已取消，请核实 PWM 状态';
 };
  function channels(){root.querySelector('#channels').innerHTML=Array.from({length:5},(_,i)=>`<button class="channel ${i===selected?'active':''}" data-channel="${i}">S${i} ${esc(ws.servos?.channels?.[i]?.label||'')}<br><small>GPIO${i+4} · ${esc(store.state.channels?.[i]?.current_a??'—')} A · ${snapshots[i]?'已读回':'未读回'}</small></button>`).join('');
 root.querySelectorAll('[data-channel]').forEach(b=>b.onclick=async()=>{try{if(heldSession&&heldSession.servo!==Number(b.dataset.channel)){await sender.cancelAndDrain();
@@ -71,28 +72,14 @@ if(heldSession){await sender.cancelAndDrain();
 await api('/gcs/api/servos/live',{action:'stop',servo:heldSession.servo,id:heldSession.id});
 heldSession=null;
 }
-// 实时保持启动时会重新读取舵机，旧页面快照随之失效；写入前必须重新读回并核对基线。
-const fresh=await api('/gcs/api/servos/read',{servo,action:'block'});
-if(!fresh.valid)throw Error('写入前读取不完整，草稿已保留');
-if(fresh.servo!==servo||fresh.device_id!==baseline.device_id)throw Error('舵机连接已变化，请重新读取后再编辑');
-const changes={};
-for(const [key,value] of edits){
-if(fresh.parameters[key]===value)continue;
-if(fresh.parameters[key]!==baseline.parameters[key]){
-const label=ws.fields?.[key]?.[0]||key;
-throw Error(`${label}已在舵机上更改，请重新读取并核对后再保存`);
-}
-changes[key]=value;
-}
-const needsWrite=Object.keys(changes).length>0;
-const snapshot=needsWrite
-?(await api('/gcs/api/servos/write',{servo,parameters:changes,snapshot_id:fresh.snapshot_id})).snapshot
-:fresh;
+const result=await api('/gcs/api/servos/write',{servo,parameters:Object.fromEntries(edits),snapshot_id:baseline.snapshot_id});
+const snapshot=result.snapshot;
+if(!result.verified||!snapshot?.valid||snapshot.servo!==servo)throw Error('写入结果未确认，请读回当前参数');
 snapshots[servo]=snapshot;
 drafts[servo]=structuredClone(snapshot.parameters);
 draw();
 await backups();
-notify(needsWrite?'写入与读回完成':'舵机已是目标参数，读回一致');
+notify(result.warning||result.message||'写入与读回完成');
 });
  bind(root,'restore',async()=>{const name=root.querySelector('#backups').value;
 if(!name)throw Error('请选择备份');
@@ -104,17 +91,12 @@ draw();
 notify('恢复请求已完成');
 });
  bind(root,'hold',async()=>{if(!snapshots[selected])throw Error('请先读取当前通道');
+const epoch=stopEpoch;
 const r=await api('/gcs/api/servos/live',{servo:selected,action:'start',field:'neutral'});
+if(epoch!==stopEpoch)return;
 heldSession={id:r.id,servo:selected};
 root.querySelector('#preview-status').textContent='保持测试已开启；拖动只预览';
 });
- const stop=async()=>{await sender.cancelAndDrain();
-await api('/gcs/api/servos/live',{action:'stop',servo:heldSession?.servo??selected,id:heldSession?.id});
-heldSession=null;
-root.querySelector('#preview-status').textContent='输出停止请求已完成';
-};
-bind(root,'stop',stop);
-bind(root,'sweep-stop',stop);
  for(const [id,n] of [['minus',-20],['plus',20]])bind(root,id,async()=>{if(!heldSession)throw Error('请先开启保持测试');
 change('neutral',drafts[selected].neutral+n,true);
 });
@@ -132,7 +114,10 @@ p.min_angle=p.neutral-span;
 p.max_angle=p.neutral+span;
 draw();
 });
- bind(root,'sweep',async()=>{const r=await api('/gcs/api/servos/live',{action:'oscillate',servo:selected,half_period_s:Number(root.querySelector('#seconds').value)});
+ bind(root,'sweep',async()=>{
+const epoch=stopEpoch;
+const r=await api('/gcs/api/servos/live',{action:'oscillate',servo:selected,half_period_s:Number(root.querySelector('#seconds').value)});
+if(epoch!==stopEpoch)return;
 heldSession={id:r.id,servo:selected};
 notify('往复请求已完成');
 });

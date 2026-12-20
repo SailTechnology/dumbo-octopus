@@ -29,6 +29,13 @@ class ControlClient:
                 if state.get('server_ms',-1)<old.get('server_ms',-1): return
             self.fast_state=copy.deepcopy(state)
 
+    def arguments(self, payload, current):
+        result=copy.deepcopy(payload)
+        for key in ('device_id','boot_id'):
+            if key in result and current.get(key) is not None:
+                result[key]=current[key]
+        return result
+
     def send_fast(self, endpoint, payload, timeout=3):
         spec=operation(endpoint,payload)
         with self.lock:
@@ -38,16 +45,15 @@ class ControlClient:
             generation=getattr(self.raw,'stop_generation',None)
         if not current or current.get('boot_id') is None:
             raise RuntimeError('等待带启动会话的遥测')
-        if payload.get('device_id',self.device_id)!=self.device_id or payload.get('boot_id',current['boot_id'])!=current['boot_id']:
-            raise RuntimeError('主板身份或启动会话已改变')
+        arguments=self.arguments(payload,current)
         command_id=uuid.uuid4().hex
         record={'id':command_id,'operation':spec['operation'],'label':spec['label'],
                 'phase':'submitting','boot_id':current['boot_id'],'created_at':time.time(),'error':''}
         with self.lock:
             self.commands.append(record);self.commands=self.commands[-16:]
         zero_revision = spec['operation'] in ('stop','servo.set','motion.frequency','sweep.speed','parameters.apply')
-        wire={'operation':spec['operation'],'arguments':copy.deepcopy(payload),'control':{
-            'device_id':self.device_id,'boot_id':current['boot_id'],
+        wire={'operation':spec['operation'],'arguments':arguments,'control':{
+            'device_id':current.get('device_id',self.device_id),'boot_id':current['boot_id'],
             'expected_revision':0 if zero_revision else current.get('control_revision',0),'command_id':command_id}}
         try:
             with self.lock:
@@ -100,7 +106,7 @@ class ControlClient:
                 revision=result.get('revision')
                 if type(revision) is int:
                     self.fast_state['control_revision']=max(self.fast_state.get('control_revision',0),revision)
-        return {'accepted':True,'device_id':self.device_id,'boot_id':current['boot_id'],
+        return {'accepted':True,'device_id':result.get('device_id',self.device_id),'boot_id':current['boot_id'],
                 'control':result,'receipt':receipt}
 
     def snapshot(self):
@@ -108,9 +114,10 @@ class ControlClient:
             'commands':copy.deepcopy(self.commands[-8:])}
 
     def checked(self,data,boot=None):
-        if data.get('protocol')!='dumbo_control_v1' or data.get('device_id')!=self.device_id:
-            raise RuntimeError('统一控制接口身份或协议不符')
-        if boot is not None and data.get('boot_id')!=boot:raise BoardSessionChanged('主板已重启，原命令结果无法确认；不会重新发送')
+        if data.get('protocol')!='dumbo_control_v1':
+            raise RuntimeError('统一控制接口协议不符')
+        if boot is not None and data.get('boot_id')!=boot:
+            raise BoardSessionChanged('执行期间主板已重启，原命令未重发')
         with self.lock:self.observed=copy.deepcopy(data)
         return data
 
@@ -137,17 +144,14 @@ class ControlClient:
             if not current.get('ready'):raise RuntimeError('主板控制器尚未就绪')
             with self.lock:
                 if not stopping and epoch!=self.stop_epoch:raise RuntimeError('命令已被停止请求取消')
-            if 'boot_id' in payload and payload['boot_id']!=current['boot_id']:
-                raise RuntimeError('启动会话已改变，请重新读取')
-            if 'device_id' in payload and payload['device_id']!=self.device_id:
-                raise RuntimeError('命令设备身份不符')
+            payload=self.arguments(payload,current)
             command_id=uuid.uuid4().hex;boot=current['boot_id'];started=time.perf_counter()
             record={'id':command_id,'operation':spec['operation'],'label':spec['label'],
                 'phase':'submitting','boot_id':boot,'created_at':time.time(),'error':''}
             with self.lock:
                 self.commands.append(record);self.commands=self.commands[-16:]
             wire={'operation':spec['operation'],'arguments':copy.deepcopy(payload),'control':{
-                'device_id':self.device_id,'boot_id':boot,'expected_revision':current['revision'],'command_id':command_id}}
+                'device_id':current.get('device_id',self.device_id),'boot_id':boot,'expected_revision':current['revision'],'command_id':command_id}}
             result=None
             try:
                 result=self.checked(self.request_result('/api/control',wire,timeout=min(timeout,2)),boot)
@@ -185,20 +189,20 @@ class ControlClient:
                     self.update(record,phase='unknown',error=str(error));raise
 
     def readback(self,endpoint,op,state,receipt):
-        result={'accepted':True,'device_id':self.device_id,'control':state,'receipt':receipt}
+        result={'accepted':True,'device_id':state.get('device_id',self.device_id),'boot_id':state['boot_id'],'control':state,'receipt':receipt}
         if op=='stop':
             if state.get('pwm_enabled') is not False:raise RuntimeError('停止后主板已有新输出，请重新读取并停止')
             try:
                 program=self.raw('/api/servo-program',timeout=1)
-                if program.get('device_id')==self.device_id and program.get('boot_id')==state['boot_id']:
+                if program.get('pwm_enabled') is False or program.get('active') is False:
                     result['servo_program']=program
             except (OSError,RuntimeError,ValueError,http.client.HTTPException):pass
             if endpoint=='/api/servo':return result
         if endpoint=='/api/servo':return result
         try:
             data=self.raw(endpoint,timeout=1.5)
-            if data.get('device_id')!=self.device_id or data.get('boot_id',state['boot_id'])!=state['boot_id']:
-                raise RuntimeError('执行后回读身份或启动会话改变')
+            if data.get('boot_id',state['boot_id'])!=state['boot_id']:
+                raise BoardSessionChanged('执行后主板已重启，原命令未重发')
         except (OSError,RuntimeError,ValueError,http.client.HTTPException) as error:
             raise RuntimeError('主板已执行命令，但状态回读未取得：'+str(error)) from error
         return {**data,**result}

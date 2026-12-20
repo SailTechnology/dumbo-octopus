@@ -55,7 +55,7 @@ class Rig:
                 for ch in c['channels']:ch['enabled']=False
             return dict(accepted=True,command_id=c['applied_command_id'])
         if url!=self.a.server.monitor.url:raise AssertionError(url)
-        if path=='/api/hello':raise RuntimeError('HTTP 404')
+        if path in ('/api/hello','/api/ptk','/api/parameters'):raise RuntimeError('HTTP 404')
         if path=='/api/status':return dict(device_id=BOARD,pool_sample_protocol='pool_sample_v1')
         if path!=ENDPOINT:raise AssertionError(path)
         if body is None:

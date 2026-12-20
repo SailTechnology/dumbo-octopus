@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from core import Workspace
-from motion import MotionLink, defaults, WATER_CLEARANCE
+from motion import MotionLink, defaults, WATER_CLEARANCE, WATER_TASK_SHA256
 
 
 class FastMotionTests(unittest.TestCase):
@@ -55,11 +55,9 @@ class FastMotionTests(unittest.TestCase):
         self.assertTrue(result['accepted'])
         self.assertNotIn('session_id', result)
 
-    def test_stale_session_is_refused_before_post(self):
-        with self.assertRaisesRegex(RuntimeError, '会话已过期'):
-            self.link.command(dict(action='set_frequency', boot_id=30,
-                                   session_id=2, frequency_hz=.7))
-        self.assertEqual(self.calls, [])
+    def test_new_frequency_command_uses_live_session(self):
+        self.link.command(dict(action='set_frequency',boot_id=30,session_id=1,frequency_hz=.7))
+        self.assertEqual(self.calls[0][1],dict(action='set_frequency',boot_id=31,session_id=2,frequency_hz=.7))
 
     def test_stop_requires_pwm_off_ack(self):
         self.reply['control']['pwm_enabled'] = True
@@ -79,7 +77,7 @@ class FastMotionTests(unittest.TestCase):
         self.link.save=lambda _:self.fail('direct hold must not save parameters')
         self.app.server.stop_epoch=1
         with self.assertRaises(RuntimeError):self.link.command(body,request_epoch=0)
-        for key,value in [('water_direct_id',None),('boot_id',32),('active',True),('pose_valid',False),
+        for key,value in [('water_direct_id',None),('active',True),('pose_valid',False),
                           ('depth_sensor_valid',False),('pwm_enabled',True),('water_battery_ready',False)]:
             original=self.state[key]
             self.state[key]=value
@@ -88,8 +86,69 @@ class FastMotionTests(unittest.TestCase):
         for extra in [dict(wrist=1),dict(weight_mn=90),dict(clearance_checked=True),dict(w4_extra_mm=.1)]:
             with self.assertRaises(ValueError):self.link.command(dict(body,**extra))
         self.assertFalse(any(payload for _,payload in self.calls))
-        self.link.command(body,request_epoch=1)
+        self.link.command(dict(body,device_id='old',boot_id=1,parameter_revision=1),request_epoch=1)
         self.assertEqual(self.calls[-1][1],dict(body,wrist=2,weight_mn=70,w4_extra_um=680))
+
+    def test_staged_upload_and_explicit_launch(self):
+        from control_catalog import operation
+        self.app.server.stop_epoch=8
+        self.state.update(active=False,pwm_enabled=False,pool_trial_state='idle',parameter_revision=4,
+                          water_task_version=3,water_task_sha256=WATER_TASK_SHA256,water_direct_id=15,water_protocol='r66_wrist_k4b',
+                          water_clearance_sha256=WATER_CLEARANCE,water_max_hz=1.5,water_pressure_hz=10,
+                          water_battery_ready=False,depth_sensor_valid=False)
+        task=dict(wait_s=2,run_s=37,min_hz=.8,start_hz=1,max_hz=1.5,a_deg=45,b_deg=40,
+                  depth_kp=.68,depth_ki=.13,depth_kd=.95,yaw_kp=.054,yaw_kd=.0233,yaw_pct=80,forward_pct=65,
+                  ballast_g=45,log_enabled=False)
+        body=dict(action='water_upload',trial_id=15,wrist=2,weight_mn=70,water_task=task,
+                  device_id='test',boot_id=31,prior_session=2,parameter_revision=4,
+                  confirm_water='r66_wrist_k4b',clearance_sha256=WATER_TASK_SHA256)
+        self.link.save=lambda _:self.fail('plan must not modify saved calibration')
+        for patch in (dict(log_enabled=1),dict(ballast_g=True),dict(ballast_g=-1),dict(unexpected=1),dict(b_deg=42),dict(a_deg=46)):
+            with self.assertRaises(ValueError):
+                self.link.command(dict(body,water_task=dict(task,**patch)))
+        self.assertFalse(self.calls)
+        self.state['water_task_version']=1
+        with self.assertRaises(RuntimeError):self.link.command(body,request_epoch=8)
+        self.state['water_task_version']=3
+        self.link.command(dict(body,clearance_sha256='outdated',prior_session=1),request_epoch=8)
+        wire=self.calls[-1][1]
+        self.assertEqual(operation('/api/motion',wire)['operation'],'motion.water_upload')
+        self.assertEqual(wire,dict(body,w4_extra_um=680))
+        launch=dict(body,action='water_launch',plan_id=7)
+        with self.assertRaises(RuntimeError):self.link.command(launch)
+        self.state['water_plan']=dict(plan_id=7,id=15,wrist=2,weight_mn=70,w4_extra_um=680,prior_session=2,
+                                      parameter_revision=4,task=dict(task,yaw_kd=.023299999535))
+        with self.assertRaises(RuntimeError):self.link.command(launch)
+        self.state.update(water_battery_ready=True,depth_sensor_valid=True)
+        with self.assertRaises(RuntimeError):self.link.command(launch,request_epoch=7)
+        for patch in (dict(plan_id=8),dict(wrist=1,water_task=dict(task,a_deg=42)),dict(weight_mn=71),
+                      dict(water_task=dict(task,run_s=60)),dict(water_task=dict(task,log_enabled=True)),
+                      dict(water_task=dict(task,ballast_g=30))):
+            with self.assertRaises(RuntimeError):self.link.command(dict(launch,**patch))
+        self.assertEqual(len([p for _,p in self.calls if p]),1)
+        self.link.command(dict(launch,boot_id=30,parameter_revision=1,prior_session=0),request_epoch=8)
+        wire=self.calls[-1][1]
+        self.assertEqual(operation('/api/motion',wire)['operation'],'motion.water_launch')
+        self.assertEqual(wire,dict(action='water_launch',device_id='test',boot_id=31,
+                                   parameter_revision=4,prior_session=2,plan_id=7))
+
+        self.calls.clear()
+        hover=dict(task,forward_pct=0)
+        coord=dict(body,trial_id=16,water_task=hover)
+        with self.assertRaises(ValueError):self.link.command(dict(coord,action='pool_trial_start'))
+        for patch in (dict(b_deg=39),dict(a_deg=29),dict(yaw_kp=0),dict(forward_pct=.5)):
+            with self.assertRaises(ValueError):
+                self.link.command(dict(coord,water_task=dict(hover,**patch)))
+        with self.assertRaisesRegex(RuntimeError,'协同分配器'):self.link.command(coord)
+        self.assertFalse(any(payload for _,payload in self.calls))
+        self.state['water_allocator']='r66-coord-v1'
+        self.link.command(coord,request_epoch=8)
+        self.assertEqual(self.calls[-1][1],dict(coord,w4_extra_um=680))
+        start=dict(coord,action='water_launch',plan_id=7)
+        with self.assertRaisesRegex(RuntimeError,'板端任务已变化'):self.link.command(start)
+        self.state['water_plan'].update(id=16,task=hover)
+        self.link.command(start,request_epoch=8)
+        self.assertEqual(self.calls[-1][1],wire)
 
     def test_one_click_tasks_no_identification_or_nvs(self):
         task=dict(wait_s=20,run_s=60,min_hz=.8,start_hz=1,max_hz=1.5,a_deg=33.75,b_deg=40,
@@ -189,10 +248,11 @@ class FastMotionTests(unittest.TestCase):
 
     def test_changed_boot_cannot_use_old_capabilities(self):
         self.app.board['boot_id'] = self.state['boot_id'] = 32
-        with self.assertRaisesRegex(RuntimeError, '主板已重启'):
-            self.link.command(dict(action='start', boot_id=31, config=defaults()))
-        self.assertEqual(len(self.calls), 1)
+        self.reply['boot_id']=32
+        self.link.command(dict(action='start', boot_id=31, config=defaults()))
+        self.assertEqual(len(self.calls), 2)
         self.assertIsNone(self.calls[0][1])
+        self.assertEqual(self.calls[1][1]['boot_id'],32)
 
 
 if __name__ == '__main__':

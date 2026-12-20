@@ -171,11 +171,15 @@ class BridgeTests(unittest.TestCase):
         self.assertTrue(saved['verified']);self.assertTrue(codec.decode_block(self.device.frame)['write_marker'])
         restored=self.bridge.restore(backup.name)
         self.assertTrue(restored['verified']);self.assertEqual(canonical(self.device.frame),canonical(ORIGINAL))
-    def test_changed_snapshot_never_overwrites_device(self):
+    def test_changed_snapshot_preserves_unedited_fields(self):
         s=self.bridge.read();self.device.frame=patch_frame(ORIGINAL,{'damping':13})[0]
-        with self.assertRaises(BridgeError) as ctx:self.bridge.write({'neutral':2056},s['snapshot_id'])
-        self.assertEqual(ctx.exception.code,'snapshot_changed')
-        self.assertFalse(any(p=='/api/ptk-write' for p,_ in self.device.calls))
+        result=self.bridge.write({'neutral':2056},s['snapshot_id'])
+        self.assertTrue(result['verified'])
+        self.assertEqual(result['parameters']['damping'],13)
+        self.assertEqual(result['parameters']['neutral'],2056)
+        self.bridge.invalidate()
+        self.assertTrue(self.bridge.write({'neutral':2056},None)['unchanged'])
+        self.assertEqual(sum(p=='/api/ptk-write' for p,_ in self.device.calls),1)
     def test_unchanged_read_keeps_snapshot_but_external_change_replaces_it(self):
         first=self.bridge.read();again=self.bridge.read()
         self.assertEqual(again['snapshot_id'],first['snapshot_id'])
@@ -199,10 +203,10 @@ class BridgeTests(unittest.TestCase):
         s=self.bridge.read();self.device.bad_ack=True
         with self.assertRaises(BridgeError) as ctx:self.bridge.write({'neutral':2056},s['snapshot_id'])
         self.assertEqual(ctx.exception.code,'write_unverified')
-    def test_wrong_identity_has_no_mutations(self):
+    def test_read_uses_connected_device_not_cached_identity(self):
         self.device.identity='another'
-        with self.assertRaises(BridgeError):self.bridge.read()
-        self.assertFalse(any(payload is not None for _,payload in self.device.calls))
+        self.assertEqual(self.bridge.read()['device_id'],'another')
+        self.assertFalse(any(p=='/api/ptk-write' for p,_ in self.device.calls))
     def test_raw_checksum_validated_before_marker_normalization(self):
         marked=bytearray(ORIGINAL);marked[29]|=0x80;marked[-1]=(sum(marked[:-1])-1)&255
         self.assertEqual(canonical(marked),canonical(ORIGINAL))

@@ -20,7 +20,7 @@ class MotionTests(unittest.TestCase):
         def io(url,path,payload=None,timeout=3):
             self.calls.append((path,copy.deepcopy(payload)))
             return copy.deepcopy(self.reply)
-        self.app=SimpleNamespace(source='offline',device_id='test',lock=threading.RLock(),
+        self.app=SimpleNamespace(source='offline',device_id='test',board={'boot_id':31},lock=threading.RLock(),
             server=SimpleNamespace(monitor=SimpleNamespace(url='http://fixture.invalid')),
             workspace=Workspace(Path(self.tmp.name)),transport=io,busy=lambda:None,yield_manual_for_takeover=lambda:False)
         self.link=MotionLink(self.app)
@@ -272,14 +272,15 @@ class MotionTests(unittest.TestCase):
         self.assertFalse(s['heading_valid']);self.assertFalse(s['inertial_valid'])
         self.assertIsNone(s['target_yaw_deg']);self.assertIsNone(s['inertial_z_m'])
 
-    def test_requires_new_firmware_and_matching_boot(self):
+    def test_requires_new_firmware_and_uses_current_boot(self):
         self.app.source='live';body={'action':'start','boot_id':31,'config':defaults()}
         self.reply['unrestricted_motion_available']=False
         with self.assertRaises(RuntimeError):self.link.command(body)
         self.assertEqual(len(self.calls),1)
         self.calls.clear();self.reply['unrestricted_motion_available']=True;body['boot_id']=30
-        with self.assertRaises(RuntimeError):self.link.command(body)
-        self.assertEqual(len(self.calls),1)
+        self.link.command(body)
+        self.assertEqual(len(self.calls),2)
+        self.assertEqual(self.calls[-1][1]['boot_id'],31)
 
     def test_start_without_confirmations_or_background_renewal(self):
         self.app.source='live';self.link.command({'action':'start','boot_id':31,'config':defaults()})

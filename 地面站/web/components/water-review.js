@@ -1,5 +1,5 @@
 import {bind} from '../api.js';
-import {readWaterLog,verdict,noteEvidence,wrists,protocol,versions} from '../water-review.js';
+import {readWaterLog,reviewWindow,verdict,noteEvidence,wrists,protocol,versions,forwardTrial} from '../water-review.js';
 
 // File-only review: no board connection, cached gain or command callbacks.
 export function mountWaterReview(section,names){
@@ -13,6 +13,14 @@ export function mountWaterReview(section,names){
     </div>
     <p id="wr-source" role="status"></p><p id="wr-interruptions" role="status"></p><p id="wr-status" role="status"></p>
     <dl id="wr-metrics"></dl>
+    <div id="wr-window" hidden>
+      <div class="review-line">
+        <label>起拍后 / s<input id="wr-from" type="number" min="0" step="any"></label>
+        <label>至 / s<input id="wr-to" type="number" min="0" step="any"></label>
+        <button id="wr-calc">区间统计</button>
+      </div>
+      <p id="wr-window-result" role="status"></p>
+    </div>
     <div id="wr-observation" hidden>
       <div class="review-line">
         <label>影像编号<input id="wr-video" maxlength="100"></label>
@@ -46,18 +54,31 @@ export function mountWaterReview(section,names){
       display(term,name);display(desc,value);
       group.append(term,desc);metrics.append(group);
     }
+    if(r.ballast_g!=null)metric('实物配重',r.ballast_g+' g');
     const t=r.depth_trace;
+    const o=r.observed;
+    if(o){
+      metric('记录跨度',o.span_s.toFixed(3)+' s');
+      if(r.error&&o.yaw_peak_deg!=null)metric('峰值航向误差',o.yaw_peak_deg.toFixed(2)+'°');
+      if(o.last_yaw_error_deg!=null)metric('末帧航向误差',o.last_yaw_error_deg.toFixed(2)+'°');
+      metric('航向跨界',o.yaw_wraps+' 次');
+      if(o.max_wrap_error_step_deg!=null)metric('跨界最大误差步长',o.max_wrap_error_step_deg.toFixed(2)+'°');
+      if(o.longest_at_max_s!=null)metric('最长连续上限段',o.max_hz+' Hz · '+o.longest_at_max_s.toFixed(2)+' s');
+      if(o.depth_slope_at_max_cm_s!=null)metric('该段深度斜率',o.depth_slope_at_max_cm_s.toFixed(2)+' cm/s');
+    }
     if(r.task){
       const p=r.task;
       metric('放置 / 运行',(p.wait_ms/1000)+' / '+p.run_s+' s');
       metric('下限 / 起拍 / 上限',[p.min_hz,p.start_hz,p.max_hz].join(' / ')+' Hz');
       metric('A / B 半幅',p.a_deg+'° / '+p.b_deg+'°');
       metric('深度 PID',[p.depth_kp,p.depth_ki,p.depth_kd].join(' / '));
-      if(r.trial===15)metric('航向 PD · 限幅',p.yaw_kp+' / '+p.yaw_kd+' · '+p.yaw_pct+'%');
-      if(r.trial===11)metric('推进比例',p.forward_pct+'%');
+      if([15,16].includes(r.trial))metric('航向 PD · 限幅',p.yaw_kp+' / '+p.yaw_kd+' · '+p.yaw_pct+'%');
+      if([11,16].includes(r.trial))metric('推进比例',p.forward_pct+'%');
     }
     if(r.imu){
       const a=r.imu;
+      if(a.rate_peak_dps!=null)metric('角速率峰值',a.rate_peak_dps.toFixed(1)+' °/s');
+      if(a.max_age_ms!=null)metric('IMU 末帧 / 最大延迟',(a.last_age_ms??'--')+' / '+a.max_age_ms+' ms');
       metric('有效加速度样本',a.distinct+' / '+a.frames);
       metric('IMU 饱和计数增量',a.saturation_increase+' 次');
       if(a.distinct){
@@ -65,18 +86,24 @@ export function mountWaterReview(section,names){
         metric('垂向加速度绝对峰值',a.vertical_peak_mps2.toFixed(2)+' m/s²');
       }
     }
-    if(r.lock?.fixed){
-      metric('固定标称增益',r.lock.gain_dps.toFixed(2)+' °/s');
+    if(r.online){
+      metric('A 指令半幅范围',r.online.a_range_deg.map(v=>v.toFixed(2)).join(' 至 ')+'°');
+      if(r.online.balance_hz!==null)metric('末帧平衡拍频估计',r.online.balance_hz.toFixed(3)+' Hz');
+    }
+    if(r.coord){
+      const prior=r.wrist===1?'拆腕台架':'历史 8 mm 展腕台架';
+      metric('水动力模型',r.coord.provider==='r66-cfd-first-v1'?'裸鳍 CFD + '+prior+'差量':prior+'先验');
+      metric('B 指令半幅范围',r.coord.b_range_deg.map(v=>v.toFixed(2)).join(' 至 ')+'°');
+      metric('模型预测水平推力',r.coord.predicted_forward_mn.map(v=>v.toFixed(1)).join(' 至 ')+' mN');
+      metric('末段垂向等效残差 RMS',r.coord.tail_z_residual_mn.toFixed(2)+' mN');
+    }
+    if(r.lock?.online){
+      metric('锁航方式','在线配平');
+      metric('偏置更新',r.lock.trim_updates+' 次');
+    }else if(r.lock?.fixed){
+      if(r.lock.scale_dps)metric('控制归一化',r.lock.scale_dps+' °/s');
+      else metric('固定标称增益',r.lock.gain_dps.toFixed(2)+' °/s');
       metric('首次锁航反馈',r.lock.first_observed_s.toFixed(2)+' s');
-      const d=r.disturbance;
-      metric('横滚峰值',d.roll_peak_deg.toFixed(1)+'°');
-      metric('横滚 ≥20° 告警',d.roll_frames+' 帧');
-      metric('俯仰峰值',d.pitch_peak_deg.toFixed(1)+'°');
-      metric('深差 >8 cm',d.depth_frames+' 帧');
-      metric('升沉速度峰值',d.heave_peak_cm_s.toFixed(1)+' cm/s');
-      metric('升沉速度 >10 cm/s',d.heave_frames+' 帧');
-      metric('航向偏差 >30°',d.course_frames+' 帧');
-      metric('回正响应告警',d.recovery_warning_frames+' 帧');
     }else if(r.lock){
       metric('首个锁航样本',r.lock.first_observed_s.toFixed(3)+' s');
       metric('辨识参考拍频',r.lock.ref_hz.toFixed(3)+' Hz');
@@ -104,19 +131,22 @@ export function mountWaterReview(section,names){
       metric('横滚峰值',t.roll_peak_deg===null?'缺有效帧':t.roll_peak_deg.toFixed(1)+'°');
       metric('俯仰峰值',t.pitch_peak_deg===null?'缺有效帧':t.pitch_peak_deg.toFixed(1)+'°');
     }
+    if(r.log_enabled===false){
+      metric('板端结束记录',r.stop_reason||'未知');
+      return;
+    }
     if(r.error)return;
-    if(r.wrist===2)metric(r.direct?'额外侵入预算':'板端额外侵入上界',r.w4_extra_um===null?'旧版未记录':(r.w4_extra_um/1000).toFixed(3)+' mm');
-    if(r.direct)metric('锁航方式',wrists[r.wrist]+'直启');
+    if(r.wrist===2)metric(r.online||r.lock?.fixed?'额外侵入预算':'板端额外侵入上界',r.w4_extra_um===null?'旧版未记录':(r.w4_extra_um/1000).toFixed(3)+' mm');
+    if(r.lock?.fixed)metric('锁航方式',wrists[r.wrist]+'直启');
     metric('峰值升沉速度',r.heave_peak_cm_s.toFixed(1)+' cm/s');
-    metric('扰动越界帧',r.excursion_frames+' 帧');
     metric('PWM 限速帧',r.clipped_frames+' 帧');
     metric('末 3 s 深差 RMS',r.depth_tail_cm.toFixed(2)+' cm');
     metric('末 3 s 航向 RMS',r.yaw_tail_deg.toFixed(2)+'°');
     metric('峰值深差',r.depth_peak_cm.toFixed(2)+' cm');
     metric('峰值航向误差',r.yaw_peak_deg.toFixed(2)+'°');
     metric('末 3 s 均频',r.tail_hz.toFixed(2)+' Hz');
-    metric('升力限幅',r.force_limited_pct.toFixed(1)+'%');
-    metric('末帧配平',r.tail_trim_mn.toFixed(1)+' mN');
+    metric(r.online?'拍频需求限幅':'升力限幅',r.force_limited_pct.toFixed(1)+'%');
+    if(!r.online)metric('末帧配平',r.tail_trim_mn.toFixed(1)+' mN');
     const support=r.support;
     if(support){
       if(support.recovery_frames)metric('首次基线补偿',support.recovery_first_s.toFixed(2)+' s');
@@ -144,18 +174,45 @@ export function mountWaterReview(section,names){
       }
     }
     if(r.lock&&!r.lock.fixed){
-      metric('结束增益',r.lock.gain_dps.toFixed(2)+' °/s');
+      metric(r.lock.online&&!r.lock.updates?'沿用响应初值':'结束增益',r.lock.gain_dps.toFixed(2)+' °/s');
       metric('增益更新',r.lock.updates+' 次');
       metric('偏置',r.lock.bias_dps.toFixed(2)+' °/s');
     }
   }
+  function showWindow(w){
+    const parts=[];
+    if(w){
+      parts.push(w.frames+' 帧');
+      if(w.range_hz)parts.push([...new Set(w.range_hz.map(v=>v.toFixed(2)))].join(' 至 ')+' Hz');
+      if(w.mean_a_deg!=null)parts.push('平均 A 指令 '+w.mean_a_deg.toFixed(2)+'°');
+      if(w.estimated_fin_power_w!=null)parts.push('四路鳍舵机估算电功率 '+w.estimated_fin_power_w.toFixed(2)+' W');
+      if(w.roll_peak_deg!=null)parts.push('横滚峰值 '+w.roll_peak_deg.toFixed(2)+'°');
+      if(w.pitch_peak_deg!=null)parts.push('俯仰峰值 '+w.pitch_peak_deg.toFixed(2)+'°');
+      parts.push(w.depth_slope_cm_s==null?'深度趋势不可用':'深度斜率 '+w.depth_slope_cm_s.toFixed(3)+' cm/s');
+    }
+    display(get('window-result'),parts.join(' · '));
+  }
+  get('window').oninput=()=>{
+    if(run)delete run.interval;
+    showWindow(null);
+  };
+  get('calc').onclick=()=>{
+    try{
+      run.interval=reviewWindow(data.sessions.get(run.session),get('from').valueAsNumber,get('to').valueAsNumber);
+      showWindow(run.interval);
+    }catch(e){display(get('window-result'),e.message);}
+  };
   function pick(){
     run=data?.report.runs[select.selectedIndex]||null;
     results();
-    get('observation').hidden=!run||!!run.error||![10,11,13,15].includes(run.trial);
-    get('marker').hidden=run?.trial===11;
-    get('onset').hidden=![13,15].includes(run?.trial);
-    get('distance').hidden=run?.trial!==11;
+    get('window').hidden=!run?.observed;
+    get('from').value=run?.interval?.from_s??'';
+    get('to').value=run?.interval?.to_s??'';
+    showWindow(run?.interval);
+    get('observation').hidden=!run||run.log_enabled===false||!!run.error||![10,11,13,15,16].includes(run.trial);
+    get('marker').hidden=forwardTrial(run);
+    get('onset').hidden=forwardTrial(run)||![13,15,16].includes(run?.trial);
+    get('distance').hidden=!forwardTrial(run);
     const n=run?.evidence;
     get('video').value=n?.video??'';
     get('begin').value=n?.begin_s??'';

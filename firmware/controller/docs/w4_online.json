@@ -1,0 +1,111 @@
+{
+  "allowance_deg": 5.25,
+  "body_sha256": "776e4b793e9f4b4f56d5229ca0988ccfda5c5b87561f6552f192a2204739e5c8",
+  "command_deg": [
+    46,
+    40
+  ],
+  "extra_budget_mm": 0.68,
+  "geometry_inventory_sha256": "d2d8f100b31bc9a9defaffcaff4fd83fd51affb8120003a59a506c7238119117",
+  "loaded_flexible_qualified": false,
+  "motion_source_sha256": "8d1ca8bc4c0b8886d01cc0d9880ea1bc9137d085fa02e42b7e276484642f0443",
+  "parent_sha256": "c40b67dbd3814f8aac756f860016c8a9d1be3c967cdca342d050d7d03a40b550",
+  "reference_id": "geometric_center_v1",
+  "reference_sha256": "bc0776bfa7cc9f8187e1ddb3b5a8b1ba69b5c9920017d4b7ff29164b02f87797",
+  "required_outer_mm": 10,
+  "sides": {
+    "1": {
+      "37.5/40": {
+        "central_mm": 17.948,
+        "net_mm": 15.001,
+        "outer_mm": 15.681
+      },
+      "45/40": {
+        "central_mm": 17.948,
+        "net_mm": 10.621,
+        "outer_mm": 11.301
+      },
+      "46/40": {
+        "central_mm": 17.948,
+        "net_mm": 10.058,
+        "outer_mm": 10.738
+      },
+      "46/42": {
+        "body_8mm_certified": true,
+        "body_sample_mm": 9.123,
+        "bracket_4mm_certified": true,
+        "bracket_sample_mm": 5.104,
+        "central_mm": 17.718,
+        "net_mm": 8.646,
+        "outer_mm": 9.326
+      },
+      "46/45": {
+        "body_8mm_certified": false,
+        "body_sample_mm": 7.955,
+        "bracket_4mm_certified": true,
+        "bracket_sample_mm": 4.331,
+        "central_mm": 17.389,
+        "net_mm": 6.617,
+        "outer_mm": 7.297
+      },
+      "47.5/40": {
+        "central_mm": 17.948,
+        "net_mm": 9.228,
+        "outer_mm": 9.908
+      },
+      "nominal_phase_only_net_mm": {
+        "40": 16.367,
+        "42": 15.191,
+        "45": 13.479
+      }
+    },
+    "2": {
+      "37.5/40": {
+        "central_mm": 17.948,
+        "net_mm": 15.001,
+        "outer_mm": 15.681
+      },
+      "45/40": {
+        "central_mm": 17.948,
+        "net_mm": 10.621,
+        "outer_mm": 11.301
+      },
+      "46/40": {
+        "central_mm": 17.948,
+        "net_mm": 10.058,
+        "outer_mm": 10.738
+      },
+      "46/42": {
+        "body_8mm_certified": true,
+        "body_sample_mm": 9.123,
+        "bracket_4mm_certified": true,
+        "bracket_sample_mm": 5.104,
+        "central_mm": 17.718,
+        "net_mm": 8.646,
+        "outer_mm": 9.326
+      },
+      "46/45": {
+        "body_8mm_certified": false,
+        "body_sample_mm": 7.947,
+        "bracket_4mm_certified": true,
+        "bracket_sample_mm": 4.331,
+        "central_mm": 17.389,
+        "net_mm": 6.617,
+        "outer_mm": 7.297
+      },
+      "47.5/40": {
+        "central_mm": 17.948,
+        "net_mm": 9.228,
+        "outer_mm": 9.908
+      },
+      "nominal_phase_only_net_mm": {
+        "40": 16.367,
+        "42": 15.191,
+        "45": 13.479
+      }
+    }
+  },
+  "snapshot_sha256": "9b51fb496c961d45374b773ba65d3d44c5ceda1c74d86a189d71d678dbd3a5e0",
+  "surface_deduction_mm": 0.05,
+  "verifier_sha256": "00108a39b496840114e923fadd8fe92cdbec84c9a540d22085e01aa18767829d"
+}

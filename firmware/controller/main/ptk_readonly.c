@@ -764,14 +764,8 @@ static esp_err_t job_post(httpd_req_t *req)
     bool valid=cJSON_IsObject(j)&&mode&&(!strcmp(mode,"read")||!strcmp(mode,"write"))&&cJSON_IsNumber(servo)&&
         servo->valuedouble==servo->valueint&&servo->valueint>=0&&servo->valueint<5&&(!save||cJSON_IsBool(save));
     if(!valid){cJSON_Delete(j);return httpd_resp_send_err(req,HTTPD_400_BAD_REQUEST,"Invalid job");}
-    char expected_device[13];navigation_device_id(expected_device);
-    const cJSON *device_guard=cJSON_GetObjectItemCaseSensitive(j,"device_id");
-    const cJSON *boot_guard=cJSON_GetObjectItemCaseSensitive(j,"boot_id");
-    if((device_guard && (!cJSON_IsString(device_guard) || strcmp(device_guard->valuestring,expected_device))) ||
-       (boot_guard && (!cJSON_IsNumber(boot_guard) || boot_guard->valuedouble!=(double)navigation_board_boot_id()))) {
-        cJSON_Delete(j);httpd_resp_set_status(req,"409 Conflict");
-        return httpd_resp_sendstr(req,"PTK identity or boot mismatch");
-    }
+    /* PTK writes are deliberately usable after a board reboot or a stale
+     * station cache. The physical response/frame checks below remain active. */
     cJSON_DeleteItemFromObjectCaseSensitive(j,"device_id");
     cJSON_DeleteItemFromObjectCaseSensitive(j,"boot_id");
     job.write=!strcmp(mode,"write");job.servo=(unsigned)servo->valueint;

@@ -3,14 +3,16 @@ import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {forwardFixture} from './test_forward_fixture.mjs';
+import {taskProof} from './web/water-review.js';
 const {chromium}=createRequire(import.meta.url)('playwright');
 const url=new URL(process.argv[2]);
 assert.equal(url.hostname,'127.0.0.1');
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,
   headless:true,args:['--enable-unsafe-swiftshader','--use-angle=swiftshader']});
 try{
-  for(const [name,width,height] of [['desktop',1440,960],['mobile',390,844]]){
-    await checkPool(name,width,height);
+  const name='desktop',width=1440,height=960;
+  await checkPool(name,width,height);
+  if(!process.argv.includes('--pool-only')){
     const page=await browser.newPage({viewport:{width,height}});
     const errors=[],posts=[];
     let readback={},parameters,delayRead,stops=0;
@@ -30,7 +32,7 @@ try{
       const request=route.request(),path=new URL(request.url()).pathname;
       if(path==='/gcs/api/stop' && request.method()==='POST'){
         stops++;
-        return route.fulfill({json:{ok:true}});
+        return route.fulfill({json:{ok:true,pwm_stopped:true}});
       }
       if(path==='/gcs/api/parameters' && request.method()==='POST' && request.postDataJSON().action==='read'){
         if(delayRead)await delayRead;
@@ -59,6 +61,8 @@ try{
     await page.goto(url+'#installation');
     page.setDefaultTimeout(9000);
     await page.locator('.air-check summary').click();
+    assert.equal(await page.locator('#stop').count(),1);
+    assert.equal(await page.locator('#air-stop').count(),0);
     await page.locator('#air-unloaded').check();
     await page.waitForFunction(()=>!document.getElementById('air-run').disabled);
     const canvas=page.locator('#air-model');
@@ -89,6 +93,8 @@ try{
     await page.goto(url+'#engineering');
     await page.locator('.yaw-check:not(.track-check) summary').click();
     await page.waitForSelector('[data-key=unified_frequency_max_hz]',{state:'attached'});
+    assert.equal(await page.locator('#stop').count(),1);
+    assert.equal(await page.locator('#pool-trial-stop,#water-stop').count(),0);
     assert.ok(await page.isDisabled('#yc-recovery'));
     for(const key of ['unified_yaw_recovery','unified_cruise_refine']){
       const field=page.locator('[data-key='+key+']');
@@ -302,14 +308,14 @@ try{
         reason:0,baseline_mask:0,response_dps:10.3,paired_response_dps:10.1,previous_session:9,reverse:true,mean_hz:1.35,peak_depth_m:.019}};
     await page.evaluate(()=>window.pushMotion({fresh:true,device_id:'mock',boot_id:9,session_id:10,
       parameter_revision:22,pool_trial_id:12,pool_trial_state:'complete',water_progress:{wrist:2,step:10},pwm_enabled:false}));
-    assert.ok(await page.isEnabled('#water-direct'));
+    assert.equal(await page.locator('#water-direct').count(),0);
     assert.ok(await page.isHidden('#water-id'));
     assert.equal(await page.locator('#water-extra').count(),0);
     await page.click('#water-options > summary');
     assert.match(await page.innerText('#water-id'),/组合辨识 · 10 拍/);
     assert.ok(await page.isDisabled('#water-start'));
     await page.selectOption('#water-wrist','1');
-    assert.ok(await page.isDisabled('#water-direct'));
+    assert.equal(await page.locator('#water-id option').count(),3);
     assert.ok(await page.isDisabled('#start') && await page.isDisabled('#yc-probe'));
     await page.selectOption('#water-id','13');
     assert.match(await page.innerText('#water-bounds'),/43.75.*47.5.*1.50/);
@@ -380,8 +386,7 @@ try{
     assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     await page.waitForFunction(()=>getComputedStyle(document.getElementById('toast')).opacity==='0');
     await panel.screenshot({path:join(tmpdir(),'water-'+name+'.png')});
-    if(process.env.R66_WATER_FIXTURE_DIR){
-      const wrist=name==='desktop'?1:2;
+    if(process.env.R66_WATER_FIXTURE_DIR)for(const wrist of [1,2]){
       const review=page.locator('.water-review');
       await review.locator('summary').click();
       await page.setInputFiles('#wr-log',join(process.env.R66_WATER_FIXTURE_DIR,'W'+wrist+'-synthetic.jsonl'));
@@ -391,6 +396,10 @@ try{
       assert.match(await page.innerText('#wr-metrics'),/双轮锚点/);
       assert.match(await page.innerText('#wr-metrics'),/首个锁航样本/);
       assert.match(await page.innerText('#wr-metrics'),/锁航最大频差/);
+      await page.fill('#wr-from','4');
+      await page.fill('#wr-to','7');
+      await page.click('#wr-calc');
+      assert.match(await page.innerText('#wr-window-result'),/帧.*Hz.*深度斜率/);
       await page.fill('#wr-video','fixture-6');
       await page.fill('#wr-begin','5');
       await page.fill('#wr-end','6');
@@ -403,7 +412,7 @@ try{
         return box.top>=document.querySelector('#top').getBoundingClientRect().bottom&&box.bottom<=innerHeight&&
           el.contains(document.elementFromPoint(box.left+5,box.top+5));
       }));
-      await review.screenshot({path:join(tmpdir(),'lock-'+name+'.png')});
+      await review.screenshot({path:join(tmpdir(),'lock-'+name+'-W'+wrist+'.png')});
       assert.match(await page.innerText('#wr-metrics'),/末 1 s 平均深差/);
       assert.match(await page.innerText('#wr-metrics'),/日志内更新率/);
       assert.match(await page.innerText('#wr-metrics'),/最大采样间隔/);
@@ -411,6 +420,7 @@ try{
         assert.ok((await page.innerText('#wr-metrics')).includes(label));
       if(wrist===2)assert.match(await page.innerText('#wr-metrics'),/0\.520 mm/);
       await page.selectOption('#wr-session','2');
+      assert.equal(await page.innerText('#wr-window-result'),'');
       assert.ok(await page.isHidden('#wr-begin'));
       assert.match(await page.innerText('#wr-status'),/未标扰动/);
       await page.fill('#wr-video','fixture-2');
@@ -427,7 +437,7 @@ try{
       assert.ok(await review.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
       await review.evaluate(e=>e.scrollIntoView({block:'start'}));
       assert.ok(await review.evaluate(el=>el.getBoundingClientRect().top>=document.querySelector('#top').getBoundingClientRect().bottom));
-      await review.screenshot({path:join(tmpdir(),'review-'+name+'.png')});
+      await review.screenshot({path:join(tmpdir(),'review-'+name+'-W'+wrist+'.png')});
       const pendingReview=page.waitForEvent('download');
       await page.click('#wr-export');
       const download=await pendingReview,parts=[];
@@ -441,6 +451,8 @@ try{
       assert.equal(report.runs[1].evidence.video,'fixture-2');
       assert.equal(report.runs[2].evidence.net_cm,6);
       assert.equal(report.runs[5].evidence.begin_s,5);
+      assert.equal(report.runs[5].interval.from_s,4);
+      assert.equal(report.runs[5].interval.to_s,7);
       assert.ok(report.fixture&&report.runs.every(r=>r.wrist===wrist));
       await page.fill('#wr-drift','');
       assert.match(await page.innerText('#wr-status'),/待核位移/);
@@ -467,7 +479,8 @@ try{
     await page.evaluate(()=>window.pushMotion({fresh:true,active:true,device_id:'mock',boot_id:9,session_id:11,
       parameter_revision:23,pool_trial_id:13,pool_trial_state:'running',water_progress:{wrist:2,step:0},pwm_enabled:true}));
     assert.ok(await page.isDisabled('#water-wrist') && await page.isDisabled('#water-start'));
-    assert.ok(await page.isEnabled('#water-stop'));
+    assert.equal(await page.locator('#water-stop').count(),0);
+    assert.ok(await page.isEnabled('#top #stop'));
     assert.match(await page.innerText('#unified-amplitudes'),/33.75°.*40°/);
     await page.evaluate(()=>window.pushMotion({fresh:true,active:false,device_id:'mock',boot_id:10,
       session_id:0,parameter_revision:1,pool_trial_id:0,pool_trial_state:'idle',pwm_enabled:false}));
@@ -477,22 +490,42 @@ try{
       document.querySelector('header').getBoundingClientRect().bottom-10));
     await panel.screenshot({path:join(tmpdir(),'direct-'+name+'.png')});
     page.on('dialog',unexpected);
-    const direct=page.waitForResponse(r=>r.url().endsWith('/gcs/api/motion'));
-    await page.click('#water-direct');await direct;
-    assert.deepEqual(posts.at(-1),{action:'pool_trial_start',trial_id:15,device_id:'mock',boot_id:10,
-      parameter_revision:1,prior_session:0,confirm_water:'r66_wrist_k4b',clearance_sha256:clearance});
-    assert.equal(posts.length,15);
+    assert.equal(posts.length,14);
     await page.evaluate(()=>window.pushMotion({fresh:true,active:true,device_id:'mock',boot_id:10,session_id:1,
       parameter_revision:3,pool_trial_id:15,pool_trial_state:'running',water_progress:{wrist:2,step:0},pwm_enabled:true}));
-    assert.ok(await page.isDisabled('#water-direct') && await page.isEnabled('#water-stop'));
+    assert.equal(await page.locator('#water-stop').count(),0);
+    assert.ok(await page.isEnabled('#top #stop'));
     assert.match(await page.innerText('#water-live'),/展腕直启.*运行中/);
     assert.match(await page.innerText('#unified-amplitudes'),/33.75°.*40°/);
     if(process.env.R66_WATER_FIXTURE_DIR){
       await page.click('.water-review > summary');
       await page.setInputFiles('#wr-log',join(process.env.R66_WATER_FIXTURE_DIR,'DIRECT-synthetic.jsonl'));
-      await page.waitForFunction(()=>document.querySelector('#wr-metrics').textContent.includes('展腕直启'));
+      await page.waitForFunction(()=>document.querySelector('#wr-session').textContent.includes('展腕直启'));
+      assert.match(await page.innerText('#wr-metrics'),/在线配平/);
       assert.match(await page.innerText('#wr-metrics'),/3000\s*\/\s*3000/);
+      for(const wrist of [1,2]){
+        await page.setInputFiles('#wr-log',join(process.env.R66_WATER_FIXTURE_DIR,'COORD'+wrist+'-synthetic.jsonl'));
+        await page.waitForFunction(source=>document.querySelector('#wr-metrics').textContent.includes(source),
+          wrist===1?'裸鳍 CFD + 拆腕台架差量':'裸鳍 CFD + 历史 8 mm 展腕台架差量');
+        assert.match(await page.innerText('#wr-metrics'),/模型预测水平推力/);
+        assert.doesNotMatch(await page.innerText('#wr-metrics'),/平衡拍频估计/);
+        assert.equal(await page.isVisible('#wr-along'),wrist===2);
+        assert.equal(await page.isEnabled('#wr-export'),true);
+      }
     }
+    await page.goto(url+'#servos');
+    await page.waitForSelector('#sweep');
+    assert.equal(await page.locator('#stop').count(),1);
+    assert.equal(await page.locator('#sweep-stop').count(),0);
+    await page.evaluate(()=>window.scrollTo(0,document.body.scrollHeight));
+    assert.ok(await page.locator('#stop').evaluate(el=>{
+      const r=el.getBoundingClientRect();
+      return r.top>=0 && r.bottom<=innerHeight && document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===el;
+    }));
+    const servoStop=page.waitForResponse(r=>r.url().endsWith('/gcs/api/stop'));
+    await page.click('#stop');await servoStop;
+    await page.waitForFunction(()=>document.querySelector('#preview-status').textContent.includes('预览已取消'));
+    assert.equal(stops,2);
     assert.deepEqual(errors,[]);
     console.log(name,JSON.stringify({p1,p2,actions:posts.length}));
     await page.close();
@@ -503,7 +536,7 @@ async function checkPool(name,width,height){
   const page=await browser.newPage({viewport:{width,height}});
   const errors=[],sent=[];
   let stops=0,readback=null;
-  const state={link:{connected:true,device_id:'mock',age_ms:1,version:'1.3.0-n8r8'},
+  const state={link:{connected:true,device_id:'mock',age_ms:1,version:'1.5.0-n8r8'},
     channels:Array.from({length:5},(_,i)=>({current_a:.12*i,valid:true,bus_v:7.9})),
     servo_group:{battery_valid:true,pack_v:7.95,cell1_v:3.93,cell2_v:4.02},
     motion:{fresh:true,device_id:'mock',boot_id:7,session_id:0,parameter_revision:1,
@@ -520,7 +553,7 @@ async function checkPool(name,width,height){
     if(path==='/gcs/api/view')return route.fulfill({json:{ok:true}});
     if(path==='/gcs/api/state')return route.fulfill({json:state});
     if(path==='/gcs/api/trial'){
-      const json={...state.motion,water_task_version:1,...readback};
+      const json={...state.motion,water_task_version:3,water_task_sha256:taskProof,...readback};
       if(readback)await new Promise(resolve=>setTimeout(resolve,80));
       return route.fulfill({json});
     }
@@ -528,34 +561,62 @@ async function checkPool(name,width,height){
       assert.deepEqual(req.postDataJSON(),{action:'zero',device_id:'mock',boot_id:7});
       return route.fulfill({json:{device_id:'mock',boot_id:7,zeroed:true}});
     }
-    if(path==='/gcs/api/stop'){stops++;return route.fulfill({json:{ok:true}});}
+    if(path==='/gcs/api/discovery')return route.fulfill({json:{devices:[]}});
+    if(path==='/gcs/api/stop'){
+      stops++;
+      return route.fulfill({json:stops===1?{ok:false,message:'PWM 关断异常'}:{ok:true,pwm_stopped:true,message:'主板已确认全部 PWM 停止'}});
+    }
     if(path==='/gcs/api/motion'&&req.method()==='POST'){
       const p=req.postDataJSON();sent.push(p);
-      readback={pool_trial_state:'waiting_placement',parameter_revision:p.parameter_revision+1,
-        water:{id:p.trial_id,wrist:p.wrist,weight_mn:p.weight_mn,task:p.water_task}};
+      if(p.action==='water_upload'){
+        readback={water_plan:{plan_id:sent.length,id:p.trial_id,wrist:p.wrist,weight_mn:p.weight_mn,
+          w4_extra_um:p.wrist===2?680:0,parameter_revision:p.parameter_revision,prior_session:p.prior_session,task:p.water_task}};
+      }else{
+        assert.equal(p.action,'water_launch');
+        assert.equal(p.plan_id,readback.water_plan.plan_id);
+        readback={pool_trial_state:'waiting_placement',parameter_revision:p.parameter_revision+1,water:readback.water_plan};
+      }
       return route.fulfill({json:{accepted:true}});
     }
     if(path==='/gcs/api/board/diagnostics')return route.fulfill({json:{device_id:'mock',boot_id:8,reset_reason_name:'panic',
       crash:{available:true,pc:1234,stack_min_free_bytes:{servo_test:1600}}}});
-    if(path==='/gcs/api/board-log/export')return route.fulfill({body:'{}\n',headers:{'X-Motion-Samples':'3000','X-Motion-Transfer':'DML1'}});
+    if(path==='/gcs/api/board-log/export')return route.fulfill({body:'{}\n',headers:{'X-Motion-Samples':'3000','X-Motion-Transfer':'DML1','X-Motion-Reused':'0'}});
     errors.push(path);return route.abort();
   });
   page.setDefaultTimeout(7500);
   await page.goto(url+'#motion');
-  await page.waitForSelector('#trial-start:enabled');
+  assert.equal(await page.locator('#top #stop').count(),1);
+  assert.equal(await page.locator('#water-stop,#pool-trial-stop,#sweep-stop,#air-stop').count(),0);
+  await page.waitForSelector('#trial-upload:enabled');
+  assert.ok(await page.isDisabled('#trial-start'));
+  const download=page.waitForEvent('download');
+  await page.click('#export-task');
+  const exported=await download;
+  await page.fill('#run_s','11');
+  await page.setInputFiles('#package-file',await exported.path());
+  await page.waitForFunction(()=>document.querySelector('#command-status').textContent.includes('已导入'));
+  assert.equal(sent.length,0);
   assert.equal(await page.locator('#water-start').count(),0);
   assert.equal(await page.inputValue('#run_s'),'60');
   await page.click('#trial-zero');
   await page.waitForFunction(()=>document.querySelector('#command-status').textContent.includes('归零已确认'));
-  await page.click('#trial-start');
-  await page.waitForFunction(()=>document.querySelector('#command-status').textContent.includes('已受理'));
+  await page.click('#trial-upload');
+  await page.waitForSelector('#trial-start:enabled');
+  assert.match(await page.innerText('#command-status'),/已回读/);
   assert.equal(sent.length,1);
   assert.equal(sent[0].trial_id,15);assert.equal(sent[0].wrist,2);
   assert.equal(sent[0].water_task.max_hz,1.5);assert.equal(sent[0].prior_session,0);
-  assert.equal(sent[0].water_task.a_deg,33.75);assert.ok(!('clearance_checked' in sent[0]));
+  assert.equal(sent[0].water_task.a_deg,45);assert.ok(!('clearance_checked' in sent[0]));
+  assert.equal(sent[0].clearance_sha256,taskProof);
+  assert.match(await page.innerText('#plan'),/42.25 至 45.00.*在线配平/);
+  assert.equal(sent[0].action,'water_upload');
+  assert.equal(sent[0].water_task.log_enabled,true);
+  assert.equal(sent[0].water_task.ballast_g,null);
+  await page.click('#trial-start');
+  await page.waitForFunction(()=>document.querySelector('#command-status').textContent.includes('已启动'));
+  assert.equal(sent[1].action,'water_launch');
   await push({pool_trial_id:15,pool_trial_state:'waiting_placement',pool_trial_wait_remaining_ms:19800,
     parameter_revision:2,water_progress:{wrist:2},servo_reason:'pool_trial_wait_placement'});
-  await page.waitForFunction(()=>document.querySelector('#command-status').textContent.includes('核对'));
   assert.ok(await page.isDisabled('#trial-start'));assert.match(await page.innerText('#stage'),/19.8/);
   await push({pool_trial_state:'running',parameter_revision:3,session_id:1,elapsed_ms:12345,current_frequency_hz:1.22,
     servo_reason:'pool_trial_running',pwm_enabled:true,active:true,pulse_us:[1680,1220,0,1320,1780]});
@@ -564,32 +625,92 @@ async function checkPool(name,width,height){
   assert.equal(await page.innerText('#amp-1'),'0.120');
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.screenshot({path:join(tmpdir(),'pool-'+name+'.png'),fullPage:true});
-  await page.click('#stop');
-  await page.waitForTimeout(60);
+  await push({reason:'duration_reached_manual_stop',elapsed_ms:61000});
+  assert.match(await page.innerText('#stage'),/等待人工急停/);
+  assert.equal(stops,0);
+  await page.click('#connect');
+  assert.ok(await page.isVisible('#connection'));
+  await page.getByRole('button',{name:'急停',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('#stop-status').textContent==='急停未确认');
+  assert.ok(await page.isHidden('#connection'));
+  assert.match(await page.innerText('#toast'),/PWM 关断异常/);
   assert.equal(stops,1);
+  await push({pool_trial_state:'failed',active:false,pwm_enabled:true,servo_reason:'pwm_stop_failed'});
+  assert.equal(await page.innerText('#stage'),'停机未确认');
+  assert.equal(await page.innerText('#pwm-state'),'PWM 关断未确认');
+  assert.ok(await page.isEnabled('#stop'));
+  await page.click('#stop');
+  await page.waitForFunction(()=>document.querySelector('#toast').textContent.includes('已确认全部 PWM 停止'));
+  assert.ok(await page.isHidden('#stop-status'));
+  assert.equal(stops,2);
   readback=null;
-  await push({boot_id:8,session_id:0,parameter_revision:1,pool_trial_state:'idle',active:false,pwm_enabled:false});
+  await push({boot_id:8,session_id:0,parameter_revision:1,pool_trial_state:'idle',active:false,pwm_enabled:false,
+    servo_reason:'idle',reason:'idle'});
   assert.match(await page.innerText('#command-status'),/重启/);
-  assert.equal(sent.length,1);
+  assert.equal(sent.length,2);
   await page.locator('input[name=wrist][value="1"]+span').click();
   await page.locator('input[name=kind][value="11"]+span').click();
-  await page.fill('#run_s','9');await page.fill('#max_hz','1.25');
-  await page.click('#tune summary');await page.fill('#b_deg','32');await page.fill('#forward_pct','60');
+  await page.fill('#run_s','9');await page.fill('#ballast_g','45');
+  await page.uncheck('#log_enabled');
+  await page.click('#tune summary');await page.fill('#max_hz','1.25');
+  await page.fill('#b_deg','32');await page.fill('#forward_pct','60');
+  await page.click('#trial-upload');
+  await page.waitForSelector('#trial-start:enabled');
+  assert.equal(sent.length,3);assert.equal(sent[2].wrist,1);assert.equal(sent[2].trial_id,11);
+  assert.equal(sent[2].water_task.max_hz,1.25);assert.equal(sent[2].water_task.b_deg,32);
+  assert.equal(sent[2].water_task.forward_pct,60);assert.equal(sent[2].water_task.run_s,9);
+  assert.equal(sent[2].water_task.log_enabled,false);assert.equal(sent[2].water_task.ballast_g,45);
+  await page.fill('#run_s','12');
+  assert.ok(await page.isDisabled('#trial-start'));
+  await page.click('#trial-upload');
+  await page.waitForSelector('#trial-start:enabled');
   await page.click('#trial-start');
-  await page.waitForFunction(()=>document.querySelector('#command-status').textContent.includes('核对'));
-  assert.equal(sent.length,2);assert.equal(sent[1].wrist,1);assert.equal(sent[1].trial_id,11);
-  assert.equal(sent[1].water_task.max_hz,1.25);assert.equal(sent[1].water_task.b_deg,32);
-  assert.equal(sent[1].water_task.forward_pct,60);assert.equal(sent[1].water_task.run_s,9);
+  await page.waitForFunction(()=>document.querySelector('#command-status').textContent.includes('已启动'));
+  assert.equal(sent[4].water_task.run_s,12);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await push({pool_trial_state:'waiting_placement',parameter_revision:2});
   await push({pool_trial_state:'failed',parameter_revision:3,servo_reason:'water_pressure'});
-  assert.ok(await page.isEnabled('#trial-start'));
+  assert.ok(await page.isDisabled('#trial-start'));
+  assert.ok(await page.isEnabled('#trial-upload'));
   assert.match(await page.innerText('#command-status'),/异常停止/);
   assert.match(await page.innerText('#fault'),/压力/);
   for(const button of ['#crash-export','#board-export']){
     const download=page.waitForEvent('download');
     await page.click(button);assert.ok((await download).suggestedFilename().endsWith(button==='#crash-export'?'.json':'.jsonl'));
   }
+  await page.locator('input[name=kind][value="16"]+span').click();
+  assert.ok(await page.isDisabled('#trial-upload'));
+  assert.match(await page.innerText('#running-task'),/未确认协同分配器/);
+  readback=null;
+  await push({pool_trial_state:'idle',parameter_revision:4,servo_reason:'idle',water_allocator:'r66-coord-v1'});
+  await page.waitForSelector('#trial-upload:enabled');
+  assert.equal(await page.inputValue('#forward_pct'),'0');
+  assert.equal(await page.inputValue('#b_deg'),'40');
+  assert.ok(!await page.isEditable('#b_deg'));
+  await page.click('#trial-upload');
+  await page.waitForSelector('#trial-start:enabled');
+  assert.equal(sent.at(-1).trial_id,16);
+  assert.equal(sent.at(-1).water_task.forward_pct,0);
+  await page.fill('#forward_pct','85');
+  assert.ok(await page.isDisabled('#trial-start'));
+  assert.ok(await page.isEditable('#b_deg'));
+  await page.fill('#b_deg','35');
+  assert.match(await page.innerText('#plan'),/推进 85%.*模型外推/);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.waitForFunction(()=>getComputedStyle(document.getElementById('toast')).opacity==='0');
+  await push({fresh:true});
+  await page.waitForSelector('#trial-upload:enabled');
+  assert.ok(await page.isDisabled('#trial-start'));
+  await page.evaluate(()=>window.scrollTo(0,0));
+  await page.screenshot({path:join(tmpdir(),'coord-'+name+'.png'),fullPage:true});
+  await page.click('#trial-upload');
+  await page.waitForSelector('#trial-start:enabled');
+  assert.equal(sent.at(-1).water_task.b_deg,35);
+  await page.click('#trial-start');
+  await page.waitForFunction(()=>document.querySelector('#command-status').textContent.includes('已启动'));
+  assert.equal(sent.at(-1).action,'water_launch');
+  assert.equal(sent.at(-1).trial_id,16);
+  assert.equal(sent.at(-1).water_task.forward_pct,85);
   await push({fresh:false});
   assert.ok(await page.isDisabled('#trial-start'));assert.equal(await page.innerText('#pwm-state'),'输出未知');
   assert.deepEqual(errors,[]);

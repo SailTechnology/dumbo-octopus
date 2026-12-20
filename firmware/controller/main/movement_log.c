@@ -2,7 +2,6 @@
 #include "movement_log.h"
 #include "task_storage.h"
 #include "navigation.h"
-#include "pool_position.h"
 #include "power_monitor.h"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
@@ -72,8 +71,8 @@ static inline bool sample_due(bool motion_active,uint64_t now,uint64_t last_samp
      * the previous wake was a millisecond late; reject catch-up bursts. */
     return motion_active && (!last_sample_ms || (now>=last_sample_ms && now-last_sample_ms>=SAMPLE_PERIOD_MS-2));
 }
-/* navigation.linear_accel_mps2 belongs to the separate INS recorder. Use
- * the current VQF sensor->world pose even when that recorder is stopped. */
+/* DML1 keeps the old world-vector slots as null. The station rotates the
+ * calibrated sensor vector using the quaternion from the same snapshot. */
 static void log_acceleration(log_sample_t *row,const navigation_snapshot_t *nav,bool fresh)
 {
     row->imu_sample=fresh?nav->samples:0;
@@ -85,21 +84,12 @@ static void log_acceleration(log_sample_t *row,const navigation_snapshot_t *nav,
     row->imu_intrinsics_active=fresh && nav->intrinsics_active;
     row->temperature=fresh?nav->temperature_c:NAN;
     row->gravity=row->imu_calibrated?(float)nav->gravity_mps2:NAN;
-    const double *q=nav->attitude_quaternion;
-    bool pose=fresh && pool_unit_quat(q);
-    for(unsigned i=0;i<4;i++)row->sensor_q[i]=pose?(float)q[i]:NAN;
-    bool valid=pose && row->imu_calibrated && isfinite(row->gravity) && row->gravity>0;
+    for(unsigned i=0;i<4;i++)row->sensor_q[i]=fresh?(float)nav->attitude_quaternion[i]:NAN;
     for(unsigned i=0;i<3;i++){
         row->raw_accel[i]=fresh?(float)nav->raw_accel_mps2[i]:NAN;
         row->accel[i]=fresh?(float)nav->accel_mps2[i]:NAN;
         row->accel_world[i]=NAN;
-        valid=valid && isfinite(row->raw_accel[i]) && isfinite(row->accel[i]);
     }
-    if(!valid)return;
-    double world[3];
-    pool_rotate3(q,nav->accel_mps2,world);
-    world[2]-=nav->gravity_mps2;
-    for(unsigned i=0;i<3;i++)row->accel_world[i]=(float)world[i];
 }
 void movement_log_audit(const char *source,const cJSON *payload,int result) {
     const char *action=cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(payload,"action"));
@@ -133,10 +123,12 @@ static void logger_task(void *arg) {
     while(true) {
         servo_motion_get(&m);servo_group_get(&g);servo_test_get(&servo);
         servo_pool_trial_snapshot_t trial;servo_pool_trial_get(&trial);
-        navigation_get(&nav);power_monitor_get(&power);
         uint64_t now=millis();
         bool motion_active=servo.enabled&&m.active;
-        if(sample_due(motion_active,now,last_sample_ms)) {
+        bool logging=water_log_samples(&trial.water.task,trial.water.session,m.session_id);
+        if(sample_due(motion_active && logging,now,last_sample_ms)) {
+            navigation_get(&nav);power_monitor_get(&power);
+            now=millis();
             last_sample_ms=now;
             log_sample_t row={.ms=now,.session=m.session_id,.revision=m.parameter_revision,
                 .voltage=NAN,.phase=m.phase_rad,.frequency=m.current_frequency_hz,
@@ -144,7 +136,8 @@ static void logger_task(void *arg) {
                 .depth_correction_us=NAN,.depth_raw_m=NAN,.depth_sample_age_ms=NAN,
                 .imu_age_ms=NAN,.imu_dt_us=NAN,.roll_stop_deg=NAN,
                 .roll_arm_speed_mps=NAN,.ramp=NAN};
-            bool fresh=nav.sensor_ready&&nav.samples&&nav.driver_error==ESP_OK&&now>=nav.updated_ms&&now-nav.updated_ms<=150;
+            bool fresh=nav.sensor_ready&&nav.samples&&nav.driver_error==ESP_OK&&
+                       now>=nav.updated_ms&&now-nav.updated_ms<=MOTION_IMU_MAX_MS;
             memcpy(row.gait,m.unified.q,sizeof row.gait);memcpy(row.target,m.unified.target,sizeof row.target);
             memcpy(row.predicted,m.unified.wrench,sizeof row.predicted);memcpy(row.residual,m.unified.residual,sizeof row.residual);
             memcpy(row.estimate,m.unified.estimator.theta,sizeof row.estimate);memcpy(row.estimate_stddev,m.unified.estimator.sigma,sizeof row.estimate_stddev);
@@ -191,8 +184,8 @@ static void logger_task(void *arg) {
                 row.water_wrist=trial.water.wrist;
                 row.water_anchor=trial.water.anchor;row.water_gain=trial.water.gain;
                 row.yaw_response_dps=trial.water.effective;
-                row.yaw_autotrim=trial.water.id==WATER_LOCK;
-                row.yaw_recovery_enabled=water_heading(trial.water.id);
+                row.yaw_autotrim=trial.water.id==WATER_LOCK || (water_heading(trial.water.id) && trial.water.plan_id);
+                row.yaw_recovery_enabled=trial.water.id==WATER_LOCK;
             }
             row.reference_rate=m.depth_target_rate_mps;row.reference_accel=m.depth_target_accel_mps2;
             row.roll_stop_deg=m.unified.roll_stop_deg;row.roll_arm_speed_mps=m.unified.roll_arm_speed_mps;
@@ -200,7 +193,11 @@ static void logger_task(void *arg) {
             row.control_ticks=m.ticks;row.missed_deadlines=m.missed_deadlines;
             row.allocation_evaluations=m.unified.allocation_evaluations>UINT16_MAX?UINT16_MAX:
                 (uint16_t)m.unified.allocation_evaluations;
-            float rpy[3],rate[3];fresh=fresh&&motion_body(&m.config,nav.attitude_quaternion,nav.gyro_rps,rpy,rate);
+            float rpy[3],rate[3];
+            if(row.water_id){
+                memcpy(rpy,m.body_rpy_deg,sizeof rpy);
+                memcpy(rate,m.body_rate_dps,sizeof rate);
+            }else fresh=fresh&&motion_body(&m.config,nav.attitude_quaternion,nav.gyro_rps,rpy,rate);
             bool heading=fresh&&m.config.stabilize&&m.heading_valid;
             row.target_yaw_deg=heading?m.target_yaw_deg:NAN;
             row.yaw_error_deg=heading?m.yaw_error_deg:NAN;
@@ -235,7 +232,7 @@ static void logger_task(void *arg) {
             char detail[160];snprintf(detail,sizeof(detail),"pwm=%u motion=%u session=%lu reason=%s",servo.enabled,m.active,(unsigned long)m.session_id,servo.reason?servo.reason:"");
             movement_log_event("state",detail,servo.last_error);was_enabled=servo.enabled;was_motion=m.active;reason=servo.reason;
         }
-        if(motion_active && last_sample_ms==now) {
+        if(motion_active) {
             static uint32_t described_session;
             if(described_session!=m.session_id) {
                 char detail[192],mapping[192],envelope[192],load[96];
@@ -244,8 +241,9 @@ static void logger_task(void *arg) {
                     m.config.unified_depth_kp,m.config.unified_depth_ki,m.config.unified_depth_kd,
                     m.config.unified_attitude_kp,m.config.unified_attitude_ki,m.config.unified_attitude_kd,
                     m.config.unified_yaw_kp,m.config.unified_yaw_ki,m.config.unified_yaw_kd);
+                bool online=trial.water.session==m.session_id && trial.water.plan_id && trial.water.task.enabled;
                 snprintf(load,sizeof load,"session=%lu adapt=%u net=%.5g mass=%.5g",
-                    (unsigned long)m.session_id,m.config.unified_adaptation?1u:0u,
+                    (unsigned long)m.session_id,(online || m.config.unified_adaptation)?1u:0u,
                     m.config.unified_net_weight_n,m.config.unified_mass_kg);
                 snprintf(mapping,sizeof mapping,"session=%lu ch=%u/%u/%u/%u dir=%d/%d/%d/%d center=%u/%u/%u/%u/%u flap=%.1f span=%u/%u/%u/%u",
                     (unsigned long)m.session_id,m.config.channel[0],m.config.channel[1],m.config.channel[2],m.config.channel[3],
@@ -254,7 +252,8 @@ static void logger_task(void *arg) {
                     m.config.flap_total_deg,m.config.pwm_half_span_us[0],m.config.pwm_half_span_us[1],m.config.pwm_half_span_us[2],m.config.pwm_half_span_us[3]);
                 if(trial.water.id && trial.water.session==m.session_id)
                     snprintf(envelope,sizeof envelope,"session=%lu water=%u wrist=%u w4_extra_um=%u map=%s prior_mN=%u pressure_hz=%u source=%u ref_hz=%.4g lag=%.4g anchor=%.4g task=%u",
-                        (unsigned long)m.session_id,trial.water.id,trial.water.wrist,trial.water.w4_extra_um,R66_CFD_ID,trial.water.weight_mn,
+                        (unsigned long)m.session_id,trial.water.id,trial.water.wrist,trial.water.w4_extra_um,
+                        trial.water.id==WATER_COORD?WATER_COORD_ID:online?WATER_EFFORT_ID:R66_CFD_ID,trial.water.weight_mn,
                         trial.water_pressure_hz,trial.water.source_session,trial.water.reference_hz,trial.water.lag,trial.water.anchor,
                         trial.water.task.enabled?1u:0u);
                 else if(m.config.unified_identification_mode)
@@ -270,6 +269,21 @@ static void logger_task(void *arg) {
                 }
                 movement_log_event("motion_config",detail,0);movement_log_event("motion_mapping",mapping,0);
                 movement_log_event("motion_load",load,0);
+                if(online && trial.water.id==WATER_COORD){
+                    snprintf(detail,sizeof detail,"session=%lu provider=%s source=%s sz=%.8g ref=%s",
+                        (unsigned long)m.session_id,R66_GAIT_PROVIDER,r66_gait_source(trial.water.wrist),
+                        water_coord_scale(r66_plant(trial.water.wrist)),R66_REFERENCE_SHA256);
+                    movement_log_event("coord_model",detail,0);
+                    snprintf(detail,sizeof detail,"session=%lu data=%s data_sha=%s",
+                        (unsigned long)m.session_id,R66_CFD_DATA_ID,R66_CFD_DATA_SHA256);
+                    movement_log_event("coord_data",detail,0);
+                    snprintf(detail,sizeof detail,"session=%lu cfd_ref=%s cfd_ref_sha=%s",
+                        (unsigned long)m.session_id,R66_CFD_REFERENCE_ID,R66_CFD_REFERENCE_SHA256);
+                    movement_log_event("coord_reference",detail,0);
+                    snprintf(detail,sizeof detail,"session=%lu geometry=%s motion=%s",
+                        (unsigned long)m.session_id,R66_CFD_GEOMETRY_SHA256,R66_CFD_MOTION_SHA256);
+                    movement_log_event("coord_assets",detail,0);
+                }
                 if(trial.water.session==m.session_id && trial.water.task.enabled){
                     const water_task_t *t=&trial.water.task;
                     snprintf(detail,sizeof detail,"session=%lu wait=%u run=%.0f hz=%.2f/%.2f/%.2f ab=%.2f/%.2f z=%.3f/%.3f/%.3f yaw=%.4f/%.4f/%.1f fwd=%.1f",
@@ -277,6 +291,11 @@ static void logger_task(void *arg) {
                         t->min_hz,t->start_hz,t->max_hz,t->a_deg,t->b_deg,t->depth_kp,t->depth_ki,
                         t->depth_kd,t->yaw_kp,t->yaw_kd,t->yaw_pct,t->forward_pct);
                     movement_log_event("water_task",detail,0);
+                    snprintf(detail,sizeof detail,"session=%lu plan=%u log=%u ballast_g=%d prior_mN=%u%s%s",
+                        (unsigned long)m.session_id,trial.water.plan_id,t->log_enabled?1u:0u,
+                        t->ballast_g,trial.water.weight_mn,online?" proof=" WATER_TASK_SHA256:"",
+                        trial.sequence.manual_stop_only?" end=manual":"");
+                    movement_log_event("water_setup",detail,0);
                 }
                 movement_log_event("motion_envelope",envelope,0);
                 described_session=m.session_id;
@@ -445,7 +464,7 @@ static esp_err_t log_get(httpd_req_t *req) {
     cJSON_AddStringToObject(o,"sample_format","DML1");
     cJSON_AddNumberToObject(o,"sample_end",sample_end);
     cJSON_AddNumberToObject(o,"sample_first",sample_end>=SAMPLE_CAP?sample_end-SAMPLE_CAP+1:1);
-    cJSON_AddStringToObject(o,"accel_source","vqf_sensor_to_world_minus_gravity_z");
+    cJSON_AddStringToObject(o,"accel_source","imu_accel_and_vqf_wxyz");
     cJSON_AddStringToObject(o,"storage","psram_volatile");cJSON_AddNumberToObject(o,"memory_bytes",SAMPLE_CAP*sizeof(log_sample_t)+EVENT_CAP*sizeof(log_event_t));
     cJSON_AddStringToObject(o,"pwm_semantics","commanded_pulse_us_not_measured_angle");
     cJSON_AddStringToObject(o,"attitude_mode","per_sample_identification_mode");

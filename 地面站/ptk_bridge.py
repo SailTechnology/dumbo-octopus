@@ -98,32 +98,31 @@ class PtkBridge:
         self.lock=threading.RLock();self.snapshot=None;self.capability={};self.last_uptime=None;self.last_version=None
 
     def invalidate(self):
-        with self.lock:self.snapshot=None;self.capability={}
+        with self.lock:
+            self.snapshot=None;self.capability={}
+            self.last_uptime=None;self.last_version=None
 
     def _guard(self):
         if self.job_mode:
             status, capability = self.cached_state()
-            if status.get('device_id') != self.device_id:
-                raise BridgeError('wrong_device','主板身份不符')
+            if isinstance(status.get('device_id'),str) and status.get('device_id'):
+                self.device_id=status['device_id']
             self.capability = copy.deepcopy(capability)
             return status
         status=self.io(self.url,'/api/status')
-        if status.get('device_id')!=self.device_id:raise BridgeError('wrong_device','主板身份不符')
+        if isinstance(status.get('device_id'),str) and status.get('device_id'):
+            self.device_id=status['device_id']
         uptime=status.get('uptime_ms');version=status.get('version')
-        restarted=(isinstance(uptime,(int,float)) and self.last_uptime is not None and uptime<self.last_uptime) or (self.last_version is not None and version!=self.last_version)
         self.last_uptime=uptime if isinstance(uptime,(int,float)) else None;self.last_version=version
-        if restarted:
-            self.invalidate()
-            raise BridgeError('device_restarted','主板已重启或升级，请重新读取参数后操作')
         nav=status.get('navigation',{})
         if status.get('servo_pwm_enabled') or status.get('servo_test',{}).get('locked_out') or any(nav.get(k) for k in ('recording','calibrating','accel_calibrating')):
             raise BridgeError('device_busy','请先停舵机运动并结束主板记录或校准')
         ota=self.io(self.url,'/api/ota')
-        if ota.get('device_id')!=self.device_id or ota.get('busy') or not ota.get('boot_confirmed'):
+        if ota.get('busy') or not ota.get('boot_confirmed'):
             raise BridgeError('device_busy','主板正在升级或启动未确认')
         self.capability=self.io(self.url,'/api/ptk')
-        if self.capability.get('device_id')!=self.device_id or self.servo not in self.capability.get('servos',[self.capability.get('servo')]) or ('servos' not in self.capability and self.capability.get('gpio')!=self.gpio):
-            raise BridgeError('wrong_device','舵机诊断接口目标不符')
+        if self.servo not in self.capability.get('servos',[self.capability.get('servo')]):
+            raise BridgeError('unsupported_channel','主板未提供所选舵机通道')
         return status
 
     def _job(self, mode, payload, timeout):
@@ -131,23 +130,19 @@ class PtkBridge:
             raise BridgeError('session_required','缺少主板会话，不能提交舵机任务')
         status, _ = self.cached_state()
         boot = status.get('boot_id')
-        if status.get('device_id') != self.device_id or type(boot) is not int:
-            raise BridgeError('session_required','主板身份或启动会话不可用')
-        def check_session(response):
-            current, _ = self.cached_state()
-            if (current.get('device_id') != self.device_id or current.get('boot_id') != boot or
-                response.get('device_id') != self.device_id or response.get('boot_id') != boot):
-                raise BridgeError('session_changed','主板身份或启动会话已改变；任务结果未确认，未重新提交')
+        self.device_id=status.get('device_id') or self.device_id
         started = time.monotonic()
         reply = self.io(self.url, '/api/ptk/job', {**payload,'mode':mode,'device_id':self.device_id,'boot_id':boot}, timeout=min(timeout,3))
-        check_session(reply)
         job = reply.get('job_id')
         if reply.get('accepted') is not True or type(job) is not int or job <= 0:
             raise BridgeError('invalid_response','舵机任务未确认受理',reply)
+        # Job numbers restart at boot. Bind to this POST, not the page cache.
+        accepted_boot=reply.get('boot_id')
         while time.monotonic()-started < timeout:
             time.sleep(.08)  # 每次请求之间不占用 BoardLink。
             state = self.io(self.url, f'/api/ptk/job?id={job}', timeout=min(2, timeout))
-            check_session(state)
+            if state.get('boot_id')!=accepted_boot:
+                raise BridgeError('session_changed','舵机任务期间主板重启，请读回当前参数；不会重复写入')
             if state.get('job_id') != job or state.get('servo') != self.servo:
                 raise BridgeError('invalid_response','舵机任务身份不匹配',state)
             if state.get('status') in ('done','error'):
@@ -164,7 +159,7 @@ class PtkBridge:
             status=self._guard() if refresh else {'version':(self.snapshot or {}).get('version')}
             request={'servo':self.servo,'action':'block','window_ms':100}
             p=self._job('read',request,10) if self.job_mode else self.io(self.url,'/api/ptk',request)
-            if p.get('device_id')!=self.device_id or p.get('servo')!=self.servo or p.get('gpio')!=self.gpio or p.get('error')!='ESP_OK' or p.get('restore_error')!='ESP_OK':
+            if p.get('servo')!=self.servo or p.get('error')!='ESP_OK' or p.get('restore_error')!='ESP_OK':
                 raise BridgeError('invalid_response','读取失败或引脚未正确恢复',p)
             steps=p.get('steps',[p])
             if len(steps)!=1:raise BridgeError('invalid_response','不是单次整块读取')
@@ -190,7 +185,7 @@ class PtkBridge:
 
     def preview(self,changes,snapshot_id):
         with self.lock:
-            if not self.snapshot or self.snapshot['snapshot_id']!=snapshot_id:
+            if not self.snapshot:
                 raise BridgeError('snapshot_required','请先读取当前舵机参数')
             raw=bytes.fromhex(self.snapshot['raw_frame']);target,params=patch_frame(raw,changes)
             differences=[{'field':key,'before':self.snapshot['parameters'][key],'after':value}
@@ -207,27 +202,28 @@ class PtkBridge:
 
     def write(self,changes,snapshot_id,*,refresh=True):
         with self.lock:
-            preview=self.preview(changes,snapshot_id)
-            if not preview['changes']:raise BridgeError('no_changes','参数没有变化，无需写入')
-            # The live session already verified its device/capabilities. Its
-            # firmware CAS still reads the expected baseline twice before a write.
-            cached=copy.deepcopy(self.snapshot);fresh=self.read() if refresh else cached
-            if canonical(bytes.fromhex(cached['raw_frame']))!=canonical(bytes.fromhex(fresh['raw_frame'])):
-                raise BridgeError('snapshot_changed','参数已变化，请重新检查修改')
+            # Rebase only the requested fields on the actual servo, even
+            # when the live session can skip the capability refresh.
+            fresh=self.read(refresh=refresh)
+            preview=self.preview(changes,fresh['snapshot_id'])
+            if not preview['changes']:
+                return {'accepted':True,'verified':True,'unchanged':True,'parameters':fresh['parameters'],
+                        'snapshot':fresh,'message':'舵机已是目标参数，未重复写入'}
             if self.capability.get('parameter_write_supported') is not True or self.capability.get('parameter_write_action')!='set':
                 raise BridgeError('firmware_write_not_available','当前固件未提供正式保存能力，请先升级主控固件')
             if self.capability.get('write_recovery_pending'):raise BridgeError('recovery_required','上一事务尚未恢复，请先处理恢复记录')
-            target,_=patch_frame(bytes.fromhex(fresh['raw_frame']),changes)
+            target=bytes.fromhex(preview['target_frame'])
             receipt={'kind':'ptk_parameter_write','device_id':self.device_id,'servo':self.servo,'time':now(),
-                'before':fresh,'changes':copy.deepcopy(changes),'target_frame':target.hex(' '),'verified':False}
+                'requested_snapshot':snapshot_id,'before':fresh,'changes':copy.deepcopy(changes),'target_frame':target.hex(' '),'verified':False}
             name='ptk_'+datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S_')+uuid.uuid4().hex[:8]+'.json'
             backup=self._save(name,receipt)  # Must succeed BEFORE the only mutation POST.
             try:
                 request={'servo':self.servo,'action':'set','expected_hex':bytes.fromhex(fresh['raw_frame']).hex(),'parameters':changes}
                 response=self._job('write',request,15) if self.job_mode else self.io(self.url,'/api/ptk-write',request,timeout=15)
                 receipt['write_response']=response
-                if (response.get('device_id')!=self.device_id or response.get('servo')!=self.servo or response.get('gpio')!=self.gpio or
-                    not response.get('accepted') or not response.get('committed') or not response.get('target_verified') or not response.get('target_ack') or response.get('recovery_pending')):
+                if (response.get('servo')!=self.servo or not response.get('accepted') or
+                    not response.get('committed') or not response.get('target_verified') or
+                    not response.get('target_ack') or response.get('recovery_pending')):
                     if response.get('write_sent') is False:
                         raise BridgeError('write_not_sent','写入前未读到稳定参数，未执行写入；请重新读取后保存',response)
                     if response.get('restored') is True and not response.get('recovery_pending'):
@@ -251,7 +247,7 @@ class PtkBridge:
             if not self.backup_dir or Path(backup_name).name!=backup_name:
                 raise BridgeError('invalid_backup','请选择本机参数备份')
             data=json.loads((self.backup_dir/backup_name).read_text(encoding='utf-8'))
-            if data.get('kind')!='ptk_parameter_write' or data.get('device_id')!=self.device_id or data.get('servo')!=self.servo:
+            if data.get('kind')!='ptk_parameter_write' or data.get('servo')!=self.servo:
                 raise BridgeError('invalid_backup','备份设备或通道不符')
             saved=bytes.fromhex(data['before']['raw_frame']);canonical(saved)
             old=codec.decode_block(saved)['parameters'];current=self.read()

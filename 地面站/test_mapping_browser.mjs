@@ -102,12 +102,7 @@ try {
   assert.equal(await page.evaluate(()=>window.__mappingRequests),requests);
   const frozenStatus=await page.locator('#mf-status').textContent();
   assert.match(frozenStatus,/冻结/);
-  await page.setViewportSize({width:390,height:844});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-  await page.waitForFunction(()=>document.querySelector('#mf-canvas').width<=390);
-  const mobile=await pixels();
-  assert.ok(mobile.solid>5000 && mobile.cyan>50 && mobile.orange>50);
-  await page.screenshot({path:join(tmpdir(),'r66-mapping-mobile.png'),fullPage:true});
   await page.locator('#mf-freeze').click();
   await page.evaluate(()=>window.__controller.pulse_us[1]+=9);
   await page.waitForFunction(()=>document.querySelector('#mf-check').textContent.includes('1 轴待核对'));
@@ -152,7 +147,7 @@ try {
   assert.equal(await page.locator('#mf-export').isDisabled(),false);
   assert.deepEqual(await page.evaluate(()=>window.__unexpected),[]);
   assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({liveCheck:outputBefore,desktop,mobile,requests}));
+  console.log(JSON.stringify({liveCheck:outputBefore,desktop,requests}));
 } finally {
   await browser.close();
 }

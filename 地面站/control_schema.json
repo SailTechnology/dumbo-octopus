@@ -254,6 +254,36 @@
         "parameter_revision",
         "unloaded"
       ]
+    },
+    {
+      "enum": "WATER_UPLOAD",
+      "operation": "motion.water_upload",
+      "route": "/api/motion",
+      "action": "water_upload",
+      "label": "上传池试任务",
+      "parameters": [
+        "trial_id",
+        "wrist",
+        "weight_mn",
+        "w4_extra_um",
+        "water_task",
+        "confirm_water",
+        "clearance_sha256",
+        "parameter_revision",
+        "prior_session"
+      ]
+    },
+    {
+      "enum": "WATER_LAUNCH",
+      "operation": "motion.water_launch",
+      "route": "/api/motion",
+      "action": "water_launch",
+      "label": "启动已上传任务",
+      "parameters": [
+        "plan_id",
+        "parameter_revision",
+        "prior_session"
+      ]
     }
   ]
 }

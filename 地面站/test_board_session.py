@@ -196,6 +196,13 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(mk['water_progress']['gain_dps'],10.3)
         self.assertEqual(mk['water_progress']['wrist'],2)
         self.assertTrue(mk['yaw_feedback_enabled'])
+        coord=[16,2,0,0,0,16.1,16.1,12,60.5,.63,.6,.001,True,2]
+        self.assertTrue(normalize_compact1(dict(row,water_progress=coord))['motion']['yaw_feedback_enabled'])
+        coord[7]=181
+        self.assertEqual(normalize_compact1(dict(row,water_progress=coord))['motion']['water_progress']['updates'],181)
+        for i,value in ((6,30),(8,140),(2,1),(7,-1)):
+            bad=coord.copy();bad[i]=value
+            with self.assertRaises(ValueError):normalize_compact1(dict(row,water_progress=bad))
         direct=[15,1,0,60000,0,0,0,0,0,0,0,0,False,1]
         self.assertEqual(normalize_compact1(dict(row,water_progress=direct,z=[2,1200,20]))['motion']['depth_sensor_m'],1.2)
         self.assertEqual(normalize_compact1(dict(row,water_progress=direct))['motion']['pool_trial_wait_remaining_ms'],60000)
@@ -359,7 +366,7 @@ class SessionTests(unittest.TestCase):
                     if path=='/api/parameters':return {'device_id':'test','boot_id':8,'protocol':'dumbo_motion_v1','server_ms':2}
                     raise AssertionError(path)
                 a.transport=io;session.refresh_after_restart(8)
-                self.assertEqual(calls,['/api/hello','/api/status','/api/ptk','/api/parameters','/api/hello'])
+                self.assertEqual(calls,['/api/status','/api/ptk','/api/parameters'])
                 self.assertEqual(a.board['pool_sample_protocol'],'pool_sample_v1')
                 self.assertTrue(a.capability['read_only'])
                 self.assertEqual(a.motion.observed['boot_id'],8)
@@ -376,6 +383,48 @@ class SessionTests(unittest.TestCase):
                 self.assertEqual(a.capability,{})
             finally:
                 release.set();a.stop.set();a.retire_monitor();server.server_close()
+
+    def test_reboot_rebinds_control_even_after_failed_status(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            server=app.create_server(0,Path(tmp));a=server.app
+            try:
+                url='http://127.0.0.1:1'
+                a.prepare_monitor(url,'old')
+                a.transport.bind(url,'old','dumbo_control_v1')
+                client=a.transport.command_client
+                a.device_id='old';a.source='live'
+                a.board={'device_id':'old','boot_id':7,'version':'v','control_protocol':'dumbo_control_v1'}
+                a.servo_live.session={'active':True,'execution':'onboard','boot_id':7}
+                session=BoardSession(a,server.monitor);session.mode='new'
+                calls=[]
+                def get(path):
+                    calls.append(path)
+                    if path=='/api/status' and calls.count(path)==1:raise TimeoutError()
+                    if path=='/api/status':return {'control_protocol':'dumbo_control_v1'}
+                    if path=='/api/ptk':return {'read_only':True}
+                    if path=='/api/parameters':return dict(protocol='dumbo_motion_v1',device_id='new',boot_id=8,server_ms=3)
+                    raise AssertionError(path)
+                session.request=get
+                session.accept_board(dict(device_id='new',boot_id=8,version='v',server_ms=2,
+                                          power={},motion={},imu={},eyes={},control_revision=1),time.monotonic())
+                for attempt in range(2):
+                    deadline=time.monotonic()+1
+                    while session.refreshing and time.monotonic()<deadline:time.sleep(.01)
+                    self.assertFalse(session.refreshing)
+                    if not attempt:
+                        self.assertEqual(session.pending,{'/api/status'})
+                        self.assertTrue(a.capability['read_only'])
+                        self.assertFalse(a.servo_live.snapshot()['active'])
+                        self.assertEqual(a.bound_stop_url(),url)
+                        session.retry_at=0
+                        session._schedule_refresh(8)
+                self.assertEqual(calls,['/api/status','/api/ptk','/api/parameters','/api/status'])
+                self.assertIsNot(client,a.transport.command_client)
+                self.assertEqual(a.transport.command_client.device_id,'new')
+                self.assertEqual(a.transport.command_client.fast_state['boot_id'],8)
+                self.assertEqual(a.transport.command_client.commands,[])
+            finally:
+                a.stop.set();a.retire_monitor();server.server_close()
 
     def test_telemetry_boot_change_schedules_one_capability_refresh(self):
         with tempfile.TemporaryDirectory() as tmp:

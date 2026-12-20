@@ -96,16 +96,17 @@ class StationTests(unittest.TestCase):
         def depth_fixture(url, path, body, timeout):
             self.assertEqual(path, '/api/depth')
             self.calls.append(body)
-            return dict(self.a.board, rate_hz=body['rate_hz'])
+            return dict(self.a.board, protocol='dumbo_depth_v1',rate_hz=body['rate_hz'])
         self.a.transport = depth_fixture
         cmd = dict(self.a.board, action='config', rate_hz=50)
         self.assertEqual(self.a.depth(cmd)['rate_hz'], 50)
         cmd20 = dict(cmd, rate_hz=20)
         self.assertEqual(self.a.depth(cmd20)['rate_hz'], 20)
-        for bad in (dict(rate_hz=49), dict(rate_hz=50.5), dict(boot_id=10)):
+        self.assertEqual(self.a.depth(dict(cmd,boot_id=10,device_id='last'))['boot_id'],11)
+        for bad in (dict(rate_hz=49), dict(rate_hz=50.5)):
             with self.assertRaises(ValueError):
                 self.a.depth(dict(cmd, **bad))
-        self.assertEqual(self.calls, [cmd, cmd20])
+        self.assertEqual(self.calls, [cmd, cmd20, cmd])
 
     def test_ptk_snapshots_survive_channel_switch_and_invalidate_on_disconnect(self):
         self.a.device_id = 'robot-test'
@@ -255,10 +256,11 @@ class StationTests(unittest.TestCase):
         self.assertEqual(w.replay_source, 'demo')
         with self.assertRaises(ValueError): w.record_path('../servos.json')
 
-    def test_mismatched_robot_rejected_before_start(self):
-        with self.assertRaises(ValueError): self.a.connect({'source': 'live', 'url': 'http://127.0.0.1', 'device_id': 'wrong'})
-        self.assertEqual(self.a.source, 'offline')
-        self.assertEqual(len(self.calls), 1)
+    def test_old_device_hint_does_not_block_new_connection_or_start_motion(self):
+        self.a.connect({'source': 'live', 'url': 'http://127.0.0.1', 'device_id': 'wrong'})
+        self.assertEqual(self.a.source, 'live')
+        self.assertEqual(self.a.device_id, 'robot-test')
+        self.assertTrue(all(payload is None for _,_,payload in self.calls))
 
     def test_ptk_only_s4_and_only_read_actions(self):
         for payload in [{'servo': 0, 'action': 'block'}, {'servo': True, 'action': 'block'}, {'servo': 4, 'action': 'write'}, {'servo': 4, 'action': 'block', 'data': 42}]:
@@ -389,6 +391,23 @@ class StationTests(unittest.TestCase):
         self.live_beacon();self.cap.update(active=True,running=True,identifying=True)
         with self.assertRaises(RuntimeError):self.a.cooperative_capture({'confirm_reference':True})
         self.assertEqual(self.server.station.capture['state'],'idle')
+
+    def test_stop_distinguishes_receipt_from_pwm_readback(self):
+        self.a.source, self.a.device_id = 'live', 'robot-test'
+        self.server.monitor.url = 'http://127.0.0.1'
+        for reply, ok, stopped in [
+            ({'accepted':False},False,False),
+            ({'accepted':True},True,False),
+            ({'accepted':True,'control':{'pwm_enabled':True}},False,False),
+            ({'accepted':True,'control':{'pwm_enabled':False},'servo_program':{'active':True}},False,False),
+            ({'accepted':True,'control':{'pwm_enabled':False}},True,True),
+        ]:
+            with self.subTest(reply=reply):
+                self.a.transport=lambda *args:reply
+                result=self.a.software_stop()
+                self.assertIs(result['ok'],ok)
+                self.assertIs(result['pwm_stopped'],stopped)
+                self.assertEqual('已确认全部 PWM 停止' in result['message'],stopped)
 
     def test_stop_beacon_even_if_robot_is_offline(self):
         self.live_beacon()

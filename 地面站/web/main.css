@@ -45,7 +45,10 @@ button.danger:hover, button.danger:focus-visible { background:#8f1723; color:#ff
 #top #tools{width:95px}
 #top .status{display:flex;align-items:center;gap:10px}
 #live-status{overflow-wrap:anywhere}
-#top #stop{min-height:44px}
+#stop-status:empty{display:none}
+#stop-status{font-weight:600;color:#ffcf97}
+#top #stop{flex:none;min-height:46px;min-width:108px;font-size:18px;white-space:nowrap;margin-left:auto;border:2px solid #ffb1ad}
+#top #connection{position:fixed;top:84px;margin:0 auto;max-height:calc(100vh - 104px);overflow:auto;color:#17384a;border:1px solid #adc4ca;box-shadow:0 8px 30px #122b3c38}
 .trial{max-width:1120px;margin:auto;font-variant-numeric:tabular-nums}
 .trial [hidden]{display:none}
 .trial-title,.trial-heading,.trial-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;min-height:44px}
@@ -54,7 +57,7 @@ button.danger:hover, button.danger:focus-visible { background:#8f1723; color:#ff
 .trial h2{font-size:17px}
 .trial-title{margin-bottom:12px}
 .trial-title h1{margin-right:auto}
-.trial-title span,.trial-foot,#last-reason,#running-task,#command-status,#reset-info{font-size:14px;overflow-wrap:anywhere}
+.trial-title span,.trial-foot,#running-task,#command-status,#reset-info{font-size:14px;overflow-wrap:anywhere}
 .trial-title span,.trial-foot,#last-reason{color:#4b6470}
 .trial-columns{display:grid;grid-template-columns:1fr 1fr;background:white;border-block:1px solid #cadade}
 .trial section{min-width:0;padding:16px 24px}
@@ -72,15 +75,20 @@ button.danger:hover, button.danger:focus-visible { background:#8f1723; color:#ff
 .trial-inputs input:read-only{background:#edf4f5}
 .trial-inputs input:invalid{border-color:#b3292b}
 .trial summary{padding-block:6px;color:#225560}
-#trial-start{width:100%;min-height:50px;font-size:18px;font-weight:600;margin:12px 0 6px;background:#007965}
+.trial-commands{display:grid;grid-template-columns:1fr 1.3fr;gap:10px;margin:12px 0 6px}
+.trial-commands button{min-height:44px;font-size:16px;font-weight:600}
+.trial-commands #trial-upload:enabled{border-color:#087666;color:#006354;background:#f4fffb}
+.trial-inputs .trial-log{display:flex;flex-direction:row;align-items:center;justify-content:center;gap:6px;min-height:40px;align-self:end;font-weight:600}
+.trial-log input{width:18px;height:18px;accent-color:#007965}
+#trial-start{background:#007965}
 #trial-start:hover{background:#005d4e}
-#trial-start:disabled{background:#d5e3e6;border-color:#d5e3e6;color:#425d67;cursor:not-allowed}
+.trial-commands #trial-upload:disabled,#trial-start:disabled{background:#d5e3e6;border-color:#d5e3e6;color:#425d67;cursor:not-allowed}
 #command-status{min-height:20px}
 .trial-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:14px 0;padding:16px 0;border-block:1px solid #d3e0e3;color:#48626e;font-size:13px}
 .trial-metrics output{display:block;font-size:22px;font-weight:600;color:#123f4a}
 .trial td,.trial th{padding:9px 3px;text-align:right}
 .trial td:first-child,.trial th:first-child{text-align:left}
-#last-reason,#reset-info:not(:empty),#transfer{margin-top:12px}
+#reset-info:not(:empty),#transfer{margin-top:12px}
 .trial-actions h2{margin-right:auto}
 #results{padding-inline:0}
 @media(max-width:850px){

@@ -5,6 +5,7 @@
 
 static void trajectory(unsigned wrist,unsigned id)
 {
+    bool online=id==WATER_DIRECT;
     float peak=0,quantized=0,excursion[2]={0};
     unsigned long count=0;
     const float dt=.005f;
@@ -12,7 +13,7 @@ static void trajectory(unsigned wrist,unsigned id)
         float hz=.01f*f;
         for(int j=0;j<360;j++){
             for(int k=-6;k<=6;++k){
-                if(id!=WATER_PAIR && k)continue;
+                if(!online && id!=WATER_PAIR && k)continue;
                 for(int direction=-1;direction<=1;direction+=2){
                     float angle[2][4];
                     for(int t=0;t<=1;t++){
@@ -21,12 +22,13 @@ static void trajectory(unsigned wrist,unsigned id)
                         q[U_B]=40;q[U_AP]=-30;
                         if(id==WATER_FORWARD)
                             q[U_W]=water_warp(wrist,unified_clip(hz+direction*.5f*dt*t,.8f,1.5f));
-                        if(id==WATER_PAIR){
+                        if(online || id==WATER_PAIR){
                             float drive=unified_clip(k*.125f+t*direction*dt*2.5f,-YAW_K_DRIVE,YAW_K_DRIVE);
                             q[U_EQ]=5*drive;q[U_DW]=-.1f*drive;
+                            if(online && wrist==WATER_OPEN)q[U_A]=fminf(45,water_a_limit(wrist,true)-fabsf(q[U_EQ]));
                         }
                         unified_angles(q,2*MOTION_PI*(j/360.f+hz*dt*t),angle[t]);
-                        assert(water_angles_allowed(wrist,angle[t]));
+                        assert(water_angles_allowed(wrist,online,angle[t]));
                     }
                     for(int i=0;i<4;i++){
                         float step=i%2?.06f:.09f;
@@ -44,13 +46,14 @@ static void trajectory(unsigned wrist,unsigned id)
     }
     printf("wrist %u id %u pairs %lu max_A %.3f max_B %.3f deg_s %.3f rounded_us_deg_s %.3f\n",
            wrist,id,count,excursion[0],excursion[1],peak,quantized);
-    assert(peak<=460);
+    assert(peak<=460 && quantized<=460);
 }
 
 static void ceiling(unsigned wrist,unsigned id)
 {
     const double quat[]={1,0,0,0},gyro[]={0,0,0};
     motion_config_t c=motion_defaults();
+    water_gains(&c,NULL);
     c.stabilize=c.depth_hold=c.autonomous=c.unified_bench_frame=true;
     c.unified_frequency_max_hz=1.5f;
     c.unified_net_weight_n=.095f;
@@ -112,6 +115,7 @@ static void pressure_updates(unsigned period)
 {
     const double quat[]={1,0,0,0},gyro[]={0,0,0};
     motion_config_t c=motion_defaults();
+    water_gains(&c,NULL);
     c.stabilize=c.depth_hold=c.autonomous=c.unified_bench_frame=true;
     c.unified_frequency_max_hz=1.5f;c.unified_net_weight_n=.070f;
     unsigned order[]={1,0,4,3};
@@ -122,7 +126,7 @@ static void pressure_updates(unsigned period)
     m.depth_sample_ms=m.depth_raw_ms=1000;
     assert(motion_advance(&m,1000,true,quat,gyro));
     water_work_t w={.session=1,.wrist=WATER_FOLDED};
-    water_result_t r={.wrist=WATER_FOLDED,.id=WATER_HOLD};
+    water_result_t r={.wrist=WATER_FOLDED,.id=WATER_ZERO};
     unsigned changes=0;
     for(unsigned t=5;t<=2400;t+=5){
         unsigned stamp=1000+t-t%period;
@@ -274,6 +278,7 @@ static void support_replay(unsigned period,unsigned prior,bool sinking)
 {
     const double quat[]={1,0,0,0},gyro[]={0,0,0};
     motion_config_t c=motion_defaults();
+    water_gains(&c,NULL);
     c.stabilize=c.depth_hold=c.autonomous=c.unified_bench_frame=true;
     c.unified_frequency_max_hz=1.5f;c.unified_net_weight_n=prior/1000.f;
     unsigned order[]={1,0,4,3};
@@ -284,7 +289,7 @@ static void support_replay(unsigned period,unsigned prior,bool sinking)
     m.depth_sample_ms=m.depth_raw_ms=1000;
     assert(motion_advance(&m,1000,true,quat,gyro));
     water_work_t w={.session=1,.wrist=WATER_OPEN,.w4_extra_um=520};
-    water_result_t r={.wrist=WATER_OPEN,.id=WATER_HOLD,.w4_extra_um=520};
+    water_result_t r={.wrist=WATER_OPEN,.id=WATER_ZERO,.w4_extra_um=520};
     unsigned activated=0;
     for(unsigned t=5;t<=13000;t+=5){
         unsigned stamp=1000+t-t%period;
@@ -301,7 +306,7 @@ static void support_replay(unsigned period,unsigned prior,bool sinking)
         if(activated)assert(w.support_low);
         assert(r.trim_n<=.04f && r.trim_n>=-.04f);
         assert(m.current_frequency_hz>=.8f && m.current_frequency_hz<=1.5f);
-        assert(water_angles_allowed(WATER_OPEN,m.unified.angles_deg));
+        assert(water_angles_allowed(WATER_OPEN,false,m.unified.angles_deg));
     }
     if(sinking)assert(activated>=1200 && activated<3500);
     else assert(!activated);
@@ -376,6 +381,7 @@ static void band_guard(void)
 {
     const double quat[]={1,0,0,0},gyro[]={0,0,0};
     motion_config_t c=motion_defaults();
+    water_gains(&c,NULL);
     c.stabilize=c.depth_hold=c.autonomous=c.unified_bench_frame=true;
     c.unified_frequency_max_hz=1.5f;c.unified_net_weight_n=.070f;
     unsigned order[]={1,0,4,3};
@@ -430,6 +436,8 @@ static void band_guard(void)
 
 int main(void)
 {
+    trajectory(WATER_OPEN,WATER_DIRECT);
+    trajectory(WATER_FOLDED,WATER_DIRECT);
     band_guard();
     test_recovery();
     test_support();

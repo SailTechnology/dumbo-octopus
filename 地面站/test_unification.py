@@ -81,12 +81,14 @@ class UnifiedTests(unittest.TestCase):
         status,w=self.post('/gcs/api/servos/write',{'servo':4,'parameters':{'neutral':2056},'snapshot_id':r['snapshot_id']})
         self.assertEqual(status,409,w);self.assertFalse(any(p=='/api/ptk-write' for p,_ in self.device.calls))
 
-    def test_draft_unknown_channel_stale_snapshot_and_origin_cannot_write(self):
+    def test_stale_snapshot_is_rebased_but_missing_changes_and_cross_origin_are_rejected(self):
         r=self.read()
-        for body in ({'servo':0},{'servo':4,'snapshot_id':'old','parameters':{'gain':12}}):
-            self.assertIn(self.post('/gcs/api/servos/write',body)[0],(400,409))
+        self.assertIn(self.post('/gcs/api/servos/write',{'servo':0})[0],(400,409))
         self.assertEqual(self.post('/gcs/api/servos/write',{'servo':4},'http://elsewhere.invalid')[0],403)
         self.assertFalse(any(p=='/api/ptk-write' for p,_ in self.device.calls))
+        status,response=self.post('/gcs/api/servos/write',{'servo':4,'snapshot_id':'old','parameters':{'gain':12}})
+        self.assertEqual(status,200,response)
+        self.assertEqual(response['snapshot']['parameters'],dict(r['parameters'],gain=12))
 
     def test_disconnect_invalidates_snapshot(self):
         r=self.read();self.post('/gcs/api/connect',{'source':'offline'})

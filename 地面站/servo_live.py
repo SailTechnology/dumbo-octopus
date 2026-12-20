@@ -39,9 +39,9 @@ class ServoLive:
         self.app=app;self.session=None;self.program={};self.program_received=0
         self.lock=threading.RLock();self.pending=None;self.retired_boots=set()
 
-    def bind(self, device):
+    def bind(self, device, *, restart=False):
         with self.lock:
-            if self.program and self.program.get('device_id')!=device:
+            if restart or (self.program and self.program.get('device_id')!=device):
                 self.session=None;self.program={};self.program_received=0
                 self.pending=None;self.retired_boots.clear()
 
@@ -289,7 +289,7 @@ class ServoLive:
                     raise RuntimeError('舵机写入及独立读回已完成，但主板参数备份失败：'+str(error)) from error
                 self.check(payload.get('id'),epoch)
                 self.session['parameters']=result['parameters']
-                self.session['last_write_backup']=Path(result['backup']).name
+                if result.get('backup'):self.session['last_write_backup']=Path(result['backup']).name
             pulse=endpoint_pulse(self.session['parameters'],field)
             try:
                 self.pwm(pulse,epoch,enable=bool(meaningful))

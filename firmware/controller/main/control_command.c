@@ -24,7 +24,7 @@ void control_invalidate_locked(void)
 static esp_err_t apply(const control_command_t *c)
 {
     switch(c->op){
-    case CONTROL_STOP:servo_test_stop("manual_control_stop");return ESP_OK;
+    case CONTROL_STOP:return servo_test_stop("manual_control_stop");
     case CONTROL_SERVO_SET:return servo_test_set_channel(c->args.servo.servo,c->args.servo.pulse_us);
     case CONTROL_SERVO_ENABLE:case CONTROL_SERVO_MOVE:
         if(c->args.servo.probe)return servo_probe_command(c->args.servo.servo,c->op==CONTROL_SERVO_ENABLE,
@@ -40,6 +40,14 @@ static esp_err_t apply(const control_command_t *c)
     case CONTROL_SWEEP_SPEED:return servo_program_set_speed(c->args.update.session,c->args.update.revision,
         c->args.update.value,c->args.update.value_down,c->args.update.hold_a,c->args.update.hold_b);
     case CONTROL_MOTION_START:return servo_motion_start(&c->args.parameters.config);
+    case CONTROL_WATER_UPLOAD:
+        return servo_water_upload(&(water_plan_t){
+            .id=c->args.pool_trial.trial_id,.wrist=c->args.pool_trial.wrist,
+            .weight_mn=c->args.pool_trial.weight_mn,.w4_extra_um=c->args.pool_trial.w4_extra_um,
+            .revision=c->args.pool_trial.revision,.session=c->args.pool_trial.session,
+            .task=c->args.pool_trial.task});
+    case CONTROL_WATER_LAUNCH:
+        return servo_water_launch(c->args.pool_trial.plan_id,c->args.pool_trial.revision,c->args.pool_trial.session);
     case CONTROL_POOL_TRIAL_START:
         if(water_profile(c->args.pool_trial.trial_id))
             return servo_water_task_start(c->args.pool_trial.trial_id,c->args.pool_trial.wrist,c->args.pool_trial.weight_mn,
@@ -47,7 +55,7 @@ static esp_err_t apply(const control_command_t *c)
                 c->args.pool_trial.task.enabled?&c->args.pool_trial.task:NULL);
         return servo_pool_trial_start(c->args.pool_trial.trial_id,
         &c->args.pool_trial.config,c->args.pool_trial.forward_force_n);
-    case CONTROL_POOL_TRIAL_STOP:servo_test_stop("pool_trial_manual_stop");return ESP_OK;
+    case CONTROL_POOL_TRIAL_STOP:return servo_test_stop("pool_trial_manual_stop");
     case CONTROL_MOTION_FREQUENCY:return servo_motion_set_frequency(c->args.update.session,(float)c->args.update.value);
     case CONTROL_POOL_FREQUENCY:return servo_pool_frequency(c->args.pool.session,c->args.pool.revision,c->args.pool.sample_ms,(float)c->args.pool.hz);
     case CONTROL_MOTION_HEARTBEAT:return servo_motion_refresh(c->args.update.session);
@@ -79,7 +87,11 @@ esp_err_t control_execute(const control_command_t *c,control_receipt_t *r)
         }else{r->error=ESP_ERR_INVALID_ARG;r->result="command_id_conflict";++state.rejected;}
         servo_control_leave();return r->error;
     }
-    bool unversioned=c->expected_revision==0 && (c->op==CONTROL_SERVO_SET || c->op==CONTROL_MOTION_FREQUENCY || c->op==CONTROL_SWEEP_SPEED || c->op==CONTROL_PARAMETERS_APPLY);
+    /* Staged tasks have their own single-use plan ID, cleared on STOP.
+     * Keep delayed direct actuator commands fenced after STOP or a fault. */
+    bool unversioned=c->op==CONTROL_WATER_UPLOAD || c->op==CONTROL_WATER_LAUNCH ||
+        (c->expected_revision==0 && (c->op==CONTROL_SERVO_SET || c->op==CONTROL_MOTION_FREQUENCY ||
+         c->op==CONTROL_SWEEP_SPEED || c->op==CONTROL_PARAMETERS_APPLY));
     if(c->op!=CONTROL_STOP && (!c->id[0] || (!unversioned && c->expected_revision!=state.revision) || state.revision==UINT32_MAX)){
         r->error=ESP_ERR_INVALID_STATE;r->result="stale_control_revision";++state.rejected;
         servo_control_leave();return r->error;
@@ -89,6 +101,8 @@ esp_err_t control_execute(const control_command_t *c,control_receipt_t *r)
     if(r->error==ESP_OK)control_invalidate_locked();
     r->revision=state.revision;
     r->result=r->error==ESP_OK?"applied":r->error==ESP_ERR_INVALID_ARG?"invalid_arguments":"state_rejected";
+    if(r->error!=ESP_OK && (c->op==CONTROL_STOP || c->op==CONTROL_POOL_TRIAL_STOP))
+        r->result="pwm_stop_unconfirmed";
     r->phase=r->error==ESP_OK?"completed":"rejected";
     if(r->error==ESP_OK)++state.accepted;else ++state.rejected;
     state.last=*r;
