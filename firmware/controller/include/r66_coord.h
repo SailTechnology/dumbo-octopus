@@ -3,10 +3,15 @@
 #include "r66_gait_model.h"
 /* Private to r66_water.h. No actuator writes, heap, or persistent state.
  * The signed K channel owns yaw. The unmeasured Mz stays diagnostic. */
-#define WATER_COORD_SPEED 460.f
 /* At 200 Hz the installed A and B slopes allow at most 25 and 38 whole
- * microseconds per tick. 450 deg/s is the common continuous bound. */
+ * microseconds per tick normally, 50 and 75 in the logged fast trial.
+ * The shape allocator stays at 450. Only the time map uses the headroom. */
 #define WATER_COORD_STROKE_DPS 450.f
+static inline float water_stroke_dps(const water_task_t *t)
+{ return t->fast_stroke?900.f:WATER_COORD_STROKE_DPS; }
+
+static inline float water_step_dps(const water_task_t *t)
+{ return t->fast_stroke?60.f/.066f:460.f; }
 #define WATER_COORD_MAX_EVAL 47u
 
 static inline float water_coord_scale(const r66_plant_t *plant)
@@ -50,8 +55,6 @@ static inline bool water_coord_project(const water_task_t *t,float limit,float q
     q[U_AP]=unified_clip(q[U_AP],-45,-15);
     float side_limit=fminf(.30f,UNIFIED_SIDE_WARP_LIMIT-fabsf(q[U_DW]));
     q[U_W]=unified_clip(q[U_W],-side_limit,side_limit);
-    q[U_AR]=unified_clip(q[U_AR],-.06f,.06f);
-    q[U_BR]=unified_clip(q[U_BR],-.06f,.06f);
     float ar=room/(q[U_A]+fabsf(q[U_DA]))-base,br=room/q[U_B]-base;
     if(ar<-.000001f || br<0)return false;
     ar=fmaxf(0,ar);
@@ -62,7 +65,22 @@ static inline bool water_coord_project(const water_task_t *t,float limit,float q
         float factor=1+fabsf(q[U_DW])+fabsf(q[U_W]);
         if(factor*fmaxf(q[U_A]+fabsf(q[U_DA]),q[U_B])>room+.0001f ||
            factor>1+UNIFIED_SIDE_WARP_LIMIT)return false;
+        if(t->fast_stroke){
+            /* p'=1+w cos(phi)+2h cos(2phi) stays >=0.10, also while
+             * fading a symmetric lift pulse into a turn or a cruise. */
+            float max_h=.5f*fminf(t->lift_ratio-1,1.9f-factor);
+            q[U_BR]=q[U_AR]=unified_clip(q[U_AR],0,max_h);
+            for(int sign=-1;sign<=1;sign+=2){
+                float side=q[U_W]+sign*q[U_DW];
+                float multiplier=unified_stroke_ratio(q,side,t->stroke_ratio);
+                float peak=(1+fabsf(side)+2*q[U_AR])*multiplier*fmaxf(q[U_A],q[U_B]);
+                if(2*MOTION_PI*q[U_F]*peak>water_stroke_dps(t)+.003f)return false;
+            }
+            return true;
+        }
     }
+    q[U_AR]=unified_clip(q[U_AR],-.06f,.06f);
+    q[U_BR]=unified_clip(q[U_BR],-.06f,.06f);
     ar=.5f*(ar-fabsf(q[U_W]));br=.5f*(br-fabsf(q[U_W]));
     q[U_AR]=unified_clip(q[U_AR],-ar,ar);
     q[U_BR]=unified_clip(q[U_BR],-br,br);
@@ -237,19 +255,21 @@ static inline bool water_coord_slew(water_work_t *work,const water_task_t *t,mot
     const motion_config_t *c=&m->config;
     static const float slew[UQ_COUNT]={.5f,.7f,.25f,0,.25f,12.5f,10,8,16,35,12,6};
     float q[UQ_COUNT],delta[UQ_COUNT];
-    for(unsigned j=0;j<UQ_COUNT;j++)
-        delta[j]=unified_clip(s->goal[j]-s->q[j],-slew[j]*dt,slew[j]*dt);
+    for(unsigned j=0;j<UQ_COUNT;j++){
+        float speed=t->fast_stroke && (j==U_AR || j==U_BR)?.70f:slew[j];
+        delta[j]=unified_clip(s->goal[j]-s->q[j],-speed*dt,speed*dt);
+    }
     for(unsigned n=0;n<5;n++){
         float alpha=n==4?0:1.f/(1u<<n);
         for(unsigned j=0;j<UQ_COUNT;j++)q[j]=s->q[j]+alpha*delta[j];
         if(!water_coord_project(t,work->coord_limit_deg,q))return false;
         float angles[4],ramp=fminf(1,work->depth.elapsed/.75f);
-        unified_angles(q,s->phase+2*MOTION_PI*q[U_F]*dt,angles);
+        unified_timed_angles(q,s->phase+2*MOTION_PI*q[U_F]*dt,angles,t->stroke_ratio);
         bool feasible=true;
         for(unsigned j=0;j<4;j++){
             float scale=c->pwm_half_span_us[j]/(j%2?c->flap_total_deg*.5f:90.f);
             float next=ramp*angles[j]*scale;
-            if(fabsf(next-m->logical_us[j])>floorf(scale*WATER_COORD_SPEED*dt))feasible=false;
+            if(fabsf(next-m->logical_us[j])>floorf(scale*water_step_dps(t)*dt))feasible=false;
         }
         if(feasible || n==4){
             if(n)s->flags|=U_ALLOCATION_HELD;
@@ -267,7 +287,7 @@ static inline bool water_coord_observe(water_work_t *work,water_result_t *r,moti
     if(!work->plant)return false;
     if(r->task.maneuver){
         r->model_support=R66_CFD_SUPPORT_NONE;
-        if(!r66_mnv_predict(s->q,s->wrench))return false;
+        if(!r66_mnv_predict(s->q,s->wrench,r->task.fast_stroke))return false;
     }else if(!r66_predict_prior(s->q,work->plant->prior,s->wrench,&r->model_support))return false;
     unified_axes(m->body_rpy_deg,s->up,s->heading);
     float y[5];
@@ -322,7 +342,7 @@ static inline void water_coord_commit(water_work_t *work,water_result_t *r,motio
         .yaw_ok=m->imu_valid && m->heading_valid && !(s->flags&U_YAW_RESIDUAL)
     };
     if(r->task.maneuver){
-        sample.depth_ok&=!work->maneuver_turn && !(s->flags&U_DEPTH_RESIDUAL);
+        sample.depth_ok&=!work->maneuver_turn && !(s->flags&U_DEPTH_RESIDUAL) && !s->q[U_AR];
         sample.yaw_ok&=!work->maneuver_turn && !s->yaw_cycle.lost;
     }
     r66_coord_adapt_step(&work->adaptive,&sample);

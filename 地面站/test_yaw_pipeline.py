@@ -75,7 +75,7 @@ class YawPipeline(unittest.TestCase):
         def board_float(value):
             return struct.unpack('<f', struct.pack('<f', float(value)))[0]
 
-        for case in ('MNV15', 'MNV16', 'MNV16F'):
+        for case in ('MNV15', 'MNV16', 'MNV16F', 'FAST15', 'FAST16F'):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
                 raw = subprocess.check_output(self.command + [case, 'samples.bin'], cwd=tmp)
                 plain = self.export_pages(raw)

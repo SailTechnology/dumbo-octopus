@@ -852,7 +852,7 @@ esp_err_t servo_water_launch(uint32_t plan_id,uint32_t revision,uint32_t session
 esp_err_t servo_water_task_start(unsigned id,unsigned wrist,unsigned weight_mn,unsigned w4_extra_um,
                                  uint32_t revision,uint32_t session,const water_task_t *task)
 {
-    if(id==WATER_COORD || (task && task->maneuver))return ESP_ERR_INVALID_ARG;
+    if(id==WATER_COORD || (task && (task->maneuver || task->fast_stroke)))return ESP_ERR_INVALID_ARG;
     return water_start_checked(id,wrist,weight_mn,w4_extra_um,revision,session,task,0);
 }
 
@@ -1099,6 +1099,14 @@ static void servo_task(void *argument)
             if(s_yaw_probe_owner)yaw_probe_abort(&s_pool_trial.yaw_probe,YP_SENSOR);
             pool_trial_fail(&s_pool_trial.sequence,"yaw_probe_power");
             stop_locked("yaw_probe_power");
+            /* Preserve the rejected conversion, not the logger's next poll.
+             * PWM is already off. Formatting belongs to the logger task. */
+            s_pool_trial.power_fault=(servo_water_power_fault_t){
+                .ms=now,.sample_ms=power.updated_ms,.session=s_motion.session_id,.samples=power.samples,
+                .raw={power.adc_raw[0],power.adc_raw[1]},.valid={power.adc_valid[0],power.adc_valid[1]},
+                .input=power.battery_input_present,.midpoint=power.midpoint_connected,
+                .external=s_group.external_supply_mode,.guard=s_group.protection.enabled,
+                .cell_v={power.midpoint_v,power.upper_cell_v}};
         }
         s_state.bus_v = power.channels[s_state.servo].bus_v;
         s_state.current_a = power.channels[s_state.servo].current_a;

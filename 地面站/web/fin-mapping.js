@@ -127,7 +127,20 @@ export function parseLog(text) {
       !matchesArchive(header)) {
     throw Error('需要 R66 统一控制的板载运动日志（JSONL）');
   }
-  const frames = [], configs = new Map(), maps = new Map();
+  const frames = [], configs = new Map(), maps = new Map(), timing = new Map(), fast = new Set();
+  // Events can arrive after samples in a paginated export.
+  for (const line of lines.slice(1)) {
+    if (!line.includes('water_timing') && !line.includes('water_setup')) continue;
+    const v = JSON.parse(line);
+    if (v.type !== 'event') continue;
+    const data = Object.fromEntries(v.detail.split(' ').map(kv => kv.split('=')));
+    const id = Number(data.session);
+    if (v.action === 'water_setup' && data.strategy === 'r66-fast-v1') fast.add(id);
+    if (v.action !== 'water_timing') continue;
+    if (timing.has(id) || v.result !== 0 || data.timing !== 'phase-v1' ||
+        !inRange(Number(data.stroke_ratio), 1, 2)) throw Error('快拍倍率记录无效');
+    timing.set(id, Number(data.stroke_ratio));
+  }
   for (let n = 1; n < lines.length; n++) {
     const v = JSON.parse(lines[n]);
     // movement_log.c stores mapping events separately from the sample ring.
@@ -156,7 +169,8 @@ export function parseLog(text) {
     }
     // A log contains same-sample gait, phase and ramp. This independent reference
     // also preserves irregular PWM frames instead of forcing a perfect match.
-    const reference = globalThis.UnifiedMotion.angles(v.gait_parameters, v.phase_rad).map(x => x * ramp);
+    if (fast.has(v.session) !== timing.has(v.session)) throw Error('快拍任务与倍率记录不符');
+    const reference = globalThis.UnifiedMotion.angles(v.gait_parameters, v.phase_rad, timing.get(v.session)).map(x => x * ramp);
     if (!vector(reference, 4)) throw Error('步态角无效');
     frames.push({seq: v.seq, session: v.session, revision: v.revision, device: header.device_id, time: v.uptime_ms,
       pulses: v.pwm_us, reference});

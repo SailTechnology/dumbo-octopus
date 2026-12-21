@@ -58,11 +58,13 @@ button.danger:hover, button.danger:focus-visible { background:#8f1723; color:#ff
 .trial-title{margin-bottom:12px}
 .trial-title h1{margin-right:auto}
 .trial-title span,.trial-foot,#running-task,#command-status,#reset-info{font-size:14px;overflow-wrap:anywhere}
+.trial-foot,#running-task,#command-status{text-wrap:balance}
 .trial-title span,.trial-foot,#last-reason{color:#4b6470}
 .trial-columns{display:grid;grid-template-columns:1fr 1fr;background:white;border-block:1px solid #cadade}
 .trial section{min-width:0;padding:16px 24px}
 .trial-columns section+section{border-left:1px solid #d3e0e3}
 .trial-switch{display:flex;margin:12px 0}
+.trial-kind{display:grid;grid-template-columns:repeat(3,1fr) minmax(96px,1.25fr);white-space:nowrap}
 .trial-switch label{flex:1;position:relative;font-size:15px}
 .trial-switch span{display:block;cursor:pointer;text-align:center;padding:11px 0;background:#f0f5f6;border:1px solid #cbdce0}
 .trial-switch label:first-child span{border-radius:6px 0 0 6px}
@@ -74,6 +76,16 @@ button.danger:hover, button.danger:focus-visible { background:#8f1723; color:#ff
 .trial-inputs input[type=number]{width:100%;font-size:17px;padding:8px}
 .trial-inputs input:read-only{background:#edf4f5}
 .trial-inputs input:invalid{border-color:#b3292b}
+.forward-range{grid-column:2/-1;justify-content:flex-end;min-width:0;color:#225560;font-weight:600}
+#forward-slider{width:100%;min-width:0;min-height:38px;margin:0;accent-color:#007965}
+#forward-guard{grid-column:1/-1;justify-content:flex-start;color:#92450b}
+#forward-guard[hidden]{display:none}
+#fast-ratios:not([hidden]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:16px;margin-top:4px}
+#fast-ratios>div{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between}
+#fast-ratios output{font-weight:600;color:#006057;overflow-wrap:anywhere}
+#fast-ratios input{width:100%;min-width:0;min-height:36px;margin:0;accent-color:#007965}
+#fast-notes{grid-column:1/-1;line-height:1.55;color:#415e68}
+#fast-notes span{display:block;text-wrap:balance}
 .trial summary{padding-block:6px;color:#225560}
 .trial-commands{display:grid;grid-template-columns:1fr 1.3fr;gap:10px;margin:12px 0 6px}
 .trial-commands button{min-height:44px;font-size:16px;font-weight:600}
@@ -116,6 +128,8 @@ button.danger:hover, button.danger:focus-visible { background:#8f1723; color:#ff
  #top{padding:6px}
  #top nav{gap:3px}
  #top #tools{width:64px}
+ .trial-kind{grid-template-columns:1fr 1fr;gap:4px}
+ .trial-kind.trial-switch label span{border-radius:6px}
  .trial-inputs{grid-template-columns:1fr 1fr}
  .trial-metrics{grid-template-columns:1fr 1fr}
 }

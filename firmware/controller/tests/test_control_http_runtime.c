@@ -73,6 +73,7 @@ static uint32_t check_water_report(const char *key,unsigned id,const water_task_
     cJSON *status=cJSON_Parse(req.response);
     assert(status && unique_keys(status));
     assert(!strcmp(cJSON_GetObjectItemCaseSensitive(status,"water_maneuver")->valuestring,"r66-maneuver-v1"));
+    assert(!strcmp(cJSON_GetObjectItemCaseSensitive(status,"water_fast_stroke")->valuestring,WATER_FAST_ID));
     assert(!strcmp(cJSON_GetObjectItemCaseSensitive(status,"water_allocator")->valuestring,"r66-coord-v1"));
     assert(cJSON_GetObjectItemCaseSensitive(status,"water_task_version")->valueint==3);
     assert(!strcmp(cJSON_GetObjectItemCaseSensitive(status,"water_task_sha256")->valuestring,WATER_TASK_SHA256));
@@ -81,8 +82,12 @@ static uint32_t check_water_report(const char *key,unsigned id,const water_task_
     const cJSON *task=cJSON_GetObjectItemCaseSensitive(plan,"task");
     const cJSON *flag=cJSON_GetObjectItemCaseSensitive(task,"maneuver");
     assert(expected->maneuver?cJSON_IsTrue(flag):!flag);
+    flag=cJSON_GetObjectItemCaseSensitive(task,"fast_stroke");
+    assert(expected->fast_stroke?cJSON_IsTrue(flag):!flag);
     water_task_t readback;
     assert(decode_water_task(task,&readback,true));
+    assert(readback.fast_stroke==expected->fast_stroke);
+    assert(readback.stroke_ratio==expected->stroke_ratio && readback.lift_ratio==expected->lift_ratio);
     assert(readback.maneuver==expected->maneuver && readback.log_enabled==expected->log_enabled &&
            readback.ballast_g==expected->ballast_g);
 #define CHECK_READBACK(k,lo,hi) assert(readback.k==expected->k);
@@ -107,14 +112,21 @@ static void test_water_readback(cJSON *water)
     cJSON *task=cJSON_GetObjectItemCaseSensitive(water,"water_task");
     test_depth_override=true;
     test_depth.valid=test_depth.zeroed=true;test_depth.depth_m=1;test_depth.config.rate_hz=10;
-    for(unsigned i=0;i<4;i++){
-        unsigned id=i<2?WATER_DIRECT:WATER_COORD;
+    for(unsigned i=0;i<6;i++){
+        unsigned id=i<2 || i==4?WATER_DIRECT:WATER_COORD;
         cJSON_ReplaceItemInObjectCaseSensitive(water,"trial_id",cJSON_CreateNumber(id));
         cJSON_DeleteItemFromObjectCaseSensitive(task,"maneuver");
-        if(i)cJSON_AddBoolToObject(task,"maneuver",i%2);
+        if(i)cJSON_AddBoolToObject(task,"maneuver",i>=4 || i%2);
+        if(i==4){
+            cJSON_ReplaceItemInObjectCaseSensitive(task,"log_enabled",cJSON_CreateTrue());
+            cJSON_AddBoolToObject(task,"fast_stroke",true);
+            cJSON_AddNumberToObject(task,"stroke_ratio",2);
+            cJSON_AddNumberToObject(task,"lift_ratio",1.8);
+        }
         probe_tick(5);
         water_task_t expected;
-        assert(decode_water_task(task,&expected,true) && expected.maneuver==(i%2!=0));
+        assert(decode_water_task(task,&expected,true) && expected.maneuver==(i>=4 || i%2!=0));
+        assert(expected.fast_stroke==(i>=4));
         post_water("water_upload",water,100+2*i);
         all_stopped();
         cJSON *launch=cJSON_CreateObject();
@@ -243,6 +255,32 @@ int main(void)
     assert(decode("/api/motion","water_upload",water,&trial_command));
     cJSON_AddBoolToObject(task,"maneuver",true);
     assert(decode("/api/motion","water_upload",water,&trial_command) && trial_command.args.pool_trial.task.maneuver);
+    cJSON_AddBoolToObject(task,"fast_stroke",true);
+    cJSON_AddNumberToObject(task,"stroke_ratio",1.5);
+    cJSON_AddNumberToObject(task,"lift_ratio",1);
+    assert(!decode("/api/motion","water_upload",water,&trial_command));
+    cJSON_ReplaceItemInObjectCaseSensitive(task,"log_enabled",cJSON_CreateTrue());
+    assert(decode("/api/motion","water_upload",water,&trial_command) && trial_command.args.pool_trial.task.fast_stroke);
+    cJSON_ReplaceItemInObjectCaseSensitive(task,"stroke_ratio",cJSON_CreateNumber(2.01));
+    assert(!decode("/api/motion","water_upload",water,&trial_command));
+    cJSON_ReplaceItemInObjectCaseSensitive(task,"stroke_ratio",cJSON_CreateNumber(2));
+    cJSON_ReplaceItemInObjectCaseSensitive(task,"lift_ratio",cJSON_CreateTrue());
+    assert(!decode("/api/motion","water_upload",water,&trial_command));
+    cJSON_ReplaceItemInObjectCaseSensitive(task,"lift_ratio",cJSON_CreateNumber(1));
+    cJSON_ReplaceItemInObjectCaseSensitive(task,"maneuver",cJSON_CreateFalse());
+    assert(!decode("/api/motion","water_upload",water,&trial_command));
+    cJSON_ReplaceItemInObjectCaseSensitive(task,"maneuver",cJSON_CreateTrue());
+    cJSON_ReplaceItemInObjectCaseSensitive(task,"fast_stroke",cJSON_CreateNumber(1));
+    assert(!decode("/api/motion","water_upload",water,&trial_command));
+    cJSON_ReplaceItemInObjectCaseSensitive(task,"fast_stroke",cJSON_CreateFalse());
+    assert(!decode("/api/motion","water_upload",water,&trial_command));
+    cJSON_DeleteItemFromObjectCaseSensitive(task,"fast_stroke");
+    assert(!decode("/api/motion","water_upload",water,&trial_command));
+    cJSON_DeleteItemFromObjectCaseSensitive(task,"stroke_ratio");
+    cJSON_DeleteItemFromObjectCaseSensitive(task,"lift_ratio");
+    cJSON_AddBoolToObject(water,"fast_stroke",true);
+    assert(!decode("/api/motion","water_upload",water,&trial_command));
+    cJSON_DeleteItemFromObjectCaseSensitive(water,"fast_stroke");
     assert(!decode("/api/motion","pool_trial_start",water,&trial_command));
     cJSON_ReplaceItemInObjectCaseSensitive(task,"b_deg",cJSON_CreateNumber(36));
     assert(!decode("/api/motion","water_upload",water,&trial_command));

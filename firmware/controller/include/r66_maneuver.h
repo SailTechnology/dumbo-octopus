@@ -20,6 +20,15 @@ static inline float water_maneuver_budget(const motion_snapshot_t *m)
                  unified_clip((top-.018f)/.025f,0,1));
 }
 
+/* A partial heave recovery can still yield a usable heading observation.
+ * Keep the frequency floor on the original, stricter depth budget. */
+static inline bool water_turn_observable(const water_work_t *w,const motion_snapshot_t *m)
+{
+    return !w->gyro_clip_ms && !w->transient && fabsf(m->depth_rate_mps)<.05f &&
+        m->depth_m+.85f*fminf(m->depth_rate_mps,0)>.043f && water_maneuver_budget(m)>.20f &&
+        fabsf(m->body_rpy_deg[0])<15 && fabsf(m->body_rpy_deg[1])<15;
+}
+
 static inline float water_maneuver_demand(water_work_t *w,const water_result_t *r,motion_snapshot_t *m)
 {
     unified_state_t *s=&m->unified;
@@ -45,9 +54,19 @@ static inline float water_maneuver_demand(water_work_t *w,const water_result_t *
     bool turn=!y->lost && (e>=(w->maneuver_turn?7.f:15.f) || braking);
     float budget=water_maneuver_budget(m);
     if(w->gyro_clip_ms || w->transient)budget=0;
-    bool boost=!y->lost && y->weak_cycles>=2 && e>=10;
+    /* Feedback is local to one turn. Do not carry it across a brake, a
+     * heading crossing, a rejected stroke or a return to depth priority. */
+    if(y->lost || braking || sign!=w->correction || left<4 || !water_turn_observable(w,m)){
+        w->turn_assist=0;
+        y->weak_cycles=0;
+    }
+    bool boost=y->weak_cycles>=2 && e>=10;
+    float assist=w->turn_assist*unified_clip((left-4)/6,0,1)*budget;
+    if(raw*sign>0 && closing<fabsf(target))raw+=sign*assist*fraction;
+    else assist=0;
     float strength=unified_clip((e-5)/10,0,1);
     float authority=.625f+budget*(boost?.375f:strength*(.20f+.175f*unified_clip((e-15)/30,0,1)));
+    authority=fminf(1,authority+assist);
     float limit=authority*fraction;
     y->target_dps=y->lost?0:target;
     y->command=y->lost?0:unified_clip(raw,-limit,limit);
@@ -55,7 +74,7 @@ static inline float water_maneuver_demand(water_work_t *w,const water_result_t *
     if(y->capped)s->flags|=U_YAW_RESIDUAL;
     if(turn)s->flags|=WATER_M_TURN;
     if(braking&&!y->lost)s->flags|=WATER_M_BRAKE;
-    if(boost && budget>0)s->flags|=WATER_M_BOOST;
+    if(boost || assist>0)s->flags|=WATER_M_BOOST;
     if(budget<1)s->flags|=WATER_M_RECOVER;
     if(y->lost)s->flags|=WATER_M_REVERSE;
     w->maneuver_turn=turn;
@@ -64,7 +83,7 @@ static inline float water_maneuver_demand(water_work_t *w,const water_result_t *
     float forward=unified_clip((45-e)/35,0,1);
     w->maneuver_forward=(y->lost || braking || boost)?0:forward*budget;
     float cruise=r->id==WATER_COORD?t->forward_pct*.01f*w->maneuver_forward:0;
-    float yaw=boost?1:unified_clip((e-4)/26,0,1);
+    float yaw=unified_clip((e-4)/26,0,1);
     float minimum=0;
     if(!y->lost && (yaw>0 || braking)){
         float requested=braking?1.35f:1.20f+.30f*sqrtf(yaw);
@@ -91,13 +110,14 @@ static inline bool water_mnv_fit(water_work_t *w,const water_task_t *t,unified_s
                        [U_AP]=-30,[U_A]=t->a_deg,[U_B]=t->b_deg};
     bool cruise=warp<0;
     if(cruise){
-        float room=WATER_COORD_STROKE_DPS/(2*MOTION_PI*hz*(1-warp+.02f*fabsf(q[U_EQ])));
+        float peak=fabsf(q[U_W])+fabsf(r66_mnv_dw(hz,q[U_EQ],q[U_W]));
+        float room=WATER_COORD_STROKE_DPS/(2*MOTION_PI*hz*(1+peak));
         q[U_B]=fminf(q[U_B],room);
         q[U_A]=fminf(q[U_A],room);
     }
     if(!water_coord_project(t,w->coord_limit_deg,q))return false;
     float body[6];
-    if(!r66_mnv_predict(q,body))return false;
+    if(!r66_mnv_predict(q,body,t->fast_stroke))return false;
     ++best->count;
     float high=w->effort_scale*water_coord_dot(s->up,body);
     float target=s->target[2];
@@ -108,7 +128,7 @@ static inline bool water_mnv_fit(water_work_t *w,const water_task_t *t,unified_s
         float upper=q[j],lower=cruise || !w->maneuver_turn?30:fminf(35,upper);
         float xhigh=water_coord_dot(s->heading,body);
         q[j]=lower;
-        if(!r66_mnv_predict(q,body))return false;
+        if(!r66_mnv_predict(q,body,t->fast_stroke))return false;
         ++best->count;
         float low=w->effort_scale*water_coord_dot(s->up,body);
         float u=high>low?unified_clip((target-low)/(high-low),0,1):1;
@@ -122,7 +142,7 @@ static inline bool water_mnv_fit(water_work_t *w,const water_task_t *t,unified_s
                                             (dz*dz+dx*dx),0,upper_u);
         }
         q[j]=cruise?sqrtf(lower*lower+u*(upper*upper-lower*lower)):lower+u*(upper-lower);
-        if(!water_coord_project(t,w->coord_limit_deg,q) || !r66_mnv_predict(q,body))return false;
+        if(!water_coord_project(t,w->coord_limit_deg,q) || !r66_mnv_predict(q,body,t->fast_stroke))return false;
         ++best->count;
     }
     float z=w->effort_scale*water_coord_dot(s->up,body);
@@ -167,19 +187,20 @@ static inline bool water_maneuver_allocate(water_work_t *w,const water_result_t 
      * this capacity, never a nominal 45/40 gait that cannot be issued. */
     /* Keep the task-level forward capacity visible while steering suppresses
      * the applied fraction. The target wrench remains zero in that interval. */
+    float full=-.30f;
     if(fraction>0){
         for(unsigned i=0;i<2;i++){
             float f=i?t->max_hz:hz;
             if(i && f==hz)break;
             if(!water_mnv_fit(w,t,s,&best,f,-.20f,NULL,true) ||
-               !water_mnv_fit(w,t,s,&best,f,-.30f,NULL,true))return false;
+               !water_mnv_fit(w,t,s,&best,f,full,NULL,true))return false;
         }
         s->forward_request_n=fraction*fmaxf(0,best.x);
         s->target[4]=s->forward_request_n*s->forward_fraction;
         if(s->target[4]<=0)forward=0;
         best.cost=FLT_MAX;
     }
-    float warp[]={-.30f*forward,-.20f*forward,-.30f};
+    float warp[]={full*forward,-.20f*forward,full};
     for(unsigned i=0;i<(forward>0?3u:1u);i++){
         float next=hz;
         if(!water_mnv_fit(w,t,s,&best,hz,warp[i],&next,false))return false;
@@ -188,6 +209,17 @@ static inline bool water_maneuver_allocate(water_work_t *w,const water_result_t 
            !water_mnv_fit(w,t,s,&best,t->max_hz,warp[i],NULL,false))return false;
     }
     s->allocation_evaluations=best.count;
+    /* A deep vehicle can spend both midstrokes on heave. Do not invent
+     * extra newtons: pressure feedback closes the loop on the experimental
+     * waveform. Positive depth error means the vehicle is below target. */
+    if(t->fast_stroke && t->lift_ratio>1 && !forward && !w->maneuver_turn &&
+       !s->yaw_cycle.lost && fabsf(s->goal[U_EQ])<.75f && !w->gyro_clip_ms &&
+       !m->depth_rejected && m->depth_m>.06f && fabsf(m->body_rpy_deg[0])<15 &&
+       fabsf(m->body_rpy_deg[1])<15){
+        float remaining=m->depth_error_m+.85f*fminf(m->depth_rate_mps,0);
+        float need=unified_clip((remaining-.012f)/.038f,0,1);
+        s->goal[U_AR]=s->goal[U_BR]=.5f*(t->lift_ratio-1)*need;
+    }
     w->capacity_error=s->target[2]-best.z;
     if(fabsf(w->capacity_error)>.003f)s->flags|=U_FORCE_LIMITED;
     if(fraction && (!forward || s->forward_request_n-s->target[4]>.001f))s->flags|=U_FORWARD_RESIDUAL;
@@ -203,11 +235,17 @@ static inline void water_maneuver_beat(water_work_t *w,motion_snapshot_t *m,
     unified_state_t *s=&m->unified;
     yaw_cycle_t *y=&s->yaw_cycle;
     float u=s->q[U_EQ]/WATER_M_EQ;
-    int dir=u>.52f?1:u<-.52f?-1:0;
-    bool clean=s->ramp>=1 && fabsf(rate)<60 && fabsf(m->body_rpy_deg[0])<15 &&
-        fabsf(m->body_rpy_deg[1])<15 && !m->depth_rejected &&
-        !(s->flags&(U_PWM_CLIPPED|U_IMU_HELD|U_ALLOCATION_HELD|WATER_M_BRAKE|WATER_M_RECOVER));
-    w->dirty|=!clean || !dir || dir!=w->correction || dir*m->yaw_error_deg<10;
+    int dir=u>.18f?1:u<-.18f?-1:0;
+    bool clean=s->ramp>=1 && fabsf(rate)<60 && water_turn_observable(w,m) &&
+        !(s->flags&(U_PWM_CLIPPED|U_IMU_HELD|U_ALLOCATION_HELD|WATER_M_BRAKE));
+    bool strong=fabsf(u)>.52f && dir*m->yaw_error_deg>=10;
+    w->dirty|=!clean || !dir || dir!=w->correction || dir*m->yaw_error_deg<4 || dir*y->target_dps<2;
+    if(w->dirty){
+        w->turn_assist=0;
+        y->weak_cycles=0;
+    }
+    w->strong_beat&=strong;
+    w->turn_target_s+=dir*y->target_dps*dt;
     w->duration+=dt;w->rotation+=rate*dt;
     if(!end)return;
     float delta=motion_wrap_deg(m->body_rpy_deg[2]-w->heading);
@@ -215,9 +253,14 @@ static inline void water_maneuver_beat(water_work_t *w,motion_snapshot_t *m,
         fabsf(delta-w->rotation)<3;
     float progress=dir*delta/w->duration;
     if(!y->lost){
-        if(!good || progress>=1.5f)y->weak_cycles=0;
+        /* Same-phase mean error (deg/s). A bounded two-beat low-pass, not
+         * an integrator or a learned left/right offset. No gain on reversal. */
+        float gap=w->turn_target_s/w->duration-progress;
+        w->turn_assist=good && progress>=0 && gap>1.5f?
+            .5f*(w->turn_assist+unified_clip((gap-1.5f)/30,0,.25f)):0;
+        if(!good || !w->strong_beat || progress<0 || progress>=1.5f)y->weak_cycles=0;
         else if(y->weak_cycles<255)++y->weak_cycles;
-        w->unresponsive=good && progress< -1.5f?w->unresponsive+1:0;
+        w->unresponsive=good && w->strong_beat && progress< -1.5f?w->unresponsive+1:0;
         if(w->unresponsive>=3){
             y->lost=true;++y->losses;
             y->state=YC_STALLED;
@@ -225,5 +268,6 @@ static inline void water_maneuver_beat(water_work_t *w,motion_snapshot_t *m,
         }
     }
     w->open=true;w->dirty=false;w->correction=dir;
+    w->strong_beat=true;w->turn_target_s=0;
     w->heading=m->body_rpy_deg[2];w->duration=w->rotation=0;
 }

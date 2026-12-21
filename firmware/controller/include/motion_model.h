@@ -104,15 +104,47 @@ static inline unsigned unified_model(const float q[UQ_COUNT],unsigned mode,float
     return unified_model_in_frame(q,mode,false,out);
 }
 
-static inline void unified_angles(const float q[UQ_COUNT],float phase,float out[4])
+/* A smooth circle map speeds up the selected midstroke, leaving the other
+ * midstroke slower. Its derivative is (1-k^2)/(1-2k cos(p)+k^2), in [1/r,r].
+ * No gain at neutral or on a side whose two timing requests cancel. */
+static inline float unified_stroke_ratio(const float q[UQ_COUNT],float side_warp,float max_ratio)
+{
+    if(max_ratio<=1)return 1;
+    float yaw=unified_clip((fabsf(q[U_EQ])-3.75f)/2.25f,0,1);
+    float strength=fminf(1,fminf(fabsf(side_warp)/.12f,fabsf(q[U_W])/.12f+yaw));
+    float base=1+fabsf(side_warp);
+    /* A switching transient may contain both timing modes. Share, never
+     * multiply, the twofold speed allowance with the second harmonic. */
+    return fminf(1+(max_ratio-1)*strength,2*base/(base+2*fabsf(q[U_AR])));
+}
+
+static inline float unified_timed_phase(float p,float warp,float ratio)
+{
+    if(ratio<=1)return p;
+    float k=copysignf((ratio-1)/(ratio+1),warp);
+    return p+2*atan2f(k*sinf(p),1-k*cosf(p));
+}
+
+static inline void unified_timed_angles(const float q[UQ_COUNT],float phase,float out[4],float max_ratio)
 {
     const float rad=.0174532925199433f;
     for(unsigned side=0;side<2;side++) {
         float sign=side?-1:1;
         float p=phase+(q[U_W]+sign*q[U_DW])*sinf(phase);
-        float a=p+q[U_AP]*rad+q[U_AR]*sinf(2*phase);
-        float b=p+q[U_BR]*sinf(2*phase);
+        float a,b;
+        if(max_ratio>1){
+            float warp=q[U_W]+sign*q[U_DW];
+            /* Fast tasks share A/B timing; preserve their geometric loop. */
+            b=unified_timed_phase(p+q[U_BR]*sinf(2*phase),warp,unified_stroke_ratio(q,warp,max_ratio));
+            a=b+q[U_AP]*rad;
+        }else{
+            a=p+q[U_AP]*rad+q[U_AR]*sinf(2*phase);
+            b=p+q[U_BR]*sinf(2*phase);
+        }
         out[2*side]=q[U_EQ]-sign*q[U_RB]+sign*(q[U_A]-sign*q[U_DA])*cosf(a);
         out[2*side+1]=sign*q[U_FB]+sign*q[U_B]*sinf(b);
     }
 }
+
+static inline void unified_angles(const float q[UQ_COUNT],float phase,float out[4])
+{ unified_timed_angles(q,phase,out,0); }

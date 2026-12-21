@@ -18,6 +18,7 @@ const waterTrials=[10,11,12,13,14,15,16];
 const headingTrial=trial=>trial===13||trial===15||trial===16;
 export const coordMap='r66-coord-v1';
 export const maneuverId='r66-maneuver-v1';
+export const fastStrokeId='r66-fast-v1';
 const maneuverProvider='r66-zkr-v1',maneuverSource='bare_zkr_shape';
 const pairedSha='f79804d470859a323b80af253c48483efabef12671f6be07748f63c410d1624f';
 const maneuverEq=6;
@@ -62,7 +63,7 @@ const scalar=a=>Array.isArray(a)&&a.length===1?a[0]:null;
 function event(run,action){
   const matches=run.events.filter(e=>e.action===action);
   check(matches.length===1&&matches[0].result===0,'事件缺失或冲突：'+action);
-  if(['motion_envelope','water_setup','water_task','coord_model','coord_data','coord_reference','coord_assets','maneuver_cfd'].includes(action)){
+  if(['motion_envelope','water_setup','water_task','water_timing','coord_model','coord_data','coord_reference','coord_assets','maneuver_cfd'].includes(action)){
     // readExport maps pairs to an object, so check the original text for shadowed values.
     const pairs=matches[0].detail.split(' ').filter(Boolean).map(k=>k.split('='));
     check(pairs.every(p=>p.length===2&&p[0]&&p[1])&&new Set(pairs.map(p=>p[0])).size===pairs.length,
@@ -71,14 +72,20 @@ function event(run,action){
   return matches[0].fields;
 }
 
-const taskMap=task=>task?.maneuver?maneuverId:task?.model?coordMap:task?.online?effort:prior;
+const taskMap=task=>task?.maneuver?task.strategy:task?.model?coordMap:task?.online?effort:prior;
 
 function taskSettings(run,envelope,trial,wrist,version){
   const coord=trial===16;
   const setup=run.events.some(e=>e.action==='water_setup')?event(run,'water_setup'):null;
   const maneuver=setup?.maneuver==='1';
-  check(maneuver?maneuverTrial(trial)&&setup.strategy===maneuverId&&envelope.map===maneuverId:
-    [undefined,'0'].includes(setup?.maneuver)&&setup?.strategy===undefined&&envelope.map!==maneuverId&&
+  const fast=setup?.strategy===fastStrokeId;
+  const timing=fast?event(run,'water_timing'):null;
+  check(fast?timing.timing==='phase-v1'&&timing.us_per_60==='66000'&&
+    inRange(Number(timing.stroke_ratio),1,2)&&inRange(Number(timing.lift_ratio),1,1.8):
+    !run.events.some(e=>e.action==='water_timing'),'快拍时序或倍率不符');
+  check(maneuver?maneuverTrial(trial)&&envelope.map===setup.strategy&&
+    (fast?wrist===2&&setup.log==='1':setup.strategy===maneuverId):
+    [undefined,'0'].includes(setup?.maneuver)&&setup?.strategy===undefined&&![maneuverId,fastStrokeId].includes(envelope.map)&&
       !run.events.some(e=>e.action==='maneuver_cfd'),
     '机动标记、策略或任务类型不符');
   const online=maneuver||envelope.map===(coord?coordMap:effort);
@@ -127,7 +134,8 @@ function taskSettings(run,envelope,trial,wrist,version){
     depth_kp>0&&depth_kp<=3&&depth_ki<=1&&depth_kd<=4&&yaw_kp<=.2&&yaw_kd<=.15&&
     (![15,16].includes(trial)||yaw_kp>0)&&inRange(yaw_pct,1,100)&&
     (inRange(forward_pct,1,100)||(coord&&forward_pct===0)),'任务参数越界');
-  return {online,...(model?{model}:{}),...(maneuver?{maneuver,strategy:maneuverId}:{}),
+  return {online,...(model?{model}:{}),...(maneuver?{maneuver,strategy:setup.strategy}:{}),
+    ...(fast?{fast_stroke:true,stroke_ratio:Number(timing.stroke_ratio),lift_ratio:Number(timing.lift_ratio)}:{}),
     min_hz,start_hz,max_hz,a_deg,b_deg,depth_kp,depth_ki,depth_kd,yaw_kp,yaw_kd,yaw_pct,forward_pct,wait_ms,run_s};
 }
 
@@ -137,14 +145,17 @@ function checkStroke(q,t,limit){
     const amp=a+side*da,base=1+Math.abs(w-side*dw);
     check(inRange(amp,30-e,t.a_deg+e)&&Math.abs(eq+side*rb)+amp<=limit+e&&
       Math.abs(fb)+b<=40+e,'逐侧整拍包络越界');
-    check(2*Math.PI*hz*Math.max(amp*(base+2*Math.abs(ar)),b*(base+2*Math.abs(br)))<=450.01,'整拍指令角速度越界');
+    const ratio=globalThis.UnifiedMotion.strokeRatio(q,w-side*dw,t.stroke_ratio);
+    check(base<=1.45001&&2*Math.PI*hz*Math.max(amp,b)*base<=450.01&&
+      2*Math.PI*hz*Math.max(amp*(base+2*Math.abs(ar)),b*(base+2*Math.abs(br)))*ratio<=
+      (t.fast_stroke?900.01:450.01),'整拍指令角速度越界');
   }
 }
 
 function checkCoordFrame(r,t,limit){
   const [hz,w,br,,ar,eq,rb,fb,a,ap,b,da]=r.gait_parameters,e=.0001;
   check(near(hz,r.frequency_hz)&&inRange(hz,t.min_hz-e,t.max_hz+e)&&inRange(ap,-45-e,-15+e)&&
-    Math.abs(w)<=.30+e&&Math.max(Math.abs(ar),Math.abs(br))<=.06+e&&Math.abs(rb)<=4+e&&
+    Math.abs(w)<=.30+e&&Math.max(Math.abs(ar),Math.abs(br))<=(t.fast_stroke?.4:.06)+e&&Math.abs(rb)<=4+e&&
     Math.abs(fb)<=3+e&&Math.abs(da)<=2+e&&inRange(b,30-e,t.b_deg+e),'协同步态超出本轮参数域');
   checkStroke(r.gait_parameters,t,limit);
   if(t.forward_pct===0)check(rb===0&&fb===0&&da===0&&b===40&&
@@ -210,7 +221,9 @@ function checkEnvelope(rows,run,trial,wrist,version,task){
     check(near(q[3],dw,1e-5)&&Math.abs(q[5])<=maxEq,'EQ 与 DW 组合不符');
     if(maneuver){
       const cruise=trial===16&&task.forward_pct>0;
-      check(q[9]===-30&&[2,4,6,7,11].every(j=>q[j]===0)&&
+      check(q[9]===-30&&[6,7,11].every(j=>q[j]===0)&&q[2]===q[4]&&
+        (task.fast_stroke?inRange(2*q[2],0,task.lift_ratio-1+.00001)&&
+          2*q[2]+Math.abs(q[1])+Math.abs(q[3])<=.90001:q[2]===0)&&
         (cruise?inRange(q[1],-.30001,0):q[1]===0&&q[10]===40),'机动步态不属于 Z/K/R 族');
     }
     if(trial===16||maneuver){

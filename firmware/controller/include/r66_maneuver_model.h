@@ -46,14 +46,18 @@ static inline void r66_mnv_shape(float a,float b,unsigned warp,float *x,float *z
     *x=shape[0];*z=shape[1];
 }
 
-static inline bool r66_mnv_predict(const float q[UQ_COUNT],float out[6])
+static inline bool r66_mnv_predict(const float q[UQ_COUNT],float out[6],bool fast)
 {
     for(unsigned j=0;j<UQ_COUNT;j++)if(!isfinite(q[j]))return false;
     float hz=q[U_F],a=q[U_A],b=q[U_B],k=q[U_EQ]/5;
     if(hz<.8f || hz>1.5f || a<30 || a>45 || b<30 || b>40 ||
        q[U_W]<-.30001f || q[U_W]>0 || fabsf(q[U_EQ])>WATER_M_EQ ||
+       fabsf(q[U_W])+fabsf(q[U_DW])>UNIFIED_SIDE_WARP_LIMIT+.000001f ||
        fabsf(q[U_DW]-r66_mnv_dw(hz,q[U_EQ],q[U_W]))>.00001f || q[U_DA] || q[U_RB] ||
-       q[U_FB] || q[U_AR] || q[U_BR] || q[U_AP]!=-30)return false;
+       q[U_FB] || q[U_AR]!=q[U_BR] || q[U_AR]<0 || q[U_AR]>(fast?.4f:0) ||
+       2*q[U_AR]+fabsf(q[U_W])+fabsf(q[U_DW])>.90001f || q[U_AP]!=-30)return false;
+    /* Retiming has no calibrated force multiplier. Keep the original
+     * shape prior; observation reports extrapolation and zero support. */
     float f=fminf(hz,1.25f),mix=-5*q[U_W],u=fminf(mix,1);
     float neutral[6],x0,z0,xr,zr;
     if(!r66_cfd_frequency(hz,neutral))return false;

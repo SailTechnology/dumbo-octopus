@@ -53,6 +53,14 @@ typedef struct {
 } servo_group_snapshot_t;
 
 typedef struct {
+    uint64_t ms, sample_ms;
+    uint32_t session, samples;
+    int raw[2];
+    bool valid[2], input, midpoint, external, guard;
+    float cell_v[2];
+} servo_water_power_fault_t;
+
+typedef struct {
     pool_trial_sequence_t sequence;
     float forward_force_n[POOL_TRIAL_FORWARD_LEVELS];
     bool depth_control_enabled;
@@ -61,6 +69,7 @@ typedef struct {
     water_plan_t pending;
     unsigned water_pressure_hz;
     uint64_t rest_until_ms;
+    servo_water_power_fault_t power_fault;
 } servo_pool_trial_snapshot_t;
 
 esp_err_t servo_test_start(void);

@@ -45,6 +45,8 @@ typedef struct {
     bool open, dirty, locked, support_low;
     bool maneuver_turn;
     float maneuver_floor, maneuver_forward;
+    float turn_target_s, turn_assist;
+    bool strong_beat;
     unsigned sinking;
     int correction;
     unsigned unresponsive;
@@ -74,6 +76,7 @@ static inline bool water_task_allowed(const water_task_t *t,unsigned id,unsigned
     if(!water_trial(id) || !t || !water_task_valid(t) || !p || extra_um!=p->extra_um ||
        weight_mn<20 || weight_mn>150)return false;
     if(t->maneuver && id!=WATER_DIRECT && id!=WATER_COORD)return false;
+    if(t->fast_stroke && wrist!=WATER_OPEN)return false;
     if(id==WATER_COORD)
         return t->yaw_kp>0 && t->a_deg>=30 && t->b_deg>=30 &&
             (t->forward_pct>=1 || (t->forward_pct==0 && t->b_deg==40));
@@ -194,6 +197,7 @@ static inline const char *water_advance_context(water_work_t *w,water_result_t *
     const water_task_t *t=&r->task;
     bool tuned=t->enabled,online=tuned && r->plan_id;
     bool coord=r->id==WATER_COORD;
+    if(t->fast_stroke?(!online || !t->maneuver):(t->stroke_ratio || t->lift_ratio))return "water_task";
     if(t->maneuver && (!online || (r->id!=WATER_DIRECT && !coord)))return "water_task";
     if(coord && !online)return "water_task";
     bool expanded=online && r->id!=WATER_FORWARD;
@@ -295,7 +299,7 @@ static inline const char *water_advance_context(water_work_t *w,water_result_t *
     s->phase=fmodf(s->phase+2*MOTION_PI*s->q[U_F]*dt,2*MOTION_PI);
     s->ramp=fminf(1,b->elapsed/.75f);s->last_dt=dt;
     if(s->ramp<1)s->flags|=U_STARTING;
-    unified_angles(s->q,s->phase,s->angles_deg);
+    unified_timed_angles(s->q,s->phase,s->angles_deg,t->stroke_ratio);
     if(!water_angles_within(limit,s->angles_deg) ||
        !motion_range(s->q[U_A],0,amplitude) || (coord?!motion_range(s->q[U_B],30,flap):s->q[U_B]!=flap) ||
        !motion_range(fabsf(b->drive),0,YAW_K_DRIVE))return "water_clearance";
@@ -305,7 +309,7 @@ static inline const char *water_advance_context(water_work_t *w,water_result_t *
         unsigned ch=c->channel[i];
         float scale=c->pwm_half_span_us[i]/(i%2?c->flap_total_deg*.5f:90.f);
         float logical=s->ramp*s->angles_deg[i]*scale;
-        float step=scale*460*dt;
+        float step=scale*water_step_dps(t)*dt;
         if(coord || t->maneuver)step=floorf(step);
         if(trial && isfinite(logical) && fabsf(logical-m->logical_us[i])>step){
             logical=m->logical_us[i]+copysignf(step,logical-m->logical_us[i]);
@@ -327,7 +331,7 @@ static inline const char *water_advance_context(water_work_t *w,water_result_t *
         w->beat_end=s->phase<previous_phase;
     }else{
         if(t->maneuver){
-            w->online.beat.bad_depth|=w->maneuver_turn || w->maneuver_floor>b->hz_goal ||
+            w->online.beat.bad_depth|=w->maneuver_turn || w->maneuver_floor>b->hz_goal || s->q[U_AR] ||
                 (s->flags&(U_FORCE_LIMITED|U_ALLOCATION_HELD));
             w->online.beat.bad_yaw|=w->maneuver_turn || s->yaw_cycle.lost;
         }

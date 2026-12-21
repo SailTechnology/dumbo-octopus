@@ -1,6 +1,13 @@
 import {waterAmplitude,maneuverTrial} from './water-review.js';
 
 export const schema='dumbo-water-task/v3';
+// Optional fast-stroke fields are not part of ordinary tasks or local drafts.
+export const fastRatios={
+  stroke_ratio:['快拍相位倍率',1,2,.05,1.5],
+  lift_ratio:['上浮双程倍率',1,1.8,.05,1],
+};
+const ratioKeys=Object.keys(fastRatios);
+const validRatio=(key,n)=>Number.isFinite(n)&&n>=fastRatios[key][1]&&n<=fastRatios[key][2];
 export const fields={
   wait_s:['放置 / s',1,60,1,20],run_s:['提醒 / s',3,120,1,60],weight_mn:['净重先验 / mN',20,150,1,70],
   min_hz:['下限 / Hz',.8,1.5,.01,.8],start_hz:['起拍 / Hz',.8,1.5,.01,1],max_hz:['上限 / Hz',.8,1.5,.01,1.5],
@@ -19,6 +26,15 @@ export function checkPackage(pkg){
   const coord=pkg.trial_id===16;
   const t=pkg.water_task;
   const keys=Object.keys(fields).filter(k=>k!=='weight_mn');
+  if(t && (Object.hasOwn(t,'fast_stroke')||ratioKeys.some(k=>Object.hasOwn(t,k)))){
+    if(t.fast_stroke!==true||legacy||pkg.wrist!==2||!maneuverTrial(pkg.trial_id)||t.maneuver!==true||t.log_enabled!==true)
+      throw Error('快拍慢回仅可为 true，限 V3 展腕锁航任务，须开启机动优先和运动日志');
+    for(const key of ratioKeys){
+      const [name,min,max]=fastRatios[key];
+      if(!validRatio(key,t[key]))throw Error('快拍慢回的'+name+'须为 '+min.toFixed(2)+' 至 '+max.toFixed(2)+' 的数值');
+    }
+    keys.push('fast_stroke',...ratioKeys);
+  }
   if(t && Object.hasOwn(t,'maneuver')){
     if(typeof t.maneuver!=='boolean'||(t.maneuver&&(legacy||!maneuverTrial(pkg.trial_id))))
       throw Error('机动优先仅适用于 V3 定深锁航或协同控制，开关须为布尔值');
@@ -49,6 +65,7 @@ export function matchesTask(board,pkg){
   const t=board?.task;
   return board?.id===pkg.trial_id && board.wrist===pkg.wrist && board.weight_mn===pkg.weight_mn &&
     (board.w4_extra_um??0)===(pkg.wrist===2?680:0) && exact(t,Object.keys(pkg.water_task)) &&
+    (!pkg.water_task.fast_stroke||ratioKeys.every(k=>validRatio(k,t[k]))) &&
     Object.entries(pkg.water_task).every(([k,v])=>typeof v==='number'?
       Number.isFinite(t[k])&&Math.abs(t[k]-v)<=Math.abs(v)*1e-6:t[k]===v);
 }

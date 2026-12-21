@@ -1,6 +1,7 @@
 """Offline S1 #15 and S2 #11 -> #16 command replay; no plant or hardware.
 
 python -B replay_r66_maneuver.py --cc clang --output OUT --s1 S1.jsonl --s2 S2.jsonl
+For the two pinned 1.6.0 exports use replay_r66_160.py instead.
 """
 import argparse
 import csv
@@ -39,9 +40,10 @@ def build(cc, out):
     return exe, env, contract
 
 
-def load(path, session, trial, contract):
+def read_log(path, contract):
     digest = hashlib.sha256()
-    samples, events = [], {}
+    samples, events = [], []
+    header = None
     with path.open('rb') as f:
         for i, line in enumerate(f):
             digest.update(line)
@@ -50,15 +52,32 @@ def load(path, session, trial, contract):
                 if (row['type'] != 'header' or row['sample_hz'] != 50 or
                         [row[k] for k in CONTRACT] != contract[1:-1]):
                     raise ValueError(f'{path.name}: incompatible log header')
-            elif row['type'] == 'event' and row['action'] in (
-                    'water_task', 'water_setup', 'motion_envelope', 'motion_mapping'):
-                event = dict(item.split('=', 1) for item in row['detail'].split())
-                if event['session'] == str(session):
-                    if row['action'] in events or row['result']:
-                        raise ValueError(f'{path.name}: ambiguous task metadata')
-                    events[row['action']] = event
-            elif row['type'] == 'sample' and row['session'] == session:
+                header = row
+            elif row['type'] == 'event':
+                events.append(row)
+            elif row['type'] == 'sample':
                 samples.append(row)
+    if not header:
+        raise ValueError(f'{path.name}: missing header')
+    return digest.hexdigest(), header, events, samples
+
+
+def task_events(path, records, session, extra=()):
+    events = {}
+    actions = ('water_task', 'water_setup', 'motion_envelope', 'motion_mapping') + extra
+    for row in records:
+        if row['action'] in actions:
+            event = dict(item.split('=', 1) for item in row['detail'].split())
+            if event['session'] == str(session):
+                if row['action'] in events or row['result']:
+                    raise ValueError(f'{path.name}: ambiguous task metadata')
+                events[row['action']] = event
+    if events.keys() != set(actions):
+        raise ValueError(f'{path.name}: missing task metadata for S{session}')
+    return events
+
+
+def task_config(path, events, first, session, trial, contract):
     t, setup, e = (events[k] for k in ('water_task', 'water_setup', 'motion_envelope'))
     mapping = events['motion_mapping']
     if (setup['proof'] != contract[-1] or setup['log'] != '1' or e['task'] != '1' or
@@ -67,16 +86,37 @@ def load(path, session, trial, contract):
             mapping['center'] != '1500/1500/0/1500/1500' or float(mapping['flap']) != 120 or
             mapping['span'] != '1000/1000/1000/1000'):
         raise ValueError(f'{path.name}: incompatible plan or installation')
-    if not samples or samples[0]['control_ticks'] not in (1, 2):
-        raise ValueError(f'{path.name}: missing session start')
     # Same order as WATER_TASK_FIELDS. Event values have the board's print precision.
-    config = [samples[0]['uptime_ms'], session, int(setup['plan']), int(e['wrist']),
+    config = [first['uptime_ms'], session, int(setup['plan']), int(e['wrist']),
               int(e['prior_mN']), int(e['w4_extra_um']), int(setup['ballast_g']),
               int(t['wait']) / 1000, float(t['run'])]
     for name in ('hz', 'ab', 'z', 'yaw', 'fwd'):
         config.extend(map(float, t[name].split('/')))
     if len(config) != 21 or (trial == 11 and config[-1] <= 0):
         raise ValueError('invalid task or missing forward request')
+    return ' '.join(map(str, config))
+
+
+def sensor_line(s, n):
+    # Repeated samples of one accepted conversion must have one timestamp.
+    stamp = s['uptime_ms'] - int(s['depth_sample_age_ms'][0])
+    data = [s['seq'], n, s['flags'], s['allocation_flags'], int(s['imu_age_ms'][0]),
+            stamp, s['depth_rejections'], *s['rpy_deg'], *s['rate_dps'],
+            *(s[k][0] for k in ('target_yaw_deg', 'depth_m', 'depth_target_m',
+                                'depth_error_m', 'depth_rate_mps', 'depth_raw_m'))]
+    if len(data) != 19 or not all(map(math.isfinite, data)):
+        raise ValueError(f"invalid sensor frame {s['seq']}")
+    return ' '.join(map(str, data))
+
+
+def load(path, session, trial, contract):
+    digest, _, records, rows = read_log(path, contract)
+    samples = [s for s in rows if s['session'] == session]
+    if not samples or samples[0]['control_ticks'] not in (1, 2):
+        raise ValueError(f'{path.name}: missing session start')
+    events = task_events(path, records, session)
+    config = task_config(path, events, samples[0], session, trial, contract)
+    e = events['motion_envelope']
     lines = []
     for i, s in enumerate(samples):
         n = samples[i+1]['control_ticks'] - s['control_ticks'] if i+1 < len(samples) else 1
@@ -88,34 +128,30 @@ def load(path, session, trial, contract):
                 s['seq'] != samples[0]['seq'] + i or s['revision'] != samples[0]['revision'] or
                 s['flags'] & 0x77 != 0x67 or s['missed_deadlines'] or not 1 <= n <= 30 or abs(skew) > 5):
             raise ValueError(f"{path.name}: invalid timing, state or sequence at {s['seq']}")
-        # An accepted pressure conversion has one timestamp across repeated samples.
-        stamp = s['uptime_ms'] - int(s['depth_sample_age_ms'][0])
-        data = [s['seq'], n, s['flags'], s['allocation_flags'], int(s['imu_age_ms'][0]),
-                stamp, s['depth_rejections'], *s['rpy_deg'], *s['rate_dps'],
-                *(s[k][0] for k in ('target_yaw_deg', 'depth_m', 'depth_target_m',
-                                    'depth_error_m', 'depth_rate_mps', 'depth_raw_m'))]
-        if len(data) != 19 or not all(map(math.isfinite, data)):
-            raise ValueError(f"invalid sensor frame {s['seq']}")
-        lines.append(' '.join(map(str, data)))
-    meta = dict(sha256=digest.hexdigest(), session=session, trial=trial, samples=len(samples),
-                seq=[samples[0]['seq'], samples[-1]['seq']], task=t, wrist=e['wrist'],
+        lines.append(sensor_line(s, n))
+    meta = dict(sha256=digest, session=session, trial=trial, samples=len(samples),
+                seq=[samples[0]['seq'], samples[-1]['seq']], task=events['water_task'], wrist=e['wrist'],
                 first_tick=samples[0]['control_ticks'], last_tick=samples[-1]['control_ticks'],
                 rejected_samples=sum(bool(s['flags'] & 128) for s in samples),
                 depth_rejections=samples[-1]['depth_rejections'])
-    return meta, samples, ' '.join(map(str, config)) + '\n' + '\n'.join(lines) + '\n'
+    return meta, samples, config + '\n' + '\n'.join(lines) + '\n'
 
 
-def replay(exe, env, out, trial, maneuver, payload, samples):
-    mode = 'maneuver' if maneuver else 'ordinary'
-    result = subprocess.run([exe], input=f'{trial} {int(maneuver)} {payload}', env=env,
+def replay(exe, env, out, trial, maneuver, payload, samples, *, fast_stroke=False, pool=False):
+    mode = 'fast_stroke' if fast_stroke else 'maneuver' if maneuver else 'ordinary'
+    args = [exe]
+    if pool or fast_stroke:
+        args.append('--fast-stroke' if fast_stroke else '--pool-160')
+    result = subprocess.run(args, input=f'{trial} {int(maneuver)} {payload}', env=env,
                             stdout=subprocess.PIPE, text=True, check=True)
-    rows = [{k: int(v) if k in ('ms', 'seq', 'flags') else float(v) for k, v in row.items()}
+    rows = [{k: int(v) if k in ('ms', 'seq', 'flags', 'pwm_clip_mask') else float(v) for k, v in row.items()}
             for row in csv.DictReader(io.StringIO(result.stdout))]
     if (len(rows) != 1 + samples[-1]['ms'] // 5 or
             any(r['ms'] != i*5 or not all(map(math.isfinite, r.values())) for i, r in enumerate(rows)) or
             any(rows[s['ms']//5]['seq'] != s['seq'] for s in samples)):
         raise ValueError(f'#{trial}: invalid control trace')
-    (out / f'{trial}_{mode}.csv').write_text(result.stdout, encoding='ascii')
+    if out is not None:
+        (out / f'{trial}_{mode}.csv').write_text(result.stdout, encoding='ascii')
     return rows
 
 

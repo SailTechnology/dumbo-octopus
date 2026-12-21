@@ -36,6 +36,11 @@ static void report_task(cJSON *parent,const water_task_t *t)
     if(t->ballast_g<0)cJSON_AddNullToObject(task,"ballast_g");
     else cJSON_AddNumberToObject(task,"ballast_g",t->ballast_g);
     if(t->maneuver)cJSON_AddBoolToObject(task,"maneuver",true);
+    if(t->fast_stroke){
+        cJSON_AddBoolToObject(task,"fast_stroke",true);
+        cJSON_AddNumberToObject(task,"stroke_ratio",t->stroke_ratio);
+        cJSON_AddNumberToObject(task,"lift_ratio",t->lift_ratio);
+    }
 }
 
 static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const control_receipt_t *receipt)
@@ -105,6 +110,7 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON_AddNumberToObject(o,"water_direct_id",WATER_DIRECT);
     cJSON_AddStringToObject(o,"water_allocator",WATER_COORD_ID);
     cJSON_AddStringToObject(o,"water_maneuver",WATER_MANEUVER_ID);
+    cJSON_AddStringToObject(o,"water_fast_stroke",WATER_FAST_ID);
     cJSON_AddNumberToObject(o,"water_task_version",3);
     cJSON_AddStringToObject(o,"water_task_sha256",WATER_TASK_SHA256);
     const water_plan_t *plan=&trial.pending;

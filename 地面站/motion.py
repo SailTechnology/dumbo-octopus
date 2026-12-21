@@ -29,6 +29,7 @@ WATER_DIRECT = 15
 WATER_COORD = 16
 COORD_ID = 'r66-coord-v1'
 MANEUVER_ID = 'r66-maneuver-v1'
+FAST_STROKE_ID = 'r66-fast-v1'
 WINDOWS = {6:'short_8',7:'neutral_6'}
 
 TASK_LIMITS = {
@@ -42,13 +43,22 @@ TASK_LIMITS = {
 
 def check_task(trial, wrist, task, *, staged=False):
     keys=TASK_LIMITS.keys() | ({'ballast_g','log_enabled'} if staged else set())
-    if trial not in (10,11,WATER_DIRECT,WATER_COORD) or not isinstance(task,dict) or task.keys()-{'maneuver'}!=keys:
+    if isinstance(task,dict) and 'fast_stroke' in task:
+        keys|={'stroke_ratio','lift_ratio'}
+    if trial not in (10,11,WATER_DIRECT,WATER_COORD) or not isinstance(task,dict) or task.keys()-{'maneuver','fast_stroke'}!=keys:
         raise ValueError('池试模式或任务字段不正确')
     maneuver=task.get('maneuver',False)
     if type(maneuver) is not bool:
         raise ValueError('机动开关必须为布尔值')
     if maneuver and (not staged or trial not in (WATER_DIRECT,WATER_COORD)):
         raise ValueError('机动仅允许定深锁航或协同任务上传回读后启动')
+    if 'fast_stroke' in task and (task['fast_stroke'] is not True or wrist!=2 or
+            not maneuver or task.get('log_enabled') is not True):
+        raise ValueError('快拍慢回仅限展腕机动任务，且须启用日志')
+    if task.get('fast_stroke'):
+        for key,upper in (('stroke_ratio',2),('lift_ratio',1.8)):
+            if type(task[key]) not in (int,float) or not 1<=task[key]<=upper:
+                raise ValueError(f'{key} 倍率须在 1 至 {upper} 之间')
     if staged:
         grams=task['ballast_g']
         if type(task['log_enabled']) is not bool or (grams is not None and
@@ -296,7 +306,7 @@ class MotionLink:
                     (a.board or {}).get('boot_id')!=boot):
                 raise RuntimeError('主板运动状态接口不可用')
         return {key:data.get(key) for key in (
-            'device_id','boot_id','session_id','parameter_revision','water_task_version','water_task_sha256','water_allocator','water_maneuver','water','water_plan',
+            'device_id','boot_id','session_id','parameter_revision','water_task_version','water_task_sha256','water_allocator','water_maneuver','water_fast_stroke','water','water_plan',
             'pool_trial_state','pool_trial_reason','pool_trial_wait_remaining_ms','servo_reason',
             'water_pressure_hz','water_pressure_measured_hz','depth_sensor_valid','depth_sensor_zeroed',
             'water_battery_ready','external_supply_mode','protection_latched','protection_enabled','imu_recording')}
@@ -313,6 +323,8 @@ class MotionLink:
         if body['trial_id']==WATER_DIRECT and current.get('water_direct_id')!=WATER_DIRECT:
             raise RuntimeError('当前固件不支持定深锁航')
         if body.get('water_task',{}).get('maneuver'):
+            if body['water_task'].get('fast_stroke') and current.get('water_fast_stroke')!=FAST_STROKE_ID:
+                raise RuntimeError('未确认主板快拍慢回能力')
             if (current.get('water_maneuver')!=MANEUVER_ID or current.get('water_task_sha256')!=WATER_TASK_SHA256
                     or body['clearance_sha256']!=WATER_TASK_SHA256):
                 raise RuntimeError('未确认主板机动能力或任务协议不匹配，请检查固件和任务包')
@@ -458,7 +470,7 @@ class MotionLink:
         water = action in ('pool_trial_start','water_upload','water_launch') and type(body.get('trial_id')) is int and body['trial_id'] in (10,11,12,13,14,WATER_DIRECT,WATER_COORD)
         if action in ('water_upload','water_launch') and not water:
             raise ValueError('任务编号无效')
-        if {'water_task','maneuver','confirm_water','wrist','clearance_checked','clearance_sha256','w4_extra_mm','w4_extra_um'} & body.keys() and not water and action not in ('stop','pool_trial_stop'):
+        if {'water_task','maneuver','fast_stroke','stroke_ratio','lift_ratio','confirm_water','wrist','clearance_checked','clearance_sha256','w4_extra_mm','w4_extra_um'} & body.keys() and not water and action not in ('stop','pool_trial_stop'):
             raise ValueError('组合试验不兼容其他运动命令')
         if (('confirm_yaw_probe' in body or 'confirm_probe_window' in body) and not probe
                 and action not in ('stop','pool_trial_stop')):

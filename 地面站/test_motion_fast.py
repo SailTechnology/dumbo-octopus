@@ -200,6 +200,36 @@ class FastMotionTests(unittest.TestCase):
         self.app.transport=upload
         return body
 
+    def test_fast_stroke_requires_explicit_logging_and_supported_open_wrist(self):
+        body=self.maneuver_fixture()
+        task=body['water_task']
+        task.update(fast_stroke=True,log_enabled=True,stroke_ratio=2,lift_ratio=1.5)
+        for bad in (dict(fast_stroke=1),dict(fast_stroke=False),dict(fast_stroke=None),
+                    dict(stroke_ratio=True),dict(stroke_ratio=.99),dict(stroke_ratio=2.01),
+                    dict(lift_ratio=None),dict(lift_ratio=1.81),dict(lift_ratio='1.2'),
+                    dict(maneuver=False),dict(log_enabled=False)):
+            with self.assertRaises(ValueError):self.link.command(dict(body,water_task=dict(task,**bad)))
+        with self.assertRaises(ValueError):self.link.command(dict(body,wrist=1))
+        with self.assertRaises(RuntimeError):self.link.command(body)
+        self.assertFalse(any(p for _,p in self.calls))
+        self.state['water_fast_stroke']='r66-fast-v1'
+        self.next_plan['task'].update(log_enabled=True)
+        with self.assertRaises(RuntimeError):self.link.command(body)
+        self.next_plan.update(plan_id=10,task=dict(task))
+        self.link.command(body)
+        self.assertIs(self.link.trial_readback()['water_plan']['task']['fast_stroke'],True)
+        launch=dict(body,action='water_launch',plan_id=10)
+        self.state.pop('water_fast_stroke')
+        with self.assertRaises(RuntimeError):self.link.command(launch)
+        self.state['water_fast_stroke']='r66-fast-v1'
+        self.state['water_plan']['task']['fast_stroke']=1
+        with self.assertRaises(RuntimeError):self.link.command(launch)
+        self.assertFalse(any(p and p['action']=='water_launch' for _,p in self.calls))
+        self.next_plan.update(plan_id=11)
+        self.link.command(body)
+        self.link.command(dict(launch,plan_id=11))
+        self.assertEqual(self.calls[-1][1]['action'],'water_launch')
+
     def test_maneuver_upload_readback_then_launch_only_verified_plan(self):
         body=self.maneuver_fixture()
         for number,(trial,forward,wrist) in enumerate(((15,65,2),(16,0,1),(16,65,2)),9):

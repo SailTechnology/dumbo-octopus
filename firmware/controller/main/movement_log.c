@@ -119,6 +119,7 @@ static void logger_task(void *arg) {
     power_snapshot_t power;
     uint64_t last_sample_ms=0;
     bool was_enabled=false,was_motion=false;uint32_t revision=0;const char *reason=NULL;
+    uint64_t last_power_fault=0;
     pool_trial_state_t last_trial_state=POOL_TRIAL_IDLE;pool_trial_stage_t last_trial_stage=POOL_TRIAL_STAGE_NONE;
     while(true) {
         servo_motion_get(&m);servo_group_get(&g);servo_test_get(&servo);
@@ -228,6 +229,16 @@ static void logger_task(void *arg) {
             }
             xSemaphoreTake(s_lock,portMAX_DELAY);row.seq=++s_sample_seq;s_samples[(row.seq-1)%SAMPLE_CAP]=row;xSemaphoreGive(s_lock);
         }
+        const servo_water_power_fault_t *fault=&trial.power_fault;
+        if(fault->ms && fault->ms!=last_power_fault){
+            char detail[192];
+            snprintf(detail,sizeof detail,"session=%lu at=%llu sample=%llu n=%lu ext=%d guard=%d valid=%d%d input=%d mid=%d raw=%d/%d cells=%.4g/%.4g",
+                (unsigned long)fault->session,(unsigned long long)fault->ms,(unsigned long long)fault->sample_ms,
+                (unsigned long)fault->samples,fault->external,fault->guard,fault->valid[0],fault->valid[1],
+                fault->input,fault->midpoint,fault->raw[0],fault->raw[1],fault->cell_v[0],fault->cell_v[1]);
+            movement_log_event("water_power_fault",detail,-1);
+            last_power_fault=fault->ms;
+        }
         if(servo.enabled!=was_enabled||m.active!=was_motion||reason!=servo.reason) {
             char detail[160];snprintf(detail,sizeof(detail),"pwm=%u motion=%u session=%lu reason=%s",servo.enabled,m.active,(unsigned long)m.session_id,servo.reason?servo.reason:"");
             movement_log_event("state",detail,servo.last_error);was_enabled=servo.enabled;was_motion=m.active;reason=servo.reason;
@@ -253,7 +264,7 @@ static void logger_task(void *arg) {
                 if(trial.water.id && trial.water.session==m.session_id)
                     snprintf(envelope,sizeof envelope,"session=%lu water=%u wrist=%u w4_extra_um=%u map=%s prior_mN=%u pressure_hz=%u source=%u ref_hz=%.4g lag=%.4g anchor=%.4g task=%u",
                         (unsigned long)m.session_id,trial.water.id,trial.water.wrist,trial.water.w4_extra_um,
-                        trial.water.task.maneuver?WATER_MANEUVER_ID:
+                        trial.water.task.fast_stroke?WATER_FAST_ID:trial.water.task.maneuver?WATER_MANEUVER_ID:
                         trial.water.id==WATER_COORD?WATER_COORD_ID:online?WATER_EFFORT_ID:R66_CFD_ID,trial.water.weight_mn,
                         trial.water_pressure_hz,trial.water.source_session,trial.water.reference_hz,trial.water.lag,trial.water.anchor,
                         trial.water.task.enabled?1u:0u);
@@ -303,8 +314,13 @@ static void logger_task(void *arg) {
                         (unsigned long)m.session_id,trial.water.plan_id,t->log_enabled?1u:0u,
                         t->ballast_g,trial.water.weight_mn,online?" proof=" WATER_TASK_SHA256:"",
                         trial.sequence.manual_stop_only?" end=manual":"",t->maneuver?1u:0u,
-                        t->maneuver?" strategy=" WATER_MANEUVER_ID:"");
+                        t->fast_stroke?" strategy=" WATER_FAST_ID:t->maneuver?" strategy=" WATER_MANEUVER_ID:"");
                     movement_log_event("water_setup",detail,0);
+                    if(t->fast_stroke){
+                        snprintf(detail,sizeof detail,"session=%lu stroke_ratio=%.8g lift_ratio=%.8g us_per_60=66000 timing=phase-v1",
+                            (unsigned long)m.session_id,t->stroke_ratio,t->lift_ratio);
+                        movement_log_event("water_timing",detail,0);
+                    }
                 }
                 movement_log_event("motion_envelope",envelope,0);
                 described_session=m.session_id;

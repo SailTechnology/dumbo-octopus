@@ -83,7 +83,7 @@ int httpd_register_uri_handler(httpd_handle_t h,const httpd_uri_t *r){return ESP
 #include "../main/movement_log.c"
 static cJSON *read_page(const char *q){httpd_req_t r={.query=q};assert(log_get(&r)==ESP_OK);cJSON *o=cJSON_Parse(response);assert(o);return o;}
 static bool samples_close(float a,float b){return fabsf(a-b)<1e-5f;}
-static bool direct_hold,tuned,no_log,coord,maneuver;
+static bool direct_hold,tuned,no_log,coord,maneuver,fast_stroke;
 /* Replay synthetic pressure and gyro through the real water controller.
  * Keep placement, return and stop visible to the production 50 Hz logger. */
 static void next_water_frame(void){
@@ -114,6 +114,8 @@ static void next_water_frame(void){
             if(coord){r->task.a_deg=45;r->task.forward_pct=water_wrist==2?85:0;}
             if(maneuver){
                 r->task.maneuver=true;
+                r->task.fast_stroke=fast_stroke;
+                if(fast_stroke){r->task.stroke_ratio=2;r->task.lift_ratio=1.5f;}
                 r->task.a_deg=45;r->task.yaw_pct=100;
                 r->task.min_hz=.8f;r->task.start_hz=1;r->task.max_hz=1.5f;
                 if(!coord)r->task.yaw_kp=.085f;
@@ -309,6 +311,11 @@ int main(int argc,char **argv){
             direct_hold=tuned=maneuver=true;
             coord=strcmp(argv[1],"MNV15")!=0;
             water_wrist=!strcmp(argv[1],"MNV16")?WATER_FOLDED:WATER_OPEN;
+        }
+        if(!strcmp(argv[1],"FAST15") || !strcmp(argv[1],"FAST16F")){
+            direct_hold=tuned=maneuver=fast_stroke=true;
+            coord=!strcmp(argv[1],"FAST16F");
+            water_wrist=WATER_OPEN;
         }
         if(!strcmp(argv[1],"TASK") || !strcmp(argv[1],"NOLOG")){
             direct_hold=tuned=true;water_wrist=1;no_log=!strcmp(argv[1],"NOLOG");
@@ -575,6 +582,19 @@ int main(int argc,char **argv){
         assert(setups==1);
     }
     puts("PASS water_setup logs strategy without changing DML1 or enabling samples");
+    test_trial.power_fault=(servo_water_power_fault_t){.ms=247844,.sample_ms=247800,.samples=2478,
+        .session=2,.raw={3220,0},.valid={true,false},.input=true,.guard=true,.cell_v={4.1f,4.15f}};
+    uint64_t event_start=s_event_seq;
+    if(!setjmp(logger_exit))logger_task(NULL);
+    unsigned faults=0;
+    for(uint64_t i=event_start;i<s_event_seq;i++){
+        const log_event_t *event=&s_events[i%EVENT_CAP];
+        if(strcmp(event->action,"water_power_fault"))continue;
+        assert(event->result==-1 && strstr(event->detail,"session=2 at=247844 sample=247800") &&
+            strstr(event->detail,"guard=1 valid=10 input=1 mid=0 raw=3220/0 cells=4.1/4.15"));
+        ++faults;
+    }
+    assert(faults==1);
     free(response);free(s_events);free(s_samples);
 }
 

@@ -352,7 +352,7 @@ static void test_pool_tasks(void)
     const motion_config_t original=s_motion.config;
     const unsigned ids[]={WATER_DIRECT,WATER_FORWARD,WATER_HOLD,WATER_DIRECT,WATER_DIRECT,
                           WATER_DIRECT,WATER_DIRECT,WATER_DIRECT,WATER_DIRECT,WATER_DIRECT,
-                          WATER_COORD,WATER_COORD};
+                          WATER_COORD,WATER_COORD,WATER_COORD};
     const bool saved=s_motion.parameters_saved;
     for(unsigned n=0;n<sizeof ids/sizeof *ids;n++){
         unsigned wrist=n==1 || n==11?WATER_FOLDED:WATER_OPEN;
@@ -372,6 +372,7 @@ static void test_pool_tasks(void)
         for(unsigned i=1;i<4;i++)test_nav.attitude_quaternion[i]=0;
         probe_tick(5);
         t.log_enabled=n!=0;t.ballast_g=45;
+        if(n==12){t.fast_stroke=t.maneuver=true;t.stroke_ratio=2;t.lift_ratio=1.8f;}
         water_plan_t plan={.id=id,.wrist=wrist,.weight_mn=80,.w4_extra_um=extra,.task=t,
             .revision=s_motion.parameter_revision,.session=s_motion.session_id};
         assert(servo_water_upload(&plan)==ESP_OK);
@@ -413,6 +414,21 @@ static void test_pool_tasks(void)
         assert(fabsf(s_motion.body_rpy_deg[0]-75)<.01f);
         assert(water_log_samples(&s_pool_trial.water.task,s_pool_trial.water.session,s_motion.session_id)==t.log_enabled);
         assert(water_log_samples(&s_pool_trial.water.task,s_pool_trial.water.session,s_motion.session_id+1));
+        if(n==12){
+            assert(s_pool_trial.water.task.fast_stroke);
+            for(unsigned i=0;i<300;i++)probe_tick(5);
+            assert(s_motion.active && (s_motion.unified.flags&WATER_M_ACTIVE));
+            fresh(5);test_depth.sample_time_ms=test_nav.updated_ms=test_now;
+            test_power.adc_valid[1]=test_power.midpoint_connected=false;
+            test_power.adc_raw[1]=71;
+            tick();all_stopped();
+            assert(!strcmp(s_pool_trial.sequence.reason,"yaw_probe_power"));
+            servo_water_power_fault_t fault=s_pool_trial.power_fault;
+            assert(fault.ms==test_now && fault.sample_ms==test_power.updated_ms &&
+                   fault.valid[0] && !fault.valid[1] && !fault.midpoint && fault.raw[1]==71);
+            assert(fault.guard && parameter_equal(&s_motion.config,&original));
+            fresh(5);continue;
+        }
         unsigned changed=0;
         float peak_z=0,peak_v=0,peak_yaw=0;
         for(unsigned i=0;i<(unsigned)t.run_s*200;i++){

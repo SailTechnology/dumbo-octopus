@@ -5,9 +5,17 @@ import {readFileSync} from 'node:fs';
 import {mount} from './web/pages/trial.js';
 import {setState} from './web/store.js';
 import {taskProof} from './web/water-review.js';
+import {checkPackage,matchesTask} from './web/water-package.js';
 
 const example=name=>JSON.parse(readFileSync(new URL('./examples/water-'+name+'.json',import.meta.url)));
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
+const fastBoard={water_fast_stroke:'r66-fast-v1'};
+const fastKeys=['fast_stroke','stroke_ratio','lift_ratio'];
+function fastPackage(id,stroke_ratio=1.5,lift_ratio=1){
+  const pkg=example('maneuver-'+id);
+  Object.assign(pkg.water_task,{fast_stroke:true,stroke_ratio,lift_ratio});
+  return pkg;
+}
 
 // Only the selectors, number inputs and radio groups used by the trial page.
 function container(){
@@ -57,6 +65,14 @@ async function page(t,capabilities={}){
   };
   globalThis.window=new EventTarget();
   globalThis.document={createElement:tag=>tag==='a'?{click(){}}:container()};
+  const originalStorage=Object.getOwnPropertyDescriptor(globalThis,'localStorage'),cache=new Map();
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
+    getItem:key=>cache.get(key)??null,setItem:(key,value)=>cache.set(key,value),removeItem:key=>cache.delete(key)
+  }});
+  t.after(()=>{
+    if(originalStorage)Object.defineProperty(globalThis,'localStorage',originalStorage);
+    else delete globalThis.localStorage;
+  });
   t.after(()=>{root._dispose?.();delete globalThis.window;delete globalThis.document;});
   t.mock.method(Date,'now',()=>h.now);
   t.mock.method(globalThis,'setInterval',()=>0);
@@ -85,6 +101,85 @@ async function page(t,capabilities={}){
   setState(state);mount(root);await flush();
   return h;
 }
+
+test('home starts at hold, then locked forward at 50%; controls, zero draft and reset stay in sync',async t=>{
+  const h=await page(t);
+  assert.deepEqual([...h.root.html.matchAll(/name="kind" value="(\d+)"/g)].map(m=>m[1]),['15','16','10','11']);
+  assert.equal((await h.save()).trial_id,15);
+  assert.ok(h.el('forward-row').hidden);
+  h.choose('kind',16);
+  assert.ok(!h.el('forward-row').hidden);
+  assert.equal((await h.save()).water_task.forward_pct,50);
+  assert.equal(h.el('forward-slider').valueAsNumber,50);
+  assert.match(h.el('plan').textContent,/锁航前进 · 推进 50%/);
+  await h.upload();assert.equal(h.sent[0].water_task.forward_pct,50);
+  assert.ok(!h.el('trial-start').disabled);
+  h.input('forward-slider',65);assert.ok(h.el('trial-start').disabled);
+  assert.equal(h.el('forward_pct').valueAsNumber,65);
+  h.input('b_deg',35);h.input('forward_pct',0);
+  assert.equal(h.el('forward-slider').valueAsNumber,0);
+  assert.ok(h.el('b_deg').readOnly);assert.equal(h.el('b_deg').valueAsNumber,40);
+  h.choose('kind',11);
+  assert.match(h.el('plan').textContent,/前进\(不锁航\) · 推进 100%/);
+  assert.equal((await h.save()).water_task.forward_pct,100);
+  h.choose('kind',10);assert.ok(h.el('forward-row').hidden);
+  h.choose('kind',16);
+  assert.equal((await h.save()).water_task.forward_pct,0);
+  assert.match(h.el('plan').textContent,/零推进对照/);
+  h.input('maneuver',true);h.el('defaults').onclick();
+  assert.equal((await h.save()).water_task.forward_pct,50);
+  assert.ok(!h.el('b_deg').readOnly&&!h.el('maneuver').checked);
+  assert.equal(localStorage.getItem('r66.task.v3.16.2'),null);
+});
+
+test('restored #16 full thrust stays intact but needs fresh explicit consent for that draft',async t=>{
+  const h=await page(t,fastBoard),key='r66.task.v3.16.2';
+  const draft=JSON.stringify({forward_pct:100,b_deg:35,run_s:12,maneuver:true,fast_stroke:true,stroke_ratio:2,lift_ratio:1.8});
+  localStorage.setItem(key,draft);h.choose('kind',16);
+  assert.equal(h.el('forward_pct').valueAsNumber,100);
+  assert.equal(h.el('b_deg').valueAsNumber,35);
+  assert.ok(!h.el('forward-guard').hidden&&!h.el('confirm-forward').checked);
+  assert.ok(!h.el('maneuver').checked&&!h.el('fast-stroke').checked);
+  assert.ok(h.el('trial-upload').disabled);
+  await h.upload();await h.start();assert.equal(h.sent.length,0);
+  h.input('confirm-forward',true);await h.upload();
+  assert.equal(h.sent[0].water_task.forward_pct,100);
+  assert.equal(h.sent[0].water_task.run_s,12);
+  assert.equal(localStorage.getItem(key),draft);
+  h.choose('wrist',1);assert.equal(h.el('forward_pct').valueAsNumber,50);
+  h.choose('wrist',2);assert.ok(!h.el('confirm-forward').checked&&h.el('trial-upload').disabled);
+  h.input('forward_pct',60);assert.ok(h.el('forward-guard').hidden&&!h.el('trial-upload').disabled);
+  await h.upload();assert.equal(h.sent[1].water_task.forward_pct,60);
+});
+
+test('imported zero overrides a full-thrust cache; launch and actual board labels ignore later drafts',async t=>{
+  const h=await page(t),pkg=example('maneuver-16');
+  delete pkg.water_task.maneuver;pkg.water_task.forward_pct=0;
+  localStorage.setItem('r66.task.v3.16.2','{"forward_pct":100}');
+  await h.load(pkg);assert.deepEqual(await h.save(),pkg);
+  assert.ok(h.el('forward-guard').hidden);
+  const isZero=id=>{
+    assert.match(h.el(id).textContent,/零推进对照（0%）/);
+    assert.doesNotMatch(h.el(id).textContent,/前进/);
+  };
+  isZero('plan');await h.upload();isZero('command-status');await h.start();isZero('command-status');
+  assert.deepEqual(h.sent.map(p=>p.water_task.forward_pct),[0,0]);
+  h.push({pool_trial_state:'running',pool_trial_id:16,water_progress:{wrist:2},active:true,pwm_enabled:true});
+  await flush();h.choose('kind',11);isZero('running-task');
+  h.choose('kind',16);assert.equal(h.el('forward_pct').valueAsNumber,100);
+  isZero('running-task');
+});
+
+test('yaw_probe_power is translated without guessing a cause; unconfirmed PWM stop takes priority',async t=>{
+  const h=await page(t);
+  const failure={pool_trial_state:'failed',pool_trial_reason:'yaw_probe_power',servo_reason:'idle'};
+  h.afterLaunch=()=>Object.assign(h.board,failure);
+  await h.upload();await h.start();
+  assert.equal(h.el('command-status').textContent,'起拍失败：电源保护停机，请核对故障记录');
+  h.push(failure);assert.match(h.el('fault').textContent,/电源保护停机，请核对故障记录/);
+  h.push({pwm_enabled:true,servo_reason:'pwm_stop_failed'});
+  assert.equal(h.el('fault').textContent,'主板报告 PWM 关断失败');
+});
 
 test('home page defaults off and keeps maneuver out of legacy drafts and unsupported trials',async t=>{
   const h=await page(t),m=h.el('maneuver');
@@ -149,6 +244,183 @@ for(const [id,forward] of [[15,100],[16,0],[16,80]]){
     assert.equal(h.sent.length,3);
   });
 }
+
+test('fast_stroke is true-only in logged V3 extended-wrist maneuver packages, and readback is exact',()=>{
+  for(const id of [15,16]){
+    const pkg=fastPackage(id),t=pkg.water_task;
+    assert.equal(checkPackage(pkg),pkg);
+    for(const change of [{schema:'dumbo-water-task/v2'},{wrist:1},{trial_id:10},{trial_id:11}])
+      assert.throws(()=>checkPackage({...pkg,...change}));
+    const {maneuver,...noManeuver}=t;
+    assert.throws(()=>checkPackage({...pkg,water_task:noManeuver}),/快拍慢回/);
+    for(const change of [{maneuver:false},{maneuver:1},{log_enabled:false},{log_enabled:1},{extra:true}])
+      assert.throws(()=>checkPackage({...pkg,water_task:{...t,...change}}));
+    const board={id,wrist:2,weight_mn:pkg.weight_mn,w4_extra_um:680,task:t};
+    assert.ok(matchesTask(board,pkg));
+    const normal=example('maneuver-'+id);
+    assert.ok(!matchesTask(board,normal));
+    assert.ok(!matchesTask({...board,task:normal.water_task},pkg));
+    for(const fast_stroke of [undefined,false,null,0,1,'true',{},[]]){
+      const task={...t,fast_stroke};
+      assert.throws(()=>checkPackage({...pkg,water_task:task}),/快拍慢回/);
+      assert.ok(!matchesTask({...board,task},pkg));
+    }
+    for(const key of fastKeys){
+      const task={...t};delete task[key];
+      assert.throws(()=>checkPackage({...pkg,water_task:task}),/快拍慢回/);
+      assert.ok(!matchesTask({...board,task},pkg));
+      const partial={...normal.water_task,[key]:t[key]};
+      assert.throws(()=>checkPackage({...pkg,water_task:partial}),/快拍慢回/);
+    }
+    for(const [key,max] of [['stroke_ratio',2],['lift_ratio',1.8]]){
+      for(const v of [1,1.234567,max])assert.doesNotThrow(()=>checkPackage({...pkg,water_task:{...t,[key]:v}}));
+      for(const v of [undefined,false,true,null,0,.9999999,max+.0000001,NaN,Infinity,'1.50',{},[1]]){
+        const task={...t,[key]:v};
+        assert.throws(()=>checkPackage({...pkg,water_task:task}),/快拍慢回/);
+        assert.ok(!matchesTask({...board,task},pkg));
+      }
+    }
+  }
+});
+
+test('fast stroke is explicit, never restored from cache or re-enabled by a prerequisite',async t=>{
+  const h=await page(t,fastBoard),fast=h.el('fast-stroke');
+  assert.ok(!fast.checked&&fast.disabled&&h.el('fast-ratios').hidden);
+  h.input('maneuver',true);assert.ok(!fast.disabled&&!fast.checked);
+  h.input('fast-stroke',true);h.input('run_s',17);
+  assert.match(h.el('fast-stroke-status').textContent,/同频.*最高倍率.*非整拍倍速/);
+  assert.ok(!h.el('fast-ratios').hidden);
+  assert.equal(h.el('stroke_ratio-value').value,'1.50×');
+  assert.equal(h.el('lift_ratio-value').value,'1.00×');
+  assert.ok(!h.el('stroke_ratio').disabled&&!h.el('lift_ratio').disabled);
+  const saved=await h.save();
+  assert.deepEqual(fastKeys.map(k=>saved.water_task[k]),[true,1.5,1]);
+  const cached=JSON.parse(localStorage.getItem('r66.task.v3.15.2'));
+  assert.equal(cached.run_s,17);
+  assert.ok(['maneuver',...fastKeys].every(k=>!Object.hasOwn(cached,k)));
+  for(const key of ['log_enabled','maneuver']){
+    h.input('fast-stroke',true);
+    assert.equal(h.el('stroke_ratio-value').value,'1.50×');
+    assert.equal(h.el('lift_ratio-value').value,'1.00×');
+    h.input('stroke_ratio',2);h.input('lift_ratio',1.8);
+    h.input(key,false);assert.ok(!fast.checked&&fast.disabled&&h.el('fast-ratios').hidden);
+    h.input(key,true);assert.ok(!fast.checked&&!fast.disabled);
+    const normal=await h.save();
+    assert.ok(fastKeys.every(k=>!Object.hasOwn(normal.water_task,k)));
+  }
+  h.input('fast-stroke',true);h.choose('wrist',1);
+  assert.ok(h.el('fast-stroke-row').hidden&&!fast.checked);
+  h.choose('wrist',2);assert.ok(!h.el('maneuver').checked&&!fast.checked);
+  for(const id of [10,11,16]){
+    await h.load(fastPackage(15));h.choose('kind',id);
+    assert.equal(h.el('fast-stroke-row').hidden,id!==16);
+    assert.ok(!fast.checked&&!h.el('maneuver').checked);
+  }
+  await h.load(fastPackage(16));h.el('defaults').onclick();
+  assert.ok(!fast.checked&&!h.el('maneuver').checked);
+  assert.equal(h.el('forward_pct').valueAsNumber,50);
+});
+
+test('maneuver-only boards reject imported fast stroke without downgrading normal maneuver',async t=>{
+  const h=await page(t,{water_fast_stroke:undefined});
+  h.push(fastBoard); // Compact telemetry alone cannot authorize the option.
+  for(const id of [15,16]){
+    const pkg=fastPackage(id);
+    await h.load(pkg);assert.deepEqual(await h.save(),pkg);
+    assert.match(h.el('fast-stroke-status').textContent,/未确认/);
+    assert.ok(h.el('trial-upload').disabled&&h.el('trial-start').disabled);
+    await h.upload();await h.start();assert.equal(h.sent.length,0);
+    h.input('fast-stroke',false);assert.ok(h.el('fast-stroke').disabled);
+    assert.deepEqual(await h.save(),example('maneuver-'+id));
+    assert.ok(!h.el('trial-upload').disabled);
+  }
+  await h.upload();await h.start();
+  assert.deepEqual(h.sent.map(p=>p.action),['water_upload','water_launch']);
+  assert.ok(h.sent.every(p=>p.water_task.maneuver&&fastKeys.every(k=>!Object.hasOwn(p.water_task,k))));
+});
+
+test('non-grid ratios survive unrelated edits; either slider invalidates even a restored plan',async t=>{
+  const h=await page(t,fastBoard),pkg=fastPackage(16,1.31725,1.078);
+  await h.load(pkg);assert.deepEqual(await h.save(),pkg);
+  assert.equal(h.el('stroke_ratio-value').value,'1.31725×');
+  assert.equal(h.el('lift_ratio-value').value,'1.078×');
+  h.input('run_s',11);pkg.water_task.run_s=11;
+  assert.deepEqual(await h.save(),pkg);
+  for(const [key,value] of [['stroke_ratio',2],['lift_ratio',1.8]]){
+    await h.upload();assert.ok(!h.el('trial-start').disabled);
+    h.input(key,value);pkg.water_task[key]=value;
+    assert.ok(h.el('trial-start').disabled);
+    assert.match(h.el('command-status').textContent,/重新上传/);
+    await h.start();assert.deepEqual(await h.save(),pkg);
+    assert.ok(h.sent.every(p=>p.action==='water_upload'));
+  }
+  await h.upload();
+  h.input('lift_ratio',1.2);h.input('lift_ratio',1.8);await h.start();
+  assert.equal(h.sent.length,3);assert.ok(h.el('trial-start').disabled);
+  await h.upload();await h.start();
+  assert.deepEqual(h.sent.at(-1).water_task,pkg.water_task);
+  assert.ok(h.el('stroke_ratio').disabled&&h.el('lift_ratio').disabled);
+});
+
+test('missing or changed ratio at upload, preflight or launch cannot confirm a fast task',async t=>{
+  const h=await page(t,fastBoard);await h.load(fastPackage(15));
+  for(const key of ['stroke_ratio','lift_ratio']){
+    h.afterUpload=p=>delete p.task[key];await h.upload();
+    assert.ok(h.el('trial-start').disabled);
+    h.afterUpload=null;await h.upload();assert.ok(!h.el('trial-start').disabled);
+    h.board.water_plan.task[key]=1.25;await h.start();
+    assert.match(h.el('command-status').textContent,/回读已变化/);
+  }
+  assert.ok(h.sent.every(p=>p.action==='water_upload'));
+  h.afterLaunch=p=>p.task.lift_ratio=1.3;
+  await h.upload();await h.start();await h.start();
+  assert.match(h.el('command-status').textContent,/回读不一致.*未重发/);
+  assert.equal(h.sent.filter(p=>p.action==='water_launch').length,1);
+});
+
+for(const id of [15,16]){
+  test('fast stroke #'+id+' uses verified board capability and exact upload, launch and live task',async t=>{
+    const h=await page(t,fastBoard),pkg=fastPackage(id,1.7,1.25);
+    if(id===16)pkg.water_task.forward_pct=0;
+    await h.load(pkg);assert.deepEqual(await h.save(),pkg);
+    await h.upload();assert.ok(!h.el('trial-start').disabled);
+    assert.match(h.el('command-status').textContent,/已回读.*快拍慢回.*相位最高 1\.70×.*上浮双程 1\.25×/);
+    await h.start();assert.match(h.el('command-status').textContent,/已启动.*快拍慢回.*1\.70×.*1\.25×/);
+    assert.deepEqual(h.sent.map(p=>p.water_task),[pkg.water_task,pkg.water_task]);
+    h.push({pool_trial_state:'running',pool_trial_id:id,water_progress:{wrist:2},active:true,pwm_enabled:true});
+    await flush();assert.ok(h.el('stroke_ratio').disabled&&h.el('lift_ratio').disabled);
+    await h.upload();assert.equal(h.sent.length,2);
+    h.choose('kind',11);
+    assert.match(h.el('running-task').textContent,/机动优先.*快拍慢回.*1\.70×.*1\.25×/);
+    if(id===16)assert.match(h.el('running-task').textContent,/零推进对照/);
+  });
+}
+
+test('fast stroke is blocked on capability loss, conflicting compact telemetry or changed plans',async t=>{
+  const h=await page(t,fastBoard);await h.load(fastPackage(16));
+  const reconnect=async()=>{
+    Object.assign(h.board,fastBoard);h.push({fresh:false});h.push({fresh:true});await flush();
+  };
+  h.board.water_fast_stroke='other';await h.upload();assert.equal(h.sent.length,0);
+  await reconnect();
+  for(const corrupt of [p=>delete p.task.fast_stroke,p=>p.task.fast_stroke=1,p=>p.task.forward_pct=0,
+    ()=>delete h.board.water_fast_stroke]){
+    h.afterUpload=corrupt;await h.upload();assert.ok(h.el('trial-start').disabled);
+  }
+  h.afterUpload=null;await reconnect();
+  for(const corrupt of [()=>h.push({water_fast_stroke:'other'}),()=>delete h.board.water_plan.task.fast_stroke,
+    ()=>delete h.board.water_fast_stroke]){
+    await h.upload();assert.ok(!h.el('trial-start').disabled);
+    corrupt();await h.start();assert.ok(h.el('trial-start').disabled);
+    h.push({water_fast_stroke:undefined});
+  }
+  assert.equal(h.sent.length,7);assert.ok(h.sent.every(p=>p.action==='water_upload'));
+  await reconnect();
+  h.afterLaunch=()=>delete h.board.water_fast_stroke;
+  await h.upload();await h.start();await h.start();
+  assert.match(h.el('command-status').textContent,/回读不一致.*未重发/);
+  assert.equal(h.sent.filter(p=>p.action==='water_launch').length,1);
+});
 
 test('a new preflight must confirm the same device, context, task proof and controller',async t=>{
   const h=await page(t);

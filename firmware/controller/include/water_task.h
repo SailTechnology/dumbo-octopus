@@ -4,6 +4,7 @@
 #include <math.h>
 
 #define WATER_MANEUVER_ID "r66-maneuver-v1"
+#define WATER_FAST_ID "r66-fast-v1"
 
 /* One immutable RAM snapshot per run. Angles are requested half-strokes,
  * before differential yaw. Hard geometric and electrical limits stay local. */
@@ -22,6 +23,8 @@ typedef struct {
     WATER_TASK_FIELDS(TASK_FIELD)
 #undef TASK_FIELD
     bool maneuver; /* Optional, off unless explicitly requested for #15 or #16. */
+    bool fast_stroke; /* Per-upload opt-in; no persistence or automatic upgrade. */
+    float stroke_ratio, lift_ratio;
 } water_task_t;
 
 typedef struct {
@@ -40,7 +43,11 @@ static inline bool water_task_valid(const water_task_t *t)
 #define CHECK_TASK_FIELD(k,lo,hi) if(!isfinite(t->k) || t->k<(lo) || t->k>(hi))return false;
     WATER_TASK_FIELDS(CHECK_TASK_FIELD)
 #undef CHECK_TASK_FIELD
-    return t->enabled && t->ballast_g>=-1 && t->ballast_g<=5000 &&
+    bool timing=t->fast_stroke?(t->maneuver && t->log_enabled &&
+            t->stroke_ratio>=1 && t->stroke_ratio<=2 && t->lift_ratio>=1 && t->lift_ratio<=1.8f):
+            t->stroke_ratio==0 && t->lift_ratio==0;
+    return t->enabled && timing &&
+        t->ballast_g>=-1 && t->ballast_g<=5000 &&
         t->wait_s==floorf(t->wait_s) && t->run_s==floorf(t->run_s) &&
         t->min_hz<=t->start_hz && t->start_hz<=t->max_hz && t->depth_kp>0;
 }

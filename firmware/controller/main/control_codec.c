@@ -48,6 +48,8 @@ static bool decode_water_task(const cJSON *o,water_task_t *t,bool upload)
     t->log_enabled=true;
     t->ballast_g=-1;
     t->maneuver=false;
+    t->fast_stroke=false;
+    t->stroke_ratio=t->lift_ratio=0;
     if(upload){
         uint32_t grams;
         if(!boolean(o,"log_enabled",&t->log_enabled))return false;
@@ -62,6 +64,15 @@ static bool decode_water_task(const cJSON *o,water_task_t *t,bool upload)
             t->maneuver=cJSON_IsTrue(maneuver);
             ++expected;
         }
+        const cJSON *fast=cJSON_GetObjectItemCaseSensitive(o,"fast_stroke");
+        if(fast){
+            if(!cJSON_IsTrue(fast) || !real(o,"stroke_ratio",&v) || v<1 || v>2)return false;
+            t->stroke_ratio=(float)v;
+            if(!real(o,"lift_ratio",&v) || v<1 || v>1.8)return false;
+            t->lift_ratio=(float)v;
+            t->fast_stroke=true;
+            expected+=3;
+        }
     }
     t->enabled=true;
     /* Every required key was read once; duplicates and unknown keys add to count only. */
@@ -72,6 +83,8 @@ static bool decode(const char *route,const char *action,const cJSON *o,control_c
 {
     if(!cJSON_IsObject(o)||!action)return false;
     if(!strcmp(action,"stop")){c->op=CONTROL_STOP;return true;}
+    if(cJSON_GetObjectItemCaseSensitive(o,"fast_stroke") || cJSON_GetObjectItemCaseSensitive(o,"stroke_ratio") ||
+       cJSON_GetObjectItemCaseSensitive(o,"lift_ratio"))return false;
     /* A misrouted wrist command must not become an unguarded legacy start. */
     bool upload=!strcmp(action,"water_upload");
     if((strcmp(route,"/api/motion") || (strcmp(action,"pool_trial_start") && !upload)) &&

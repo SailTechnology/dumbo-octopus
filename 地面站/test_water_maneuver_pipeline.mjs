@@ -7,10 +7,13 @@ const cases={
   MNV15:  {trial:15,wrist:2,forward:100},
   MNV16:  {trial:16,wrist:1,forward:0},
   MNV16F: {trial:16,wrist:2,forward:80},
+  FAST15: {trial:15,wrist:2,forward:100},
+  FAST16F:{trial:16,wrist:2,forward:80},
 };
 
 function checkReview(name,input){
   const {trial,wrist,forward}=cases[name];
+  const fast=name.startsWith('FAST'),strategy=fast?'r66-fast-v1':'r66-maneuver-v1';
   const cruise=trial===16&&forward>0;
   const {report,sessions}=readWaterLog(input);
   assert.equal(report.fixture,true);
@@ -24,7 +27,12 @@ function checkReview(name,input){
   assert.equal(forwardTrial(run),cruise);
   assert.equal(run.plan_id,17);
   assert.equal(run.task.maneuver,true);
-  assert.equal(run.task.strategy,'r66-maneuver-v1');
+  assert.equal(run.task.strategy,strategy);
+  assert.equal(run.task.fast_stroke,fast?true:undefined);
+  if(fast){
+    assert.equal(run.task.stroke_ratio,2);
+    assert.equal(run.task.lift_ratio,1.5);
+  }
   assert.equal(run.coord.provider,'r66-zkr-v1');
   assert.equal(run.coord.source,'bare_zkr_shape');
   assert.equal(run.lock.online,true);
@@ -37,7 +45,7 @@ function checkReview(name,input){
   assert.equal(run.depth_trace.pressure.hz,run.pressure_hz);
 
   const {events,samples}=sessions.get(run.session);
-  assert.equal(events.find(e=>e.action==='motion_envelope').fields.map,'r66-maneuver-v1');
+  assert.equal(events.find(e=>e.action==='motion_envelope').fields.map,strategy);
   const paired=events.filter(e=>e.action==='maneuver_cfd');
   assert.equal(paired.length,1);
   assert.equal(paired[0].result,0);
@@ -62,6 +70,13 @@ function checkReview(name,input){
     const hzRamp=Math.max(0,Math.min(1,(r.frequency_hz-1.25)/.25));
     const extra=Math.max(0,.06*eqRamp*hzRamp-Math.abs(q[1]));
     assert.ok(Math.abs(q[3]+.02*q[5]+Math.sign(q[5])*extra)<=1e-5,'DW at seq '+r.seq);
+    if(fast && !(r.allocation_flags&128)){
+      const angles=globalThis.UnifiedMotion.angles(q,r.phase_rad,run.task.stroke_ratio);
+      for(const [i,ch] of [1,0,4,3].entries()){
+        const pwm=1500-angles[i]*r.ramp[0]/(i%2?.06:.09);
+        assert.ok(Math.abs(pwm-r.pwm_us[ch])<.51,'PWM at '+r.seq+' ch='+ch+' '+pwm+' vs '+r.pwm_us[ch]);
+      }
+    }
     assert.ok(Math.abs(target[3]-q[5]/6-residual[3])<1e-5);
     assert.ok(Math.abs(target[4]-r.forward_request_n*r.forward_fraction)<1e-5);
     if(!cruise)assert.deepEqual([q[1],r.forward_request_n,r.forward_fraction],[0,0,0]);
@@ -83,7 +98,16 @@ function checkReview(name,input){
   reject(r=>{r.allocation_residual[3]=r.target_wrench[3]-r.gait_parameters[5]/3.75;});
   reject(r=>{r.gait_parameters[3]*=-1;});
   reject(r=>{r.allocation_flags&=~(1<<25);});
-  for(const [from,to] of [['map=r66-maneuver-v1',trial===15?'map=r66-effort-v1':'map=r66-coord-v1'],
+  if(fast){
+    reject(r=>{r.gait_parameters[2]=r.gait_parameters[4]=.34;});
+    if(!cruise)assert.ok(rows.some(r=>r.gait_parameters[2]>.015));
+    for(const [from,to] of [['stroke_ratio=2','stroke_ratio=2.1'],['lift_ratio=1.5','lift_ratio=1.9'],
+        ['timing=phase-v1','timing=other'],['water_timing','missing']]){
+      assert.ok(readWaterLog(input.replace(from,to)).report.runs[0].error);
+    }
+  }
+  for(const [from,to] of [['map='+strategy,trial===15?'map=r66-effort-v1':'map=r66-coord-v1'],
+                          ['strategy='+strategy,fast?'strategy=r66-maneuver-v1':'strategy=r66-fast-v1'],
                           ['paired_sha=','paired_sha=bad'],
                           ['provider=r66-zkr-v1','provider=r66-cfd-first-v1']]){
     assert.ok(readWaterLog(input.replace(from,to)).report.runs[0].error);

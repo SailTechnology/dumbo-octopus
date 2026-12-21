@@ -544,7 +544,7 @@ try{
 async function checkPool(name,width,height,maneuverOnly=false){
   const page=await browser.newPage({viewport:{width,height},offline,serviceWorkers:'block'});
   const errors=[],sent=[];
-  let stops=0,readback=null,dropManeuver=false;
+  let stops=0,readback=null,dropTaskField=null;
   const state={link:{connected:true,device_id:'mock',age_ms:1,version:'1.5.0-n8r8'},
     channels:Array.from({length:5},(_,i)=>({current_a:.12*i,valid:true,bus_v:7.9})),
     servo_group:{battery_valid:true,pack_v:7.95,cell1_v:3.93,cell2_v:4.02},
@@ -553,9 +553,21 @@ async function checkPool(name,width,height,maneuverOnly=false){
       active:false,pwm_enabled:false,pool_trial_state:'idle'}};
   const push=async patch=>{
     Object.assign(state.motion,patch);
-    await page.evaluate(s=>window.stream.onmessage({data:JSON.stringify(s)}),state);
+    await page.evaluate(s=>window.stream.push(s),state);
   };
-  await page.addInitScript(()=>{window.EventSource=class {constructor(){window.stream=this;}};});
+  // Mock a live SSE stream even during slow screenshots/downloads. A stale frame stops it.
+  await page.addInitScript(offline=>{
+    window.EventSource=class {
+      constructor(){window.stream=this;}
+      push(s){
+        clearInterval(this.timer);
+        const send=()=>this.onmessage({data:JSON.stringify(s)});
+        send();
+        if(offline&&s.motion.fresh===true)this.timer=setInterval(send,500);
+      }
+      close(){clearInterval(this.timer);}
+    };
+  },offline);
   page.on('pageerror',e=>errors.push(e.message));
   if(offline)await page.route('**/*',async route=>{
     const request=route.request(),u=new URL(request.url());
@@ -590,7 +602,7 @@ async function checkPool(name,width,height,maneuverOnly=false){
       if(p.action==='water_upload'){
         readback={water_plan:{plan_id:sent.length,id:p.trial_id,wrist:p.wrist,weight_mn:p.weight_mn,
           w4_extra_um:p.wrist===2?680:0,parameter_revision:p.parameter_revision,prior_session:p.prior_session,task:{...p.water_task}}};
-        if(dropManeuver)delete readback.water_plan.task.maneuver;
+        if(dropTaskField)delete readback.water_plan.task[dropTaskField];
       }else{
         assert.equal(p.action,'water_launch');
         assert.equal(p.plan_id,readback.water_plan.plan_id);
@@ -613,22 +625,84 @@ async function checkPool(name,width,height,maneuverOnly=false){
     // A 1.5 board can advertise coordination without maneuver support.
     await push({water_allocator:'r66-coord-v1',parameter_revision:2});
     const option=page.getByRole('checkbox',{name:'机动优先（试验）'});
+    const fast=page.getByRole('checkbox',{name:'快拍慢回（试验）'});
+    const fastDefaults={fast_stroke:true,stroke_ratio:1.5,lift_ratio:1};
+    const stroke=page.getByRole('slider',{name:'快拍相位倍率'});
+    const lift=page.getByRole('slider',{name:'上浮双程倍率'});
+    const select=id=>page.locator('[name=kind][value="'+id+'"]+span').click();
     const downloadJson=async selector=>{
       const event=page.waitForEvent('download');
       await page.click(selector);
-      return JSON.parse(readFileSync(await (await event).path(),'utf8'));
+      const file=await event,data=JSON.parse(readFileSync(await file.path(),'utf8'));
+      if(data.water_task?.fast_stroke)assert.match(file.suggestedFilename(),/-maneuver-fast\.json$/);
+      return data;
     };
-    const load=async id=>{
+    const load=async (id,changes)=>{
       const path=fileURLToPath(new URL('./examples/water-maneuver-'+id+'.json',import.meta.url));
-      await page.setInputFiles('#package-file',path);
-      await page.waitForFunction(id=>Number(document.querySelector('[name=kind]:checked').value)===id&&
-        document.querySelector('#maneuver').checked&&document.querySelector('#command-status').textContent.includes('已导入'),id);
-      assert.equal(await page.inputValue('#ballast_g'),'30');
       const pkg=JSON.parse(readFileSync(path,'utf8'));
+      if(changes)Object.assign(pkg.water_task,changes);
+      await page.setInputFiles('#package-file',changes?
+        {name:'draft.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(pkg))}:path);
+      await page.waitForFunction(p=>Number(document.querySelector('[name=kind]:checked').value)===p.trial_id&&
+        document.querySelector('#maneuver').checked&&document.querySelector('#fast-stroke').checked===!!p.water_task.fast_stroke&&
+        document.querySelector('#forward_pct').valueAsNumber===p.water_task.forward_pct&&
+        document.querySelector('#command-status').textContent.includes('已导入'),pkg);
+      assert.equal(await page.inputValue('#ballast_g'),'30');
       assert.deepEqual(await downloadJson('#export-task'),pkg);
       return pkg;
     };
     assert.ok(await option.isVisible()&&!await option.isChecked()&&await option.isDisabled());
+    assert.equal(await page.inputValue('[name=kind]:checked'),'15');
+    assert.deepEqual(await page.locator('[name=kind]+span').allTextContents(),['定深锁航','锁航前进','悬停抗扰','前进(不锁航)']);
+    assert.ok(await page.isHidden('#forward-row')&&await fast.isDisabled()&&!await fast.isChecked());
+    assert.ok(await page.isHidden('#fast-ratios'));
+    await select(16);await page.waitForSelector('#trial-upload:enabled');
+    assert.equal(await page.inputValue('#forward_pct'),'50');
+    assert.equal(await page.inputValue('#forward-slider'),'50');
+    assert.ok(await page.isHidden('#forward-guard'));
+    const checkLayout=async()=>assert.ok(await page.evaluate(()=>{
+      const labels=Array.from(document.querySelectorAll('[name=kind]+span'));
+      const pct=document.querySelector('#forward_pct'),slider=document.querySelector('#forward-slider');
+      const visible=el=>{
+        const r=el.getBoundingClientRect();
+        return r.width>0&&r.height>0&&r.left>=0&&r.right<=innerWidth&&el.scrollWidth<=el.clientWidth;
+      };
+      return document.documentElement.scrollWidth<=innerWidth&&labels.every(visible)&&
+        labels[0].getBoundingClientRect().top===labels[1].getBoundingClientRect().top&&
+        !document.querySelector('#tune').open&&!pct.closest('details')&&visible(pct)&&visible(slider)&&
+        slider.getBoundingClientRect().bottom<=innerHeight;
+    }));
+    await checkLayout();
+    await page.screenshot({path:join(tmpdir(),'forward-'+name+'.png')});
+    if(width<500){
+      await page.setViewportSize({width:320,height:720});await checkLayout();
+      await page.setViewportSize({width,height});
+    }
+    await page.fill('#forward-slider','64');assert.equal(await page.inputValue('#forward_pct'),'64');
+    await page.fill('#forward_pct','0');assert.equal(await page.inputValue('#forward-slider'),'0');
+    await select(11);assert.equal(await page.inputValue('#forward_pct'),'100');
+    assert.match(await page.innerText('#plan'),/前进\(不锁航\)/);
+    await select(16);assert.equal(await page.inputValue('#forward_pct'),'0');
+    assert.match(await page.innerText('#plan'),/零推进对照/);
+    await select(15);
+    await page.evaluate(()=>localStorage.setItem('r66.task.v3.16.2',JSON.stringify({
+      forward_pct:100,run_s:11,maneuver:true,fast_stroke:true,stroke_ratio:2,lift_ratio:1.8
+    })));
+    await push({fresh:true});await select(16);
+    assert.equal(await page.inputValue('#forward_pct'),'100');
+    assert.ok(!await option.isChecked()&&!await fast.isChecked());
+    assert.ok(await page.isVisible('#forward-guard')&&await page.isDisabled('#trial-upload'));
+    await page.check('#confirm-forward');assert.ok(await page.isEnabled('#trial-upload'));
+    await select(15);await select(16);
+    assert.ok(!await page.isChecked('#confirm-forward')&&await page.isDisabled('#trial-upload'));
+    await page.click('#defaults');
+    assert.equal(await page.inputValue('#forward_pct'),'50');
+    assert.ok(await page.isHidden('#forward-guard')&&await page.isEnabled('#trial-upload'));
+    await load(16,{forward_pct:0});
+    assert.ok(await page.isVisible('#forward-zero'));
+    assert.match(await page.innerText('#plan'),/零推进对照（0%）/);
+    assert.doesNotMatch(await page.innerText('#plan'),/前进/);
+    await push({fresh:true});
     for(const id of [15,16]){
       await load(id);
       assert.ok(await page.isDisabled('#trial-upload')&&await page.isDisabled('#trial-start'));
@@ -639,29 +713,35 @@ async function checkPool(name,width,height,maneuverOnly=false){
     }
     assert.equal(sent.length,0);
     for(const id of [10,11]){
-      await page.locator('[name=kind][value="'+id+'"]+span').click();
-      assert.ok(await page.isHidden('#maneuver'));
+      await select(id);
+      assert.ok(await page.isHidden('#maneuver')&&await page.isHidden('#fast-stroke'));
     }
     for(const id of [15,16]){
       readback=null;
       state.link.version='1.6.0-n8r8';
       await push({boot_id:id,water_allocator:'r66-coord-v1',pool_trial_state:'idle',active:false,pwm_enabled:false,
         water_maneuver:'r66-maneuver-v1'});
-      await page.locator('[name=kind][value="'+id+'"]+span').click();
+      await select(id);
       await page.waitForSelector('#maneuver:enabled');
       assert.ok(!await option.isChecked());
-      await option.check();await option.uncheck();
+      await option.check();assert.ok(await fast.isDisabled());
+      await load(id,fastDefaults);
+      assert.ok(await fast.isChecked()&&await page.isDisabled('#trial-upload')&&await page.isDisabled('#trial-start'));
+      assert.match(await page.innerText('#fast-stroke-status'),/未确认/);
+      await fast.uncheck();assert.ok(await option.isChecked()&&await page.isEnabled('#trial-upload'));
+      assert.ok(await page.isHidden('#fast-ratios'));
+      await option.uncheck();
       const pkg=await load(id),before=sent.length;
       await push({fresh:true});
       assert.ok(await page.isEnabled('#trial-upload')&&await page.isDisabled('#trial-start'));
       if(id===16)assert.match(await page.innerText('#plan'),/推进 80%/);
       else assert.equal(await page.inputValue('#yaw_kp'),'0.085');
-      dropManeuver=true;
+      dropTaskField='maneuver';
       await page.click('#trial-upload');
       await page.waitForFunction(()=>document.querySelector('#command-status').textContent.includes('不一致'));
       assert.ok(await page.isDisabled('#trial-start'));
       assert.equal(sent.length,before+1);
-      dropManeuver=false;
+      dropTaskField=null;
       await page.click('#trial-upload');await page.waitForSelector('#trial-start:enabled');
       await option.uncheck();assert.ok(await page.isDisabled('#trial-start'));
       await option.check();assert.ok(await page.isDisabled('#trial-start'));
@@ -686,6 +766,7 @@ async function checkPool(name,width,height,maneuverOnly=false){
       }
       await push({pool_trial_state:'running',pool_trial_id:id,water_progress:{wrist:2},pwm_enabled:true,active:true});
       await page.waitForFunction(()=>document.querySelector('#running-task').textContent.includes('机动优先'));
+      if(id===16)assert.match(await page.innerText('#running-task'),/锁航前进 · 推进 80%/);
       await push({fresh:false});assert.ok(await page.isDisabled('#trial-start'));
       await push({fresh:true});
       if(id===15)await page.click('.water-review summary');
@@ -699,15 +780,117 @@ async function checkPool(name,width,height,maneuverOnly=false){
       assert.ok(Math.abs(review.coord.tail_z_residual_mn-25.921539)<.00001);
       assert.equal(sent.length,before+5);
     }
+    const checkRatioLayout=async()=>assert.ok(await page.evaluate(()=>{
+      const group=document.querySelector('#fast-ratios'),[a,b]=group.querySelectorAll('input');
+      const first=a.getBoundingClientRect(),second=b.getBoundingClientRect();
+      return !group.hidden&&first.width>0&&second.width>0&&first.right<second.left&&first.top===second.top&&
+        [...group.querySelectorAll('div,small,span')].every(el=>el.scrollWidth<=el.clientWidth)&&
+        document.documentElement.scrollWidth<=innerWidth;
+    }));
+    for(const id of [15,16]){
+      const before=sent.length;
+      readback=null;
+      await push({boot_id:100+id,pool_trial_state:'idle',active:false,pwm_enabled:false,
+        water_fast_stroke:'r66-fast-v1'});
+      await select(id);await page.waitForSelector('#maneuver:enabled');
+      assert.ok(!await option.isChecked()&&!await fast.isChecked()&&await fast.isDisabled());
+      await option.check();assert.match(await page.innerText('#fast-stroke-status'),/默认关闭/);
+      await fast.check();
+      assert.match(await page.innerText('#fast-stroke-status'),/同频.*最高倍率.*非整拍倍速/);
+      const notes=await page.innerText('#fast-notes');
+      assert.match(notes,/满转或满推.*B 快程峰值目标最高 2 倍.*非实测/);
+      assert.match(notes,/上浮 1\.00 关闭.*偏深且无明显前进或转向.*双程对称加速.*抵消水平分量/);
+      assert.match(notes,/0\.066s\/60°.*909\.09°\/s.*200Hz 量化指令上限 900°\/s/);
+      assert.equal(await page.innerText('#stroke_ratio-value'),'1.50×');
+      assert.equal(await page.innerText('#lift_ratio-value'),'1.00×');
+      await checkRatioLayout();
+      if(width<500&&id===16){
+        await page.setViewportSize({width:320,height:720});await checkRatioLayout();
+        await page.setViewportSize({width,height});
+      }
+      for(const [slider,max] of [[stroke,'2'],[lift,'1.8']]){
+        await slider.press('Home');assert.equal(await slider.inputValue(),'1');
+        await slider.press('ArrowRight');assert.equal(await slider.inputValue(),'1.05');
+        await slider.press('End');assert.equal(await slider.inputValue(),max);
+      }
+      await page.uncheck('#log_enabled');
+      assert.ok(!await fast.isChecked()&&await fast.isDisabled()&&await page.isHidden('#fast-ratios'));
+      await page.check('#log_enabled');assert.ok(!await fast.isChecked());
+      await fast.check();assert.equal(await stroke.inputValue(),'1.5');assert.equal(await lift.inputValue(),'1');
+      await option.uncheck();
+      assert.ok(!await fast.isChecked()&&await fast.isDisabled());
+      await option.check();await fast.check();
+      await push({fresh:true});
+      if(id===15){await stroke.press('End');await lift.press('End');}
+      const pkg=id===15?await downloadJson('#export-task'):await load(16,{fast_stroke:true,stroke_ratio:1.637,lift_ratio:1.25,forward_pct:0});
+      const strokeText=id===15?'2.00×':'1.637×',liftText=id===15?'1.80×':'1.25×';
+      assert.equal(await page.innerText('#stroke_ratio-value'),strokeText);
+      assert.equal(await page.innerText('#lift_ratio-value'),liftText);
+      assert.equal(pkg.water_task.stroke_ratio,id===15?2:1.637);
+      assert.equal(pkg.water_task.lift_ratio,id===15?1.8:1.25);
+      assert.equal(pkg.water_task.fast_stroke,true);
+      assert.equal(pkg.water_task.maneuver,true);
+      assert.equal(pkg.water_task.log_enabled,true);
+      assert.equal(pkg.water_task.start_hz,1);
+      await push({fresh:true});
+      readback={water_fast_stroke:'other'};
+      await page.click('#trial-upload');
+      await page.waitForFunction(()=>document.querySelector('#command-status').textContent.includes('未发送命令'));
+      assert.equal(sent.length,before);
+      readback=null;await push({parameter_revision:state.motion.parameter_revision+1});
+      await page.waitForSelector('#trial-upload:enabled');
+      dropTaskField=id===15?'fast_stroke':'lift_ratio';
+      await page.click('#trial-upload');
+      await page.waitForFunction(()=>document.querySelector('#command-status').textContent.includes('不一致'));
+      assert.ok(await page.isDisabled('#trial-start'));
+      dropTaskField=null;
+      await page.click('#trial-upload');await page.waitForSelector('#trial-start:enabled');
+      assert.match(await page.innerText('#command-status'),/已回读.*快拍慢回/);
+      const adjusted=id===15?stroke:lift;
+      await adjusted.press('ArrowLeft');assert.ok(await page.isDisabled('#trial-start'));
+      await adjusted.press('ArrowRight');assert.ok(await page.isDisabled('#trial-start'));
+      assert.match(await page.innerText('#command-status'),/重新上传/);
+      await push({fresh:true});
+      await page.click('#trial-upload');await page.waitForSelector('#trial-start:enabled');
+      if(id===15)readback.water_plan.task.fast_stroke=1;
+      else readback.water_plan.task.stroke_ratio=1.5;
+      await page.click('#trial-start');
+      await page.waitForFunction(()=>document.querySelector('#command-status').textContent.includes('回读已变化'));
+      assert.equal(sent.length,before+3);
+      await push({fresh:true});
+      await page.click('#trial-upload');await page.waitForSelector('#trial-start:enabled');
+      const ratioReceipt='相位最高 '+strokeText+' · 上浮双程 '+liftText;
+      assert.ok((await page.innerText('#command-status')).includes(ratioReceipt));
+      await checkRatioLayout();
+      await page.evaluate(()=>scrollTo(0,0));
+      await page.screenshot({path:join(tmpdir(),'fast-'+id+'-'+name+'.png')});
+      await page.click('#trial-start');
+      await page.waitForFunction(()=>document.querySelector('#command-status').textContent.includes('已启动'));
+      assert.match(await page.innerText('#command-status'),/快拍慢回/);
+      assert.ok(await stroke.isDisabled()&&await lift.isDisabled());
+      assert.deepEqual(sent.slice(before).map(p=>p.action),[...Array(4).fill('water_upload'),'water_launch']);
+      for(const p of sent.slice(before)){
+        assert.equal(p.trial_id,id);assert.deepEqual(p.water_task,pkg.water_task);
+      }
+      await push({pool_trial_state:'running',pool_trial_id:id,water_progress:{wrist:2},active:true,pwm_enabled:true});
+      await page.waitForFunction(()=>document.querySelector('#running-task').textContent.includes('快拍慢回'));
+      assert.ok((await page.innerText('#running-task')).includes(ratioReceipt));
+      assert.ok(await stroke.isDisabled()&&await lift.isDisabled()&&await page.isDisabled('#trial-upload'));
+      if(id===16){
+        await select(11);
+        assert.match(await page.innerText('#running-task'),/零推进对照（0%）/);
+        assert.doesNotMatch(await page.innerText('#running-task'),/前进/);
+      }
+    }
     assert.deepEqual(errors,[]);assert.equal(stops,0);
-    console.log(name,'offline: old board rejected; maneuver #15/#16 uploads, launch guards and Z/K/R review passed');
+    console.log(name,'offline: forward defaults, old-board rejection, #15/#16 maneuver, stroke/lift ratios, launch guards and Z/K/R review passed');
     if(maneuverOnly){await page.close();return;}
     sent.length=0;readback=null;
     state.link.version='1.5.0-n8r8';
     await page.evaluate(()=>localStorage.clear());
     await push({boot_id:7,parameter_revision:1,pool_trial_id:0,pool_trial_state:'idle',pwm_enabled:false,active:false,
-      water_progress:undefined,water_maneuver:undefined,water_allocator:undefined});
-    await page.reload();await page.waitForSelector('#trial-upload:enabled');
+      water_progress:undefined,water_maneuver:undefined,water_fast_stroke:undefined,water_allocator:undefined});
+    await page.reload();await page.waitForSelector('#trial-upload:enabled');await push({});
   }
   const download=page.waitForEvent('download');
   await page.click('#export-task');
@@ -794,6 +977,8 @@ async function checkPool(name,width,height,maneuverOnly=false){
   assert.ok(await page.isEnabled('#trial-upload'));
   assert.match(await page.innerText('#command-status'),/异常停止/);
   assert.match(await page.innerText('#fault'),/压力/);
+  await push({servo_reason:'idle',pool_trial_reason:'yaw_probe_power'});
+  assert.match(await page.innerText('#fault'),/电源保护停机，请核对故障记录/);
   for(const button of ['#crash-export','#board-export']){
     const download=page.waitForEvent('download');
     await page.click(button);assert.ok((await download).suggestedFilename().endsWith(button==='#crash-export'?'.json':'.jsonl'));
@@ -802,15 +987,19 @@ async function checkPool(name,width,height,maneuverOnly=false){
   assert.ok(await page.isDisabled('#trial-upload'));
   assert.match(await page.innerText('#running-task'),/未确认协同分配器/);
   readback=null;
-  await push({pool_trial_state:'idle',parameter_revision:4,servo_reason:'idle',water_allocator:'r66-coord-v1'});
+  await push({pool_trial_state:'idle',parameter_revision:4,servo_reason:'idle',pool_trial_reason:'idle',water_allocator:'r66-coord-v1'});
   await page.waitForSelector('#trial-upload:enabled');
-  assert.equal(await page.inputValue('#forward_pct'),'0');
+  assert.equal(await page.inputValue('#forward_pct'),'50');
+  assert.ok(await page.isEditable('#b_deg'));
+  await page.fill('#forward_pct','0');
+  assert.match(await page.innerText('#plan'),/零推进对照/);
   assert.equal(await page.inputValue('#b_deg'),'40');
   assert.ok(!await page.isEditable('#b_deg'));
   await page.click('#trial-upload');
   await page.waitForSelector('#trial-start:enabled');
   assert.equal(sent.at(-1).trial_id,16);
   assert.equal(sent.at(-1).water_task.forward_pct,0);
+  assert.match(await page.innerText('#command-status'),/已回读.*零推进对照/);
   await page.fill('#forward_pct','85');
   assert.ok(await page.isDisabled('#trial-start'));
   assert.ok(await page.isEditable('#b_deg'));
