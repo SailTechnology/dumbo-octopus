@@ -1,0 +1,22 @@
+{
+  "device": "ac276ed30abc",
+  "boot": 1707425067,
+  "firmware": "1.6.1-n8r8",
+  "source_commit": "8af8045a51d4a9ef15e4749ad16fa463b7e35d53",
+  "firmware_sha256": "4409e2942d8d21cb11989fba104da70698c062bbe98bd2ca1706db6d91715186",
+  "session": 1,
+  "sample_count": 209,
+  "all_board_samples": 6271,
+  "event_count": 36,
+  "first_seq": 1,
+  "last_seq": 209,
+  "first_uptime_ms": 30674,
+  "last_uptime_ms": 34834,
+  "span_ms": 4160,
+  "sample_transfer": "DML1",
+  "sample_first": 1,
+  "sample_end": 6271,
+  "clock_synced": false,
+  "sha256": "13f7a2cf045eff43163c712178d1a98ec8f48502c6f4e0812546831bee1f2d3f",
+  "saved_at_local": "2026-12-21 19:48:24 +0800"
+}

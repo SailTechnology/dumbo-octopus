@@ -1,0 +1,16 @@
+{
+  "device_id": "ac276ed30abc",
+  "boot_id": 1707425067,
+  "firmware": "1.6.1-n8r8",
+  "sample_transfer": "DML1",
+  "sample_first": 9716,
+  "sample_end": 17715,
+  "sample_count": 8000,
+  "event_count": 85,
+  "sessions": [
+    3,
+    4
+  ],
+  "sha256": "adb60daa0240e4c891041e81d2e98cf748694f7f0e7d25be74edcc7632bb6a53",
+  "saved_at": "2026-12-21 19:58:19 +0800"
+}
