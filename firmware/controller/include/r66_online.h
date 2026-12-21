@@ -31,6 +31,19 @@ static inline float water_balance_limit(const water_result_t *r,float correction
     return unified_clip(correction,water_effort(r->task.min_hz)-prior,water_effort(r->task.max_hz)-prior);
 }
 
+static inline bool water_maneuver_depth_active(const water_result_t *r)
+{
+    return r->plan_id && r->task.enabled && r->task.maneuver &&
+        (r->id==WATER_DIRECT || r->id==WATER_COORD);
+}
+
+/* Neither a constrained command nor a large displacement identifies hover.
+ * Check the issued effort as well as the request: slew can separate them. */
+static inline bool water_depth_effort_free(const water_task_t *t,float effort)
+{
+    return effort>water_effort(t->min_hz)+.003f && effort<water_effort(t->max_hz)-.003f;
+}
+
 /* A slow, direction-consistent drift gives a local estimate of the effort
  * needed to hover. Use the issued frequency, not the unsatisfied request.
  * Share one bounded trim with the position integral instead of winding up two. */
@@ -42,10 +55,16 @@ static inline void water_learn_depth(water_online_t *o,const r66_closed_t *b,
     o->last_pressure=b->stamp[9];
     float v=b->vz;
     if(fabsf(v)<.002f || fabsf(v)>.060f || v*b->dz<0)return;
+    bool maneuver=water_maneuver_depth_active(r);
+    if(maneuver && (r->id!=WATER_DIRECT || !(p->seconds>0) ||
+       (s->flags&(U_FORCE_LIMITED|U_DEPTH_RESIDUAL|U_PWM_CLIPPED|U_DEPTH_HELD)) ||
+       !water_depth_effort_free(&r->task,p->effort/p->seconds) ||
+       fabsf(b->dz)>.045f || fabsf(v)>.015f || v*b->dz<=0 ||
+       (b->depth[9]-b->depth[0])*v<=0))return;
     float estimate=p->effort/p->seconds+.31f*v;
     float delta=estimate-r->weight_mn*.001f-s->depth_integral_force;
     if(delta*v<=0)return;
-    float limit=.008f*p->seconds;
+    float limit=(maneuver?.003f:.008f)*p->seconds;
     float next=s->depth_integral_force+unified_clip(.35f*delta,-limit,limit);
     r->trim_n=s->depth_integral_force=water_balance_limit(r,next);
 }
@@ -100,8 +119,13 @@ static inline void water_online_step(water_online_t *o,const r66_closed_t *b,wat
     unified_state_t *s=&m->unified;
     water_beat_t *p=&o->beat;
     p->seconds+=dt;
-    p->effort+=water_effort(s->q[U_F])*dt;
+    float issued=water_maneuver_depth_active(r) && s->allocation_evaluations?
+        s->target[2]-s->residual[2]:water_effort(s->q[U_F]);
+    p->effort+=issued*dt;
     p->bad_depth|=m->depth_rejected || s->ramp<1 || (s->flags&U_PWM_CLIPPED);
+    if(water_maneuver_depth_active(r))
+        p->bad_depth|=!water_depth_effort_free(&r->task,water_effort(s->q[U_F])) ||
+            (s->flags&(U_FORCE_LIMITED|U_DEPTH_RESIDUAL|U_DEPTH_HELD));
     if(r->id==WATER_DIRECT){
         o->lagged+=dt/(.35f+dt)*(b->drive/YAW_K_DRIVE-o->lagged);
         p->drive+=o->lagged*dt;

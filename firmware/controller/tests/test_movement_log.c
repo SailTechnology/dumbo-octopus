@@ -83,7 +83,7 @@ int httpd_register_uri_handler(httpd_handle_t h,const httpd_uri_t *r){return ESP
 #include "../main/movement_log.c"
 static cJSON *read_page(const char *q){httpd_req_t r={.query=q};assert(log_get(&r)==ESP_OK);cJSON *o=cJSON_Parse(response);assert(o);return o;}
 static bool samples_close(float a,float b){return fabsf(a-b)<1e-5f;}
-static bool direct_hold,tuned,no_log,coord;
+static bool direct_hold,tuned,no_log,coord,maneuver;
 /* Replay synthetic pressure and gyro through the real water controller.
  * Keep placement, return and stop visible to the production 50 Hz logger. */
 static void next_water_frame(void){
@@ -112,6 +112,13 @@ static void next_water_frame(void){
                 .a_deg=tuned?32:45,.b_deg=40,.depth_kp=.68f,.depth_ki=.13f,.depth_kd=.95f,
                 .yaw_kp=.054f,.yaw_kd=.0233f,.yaw_pct=90,.forward_pct=100};
             if(coord){r->task.a_deg=45;r->task.forward_pct=water_wrist==2?85:0;}
+            if(maneuver){
+                r->task.maneuver=true;
+                r->task.a_deg=45;r->task.yaw_pct=100;
+                r->task.min_hz=.8f;r->task.start_hz=1;r->task.max_hz=1.5f;
+                if(!coord)r->task.yaw_kp=.085f;
+                else if(water_wrist==WATER_OPEN)r->task.forward_pct=80;
+            }
         }
         *p=(yaw_probe_result_t){0};
         if(collecting){
@@ -126,7 +133,7 @@ static void next_water_frame(void){
         }
         assert(pool_trial_begin(seq,water_sequence(id),test_ms*1000,tuned?r->task.run_s:water_seconds(id),.3f,.03f,.015f));
         if(tuned)seq->placement_ms=12000;
-        seq->manual_stop_only=coord;
+        seq->manual_stop_only=coord || maneuver;
         test_trial.depth_control_enabled=true;
         test_trial.water_pressure_hz=water_wrist==WATER_FOLDED?10:50;
         trial_servo.reason="pool_trial_wait_placement";
@@ -178,8 +185,17 @@ static void next_water_frame(void){
     if(at==seq->placement_ms)return;
     for(uint64_t ms=test_ms-15;ms<=test_ms;ms+=5){
         float t=(ms-test_motion.started_ms)*.001f;
-        rate+=.005f/.28f*(10*test_motion.unified.q[U_EQ]/YAW_K_EQ_DEG-rate);
-        float sensed=rate+(water_heading(id) && t>=5 && t<6?12:0);
+        float sensed;
+        if(maneuver){
+            /* Prescribed yaw excursion and return, not a vehicle response model.
+             * Exercise both signs of the post-slew EQ and the braking interval. */
+            uint64_t elapsed=ms-test_motion.started_ms;
+            float sign=water_wrist==WATER_OPEN?1.f:-1.f;
+            sensed=sign*(elapsed>1000 && elapsed<=1800?30.f:elapsed>4600 && elapsed<=5400?-30.f:0);
+        }else{
+            rate+=.005f/.28f*(10*test_motion.unified.q[U_EQ]/YAW_K_EQ_DEG-rate);
+            sensed=rate+(water_heading(id) && t>=5 && t<6?12:0);
+        }
         heading+=sensed*.005f;
         test_nav.attitude_quaternion[0]=cos(heading*MOTION_PI/360);
         test_nav.attitude_quaternion[3]=sin(heading*MOTION_PI/360);
@@ -188,7 +204,8 @@ static void next_water_frame(void){
         unsigned age=(ms-test_motion.started_ms)%period;
         float sampled=(ms-age-test_motion.started_ms)*.001f;
         float dz=(id==WATER_HOLD || direct_hold)?.03f*fmaxf(0,1-fabsf(sampled-6)) : 0;
-        if(tuned)dz=.2f*fmaxf(0,1-fabsf(sampled-3));
+        if(maneuver)dz=.04f*fmaxf(0,1-fabsf(sampled-7));
+        else if(tuned)dz=.2f*fmaxf(0,1-fabsf(sampled-3));
         motion_depth_sample(&test_motion,1+dz,ms-age,age,true);
         assert(!water_advance(&w,r,&test_motion,ms,true,test_nav.attitude_quaternion,test_nav.gyro_rps));
         if(coord)water_coord_commit(&w,r,&test_motion);
@@ -287,6 +304,11 @@ int main(int argc,char **argv){
         if(!strcmp(argv[1],"DIRECT")){direct_hold=true;water_wrist=2;}
         if(!strcmp(argv[1],"COORD1") || !strcmp(argv[1],"COORD2")){
             direct_hold=tuned=coord=true;water_wrist=argv[1][5]-'0';
+        }
+        if(!strcmp(argv[1],"MNV15") || !strcmp(argv[1],"MNV16") || !strcmp(argv[1],"MNV16F")){
+            direct_hold=tuned=maneuver=true;
+            coord=strcmp(argv[1],"MNV15")!=0;
+            water_wrist=!strcmp(argv[1],"MNV16")?WATER_FOLDED:WATER_OPEN;
         }
         if(!strcmp(argv[1],"TASK") || !strcmp(argv[1],"NOLOG")){
             direct_hold=tuned=true;water_wrist=1;no_log=!strcmp(argv[1],"NOLOG");
@@ -532,6 +554,27 @@ int main(int argc,char **argv){
     assert(log_get(&(httpd_req_t){.query="kind=samples&format=DML1&after=2"})==ESP_OK);
     assert(binary_bytes==11*MOTION_ROW_BYTES && strstr(motion_header,",3,8002,13,1,1,11,"));
     puts("PASS DML1 full 8000 rows in 80 pages, wrap and concurrent overwrite");
+    /* Session policy belongs to the task event even when sampling is off. */
+    uint64_t samples_before=s_sample_seq;
+    for(unsigned mode=0;mode<2;mode++){
+        test_ms+=20;test_motion.session_id=UINT32_MAX-1+mode;
+        test_trial.sequence.manual_stop_only=true;
+        test_trial.water=(water_result_t){.id=WATER_DIRECT,.wrist=WATER_OPEN,.session=test_motion.session_id,
+            .plan_id=UINT32_MAX,.weight_mn=150,.task={.enabled=true,.ballast_g=5000,.maneuver=mode!=0}};
+        uint64_t first=s_event_seq;
+        if(!setjmp(logger_exit))logger_task(NULL);
+        assert(s_sample_seq==samples_before);
+        unsigned setups=0;
+        for(uint64_t i=first;i<s_event_seq;i++){
+            const log_event_t *event=&s_events[i%EVENT_CAP];
+            if(strcmp(event->action,"water_setup"))continue;
+            assert(strstr(event->detail,"proof=" WATER_TASK_SHA256 " end=manual"));
+            assert(strstr(event->detail,mode?"maneuver=1 strategy=" WATER_MANEUVER_ID:"maneuver=0"));
+            ++setups;
+        }
+        assert(setups==1);
+    }
+    puts("PASS water_setup logs strategy without changing DML1 or enabling samples");
     free(response);free(s_events);free(s_samples);
 }
 

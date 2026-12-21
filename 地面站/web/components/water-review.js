@@ -74,6 +74,14 @@ export function mountWaterReview(section,names){
       metric('深度 PID',[p.depth_kp,p.depth_ki,p.depth_kd].join(' / '));
       if([15,16].includes(r.trial))metric('航向 PD · 限幅',p.yaw_kp+' / '+p.yaw_kd+' · '+p.yaw_pct+'%');
       if([11,16].includes(r.trial))metric('推进比例',p.forward_pct+'%');
+      if(p.maneuver)metric('机动优先（试验）',p.strategy);
+    }
+    if(r.maneuver){
+      const m=r.maneuver;
+      metric('机动 / 转向 / 制动（帧）',[m.maneuver_frames,m.turn_frames,m.brake_frames].join(' / '));
+      metric('弱效增强（帧）',m.boost_frames);
+      metric('深度优先收回（帧）',m.depth_priority_frames);
+      metric('持续反向降级（帧）',m.reverse_fallback_frames);
     }
     if(r.imu){
       const a=r.imu;
@@ -92,7 +100,7 @@ export function mountWaterReview(section,names){
     }
     if(r.coord){
       const prior=r.wrist===1?'拆腕台架':'历史 8 mm 展腕台架';
-      metric('水动力模型',r.coord.provider==='r66-cfd-first-v1'?'裸鳍 CFD + '+prior+'差量':prior+'先验');
+      metric('水动力模型',r.task?.maneuver?'裸鳍 Z/K/R 形态先验':r.coord.provider==='r66-cfd-first-v1'?'裸鳍 CFD + '+prior+'差量':prior+'先验');
       metric('B 指令半幅范围',r.coord.b_range_deg.map(v=>v.toFixed(2)).join(' 至 ')+'°');
       metric('模型预测水平推力',r.coord.predicted_forward_mn.map(v=>v.toFixed(1)).join(' 至 ')+' mN');
       metric('末段垂向等效残差 RMS',r.coord.tail_z_residual_mn.toFixed(2)+' mN');

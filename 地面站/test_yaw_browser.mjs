@@ -1,18 +1,27 @@
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
+import {readFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {forwardFixture} from './test_forward_fixture.mjs';
+import {onlineFixture} from './test_water_fixture.mjs';
 import {taskProof} from './web/water-review.js';
 const {chromium}=createRequire(import.meta.url)('playwright');
-const url=new URL(process.argv[2]);
+// --mock-pool needs no server. Both assets and API responses are fulfilled in memory.
+const offline=process.argv.includes('--mock-pool');
+const url=new URL(offline?'http://127.0.0.1/':process.argv[2]);
 assert.equal(url.hostname,'127.0.0.1');
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,
-  headless:true,args:['--enable-unsafe-swiftshader','--use-angle=swiftshader']});
+  headless:true,args:['--enable-unsafe-swiftshader','--use-angle=swiftshader',
+    ...(offline?['--disable-background-networking','--disable-sync','--disable-component-update',
+      '--proxy-server=http://127.0.0.1:9','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']:[])]});
 try{
   const name='desktop',width=1440,height=960;
   await checkPool(name,width,height);
-  if(!process.argv.includes('--pool-only')){
+  if(offline){
+    await checkPool('mobile',390,844,true);
+  }else if(!process.argv.includes('--pool-only')){
     const page=await browser.newPage({viewport:{width,height}});
     const errors=[],posts=[];
     let readback={},parameters,delayRead,stops=0;
@@ -532,10 +541,10 @@ try{
   }
 }finally{await browser.close();}
 
-async function checkPool(name,width,height){
-  const page=await browser.newPage({viewport:{width,height}});
+async function checkPool(name,width,height,maneuverOnly=false){
+  const page=await browser.newPage({viewport:{width,height},offline,serviceWorkers:'block'});
   const errors=[],sent=[];
-  let stops=0,readback=null;
+  let stops=0,readback=null,dropManeuver=false;
   const state={link:{connected:true,device_id:'mock',age_ms:1,version:'1.5.0-n8r8'},
     channels:Array.from({length:5},(_,i)=>({current_a:.12*i,valid:true,bus_v:7.9})),
     servo_group:{battery_valid:true,pack_v:7.95,cell1_v:3.93,cell2_v:4.02},
@@ -548,8 +557,18 @@ async function checkPool(name,width,height){
   };
   await page.addInitScript(()=>{window.EventSource=class {constructor(){window.stream=this;}};});
   page.on('pageerror',e=>errors.push(e.message));
+  if(offline)await page.route('**/*',async route=>{
+    const request=route.request(),u=new URL(request.url());
+    if(u.origin!==url.origin||request.method()!=='GET'||
+        !(u.pathname==='/'||/^\/assets\/(?:[\w-]+\/)*[\w-]+\.(?:css|js|ico)$/.test(u.pathname))){
+      errors.push('Unexpected request: '+u.pathname);return route.abort();
+    }
+    const file=u.pathname==='/'?'index.html':u.pathname.slice('/assets/'.length);
+    return route.fulfill({path:fileURLToPath(new URL('./web/'+file,import.meta.url))});
+  });
   await page.route('**/gcs/api/**',async route=>{
     const req=route.request(),path=new URL(req.url()).pathname;
+    if(new URL(req.url()).origin!==url.origin){errors.push('foreign origin');return route.abort();}
     if(path==='/gcs/api/view')return route.fulfill({json:{ok:true}});
     if(path==='/gcs/api/state')return route.fulfill({json:state});
     if(path==='/gcs/api/trial'){
@@ -561,7 +580,7 @@ async function checkPool(name,width,height){
       assert.deepEqual(req.postDataJSON(),{action:'zero',device_id:'mock',boot_id:7});
       return route.fulfill({json:{device_id:'mock',boot_id:7,zeroed:true}});
     }
-    if(path==='/gcs/api/discovery')return route.fulfill({json:{devices:[]}});
+    if(path==='/gcs/api/discovery'&&req.method()==='GET')return route.fulfill({json:{devices:[]}});
     if(path==='/gcs/api/stop'){
       stops++;
       return route.fulfill({json:stops===1?{ok:false,message:'PWM 关断异常'}:{ok:true,pwm_stopped:true,message:'主板已确认全部 PWM 停止'}});
@@ -570,7 +589,8 @@ async function checkPool(name,width,height){
       const p=req.postDataJSON();sent.push(p);
       if(p.action==='water_upload'){
         readback={water_plan:{plan_id:sent.length,id:p.trial_id,wrist:p.wrist,weight_mn:p.weight_mn,
-          w4_extra_um:p.wrist===2?680:0,parameter_revision:p.parameter_revision,prior_session:p.prior_session,task:p.water_task}};
+          w4_extra_um:p.wrist===2?680:0,parameter_revision:p.parameter_revision,prior_session:p.prior_session,task:{...p.water_task}}};
+        if(dropManeuver)delete readback.water_plan.task.maneuver;
       }else{
         assert.equal(p.action,'water_launch');
         assert.equal(p.plan_id,readback.water_plan.plan_id);
@@ -589,6 +609,106 @@ async function checkPool(name,width,height){
   assert.equal(await page.locator('#water-stop,#pool-trial-stop,#sweep-stop,#air-stop').count(),0);
   await page.waitForSelector('#trial-upload:enabled');
   assert.ok(await page.isDisabled('#trial-start'));
+  if(offline){
+    // A 1.5 board can advertise coordination without maneuver support.
+    await push({water_allocator:'r66-coord-v1',parameter_revision:2});
+    const option=page.getByRole('checkbox',{name:'机动优先（试验）'});
+    const downloadJson=async selector=>{
+      const event=page.waitForEvent('download');
+      await page.click(selector);
+      return JSON.parse(readFileSync(await (await event).path(),'utf8'));
+    };
+    const load=async id=>{
+      const path=fileURLToPath(new URL('./examples/water-maneuver-'+id+'.json',import.meta.url));
+      await page.setInputFiles('#package-file',path);
+      await page.waitForFunction(id=>Number(document.querySelector('[name=kind]:checked').value)===id&&
+        document.querySelector('#maneuver').checked&&document.querySelector('#command-status').textContent.includes('已导入'),id);
+      assert.equal(await page.inputValue('#ballast_g'),'30');
+      const pkg=JSON.parse(readFileSync(path,'utf8'));
+      assert.deepEqual(await downloadJson('#export-task'),pkg);
+      return pkg;
+    };
+    assert.ok(await option.isVisible()&&!await option.isChecked()&&await option.isDisabled());
+    for(const id of [15,16]){
+      await load(id);
+      assert.ok(await page.isDisabled('#trial-upload')&&await page.isDisabled('#trial-start'));
+      assert.match(await page.innerText('#maneuver-status'),/未确认/);
+      await option.uncheck();
+      assert.ok(!Object.hasOwn((await downloadJson('#export-task')).water_task,'maneuver'));
+      await page.waitForSelector('#trial-upload:enabled');
+    }
+    assert.equal(sent.length,0);
+    for(const id of [10,11]){
+      await page.locator('[name=kind][value="'+id+'"]+span').click();
+      assert.ok(await page.isHidden('#maneuver'));
+    }
+    for(const id of [15,16]){
+      readback=null;
+      state.link.version='1.6.0-n8r8';
+      await push({boot_id:id,water_allocator:'r66-coord-v1',pool_trial_state:'idle',active:false,pwm_enabled:false,
+        water_maneuver:'r66-maneuver-v1'});
+      await page.locator('[name=kind][value="'+id+'"]+span').click();
+      await page.waitForSelector('#maneuver:enabled');
+      assert.ok(!await option.isChecked());
+      await option.check();await option.uncheck();
+      const pkg=await load(id),before=sent.length;
+      await push({fresh:true});
+      assert.ok(await page.isEnabled('#trial-upload')&&await page.isDisabled('#trial-start'));
+      if(id===16)assert.match(await page.innerText('#plan'),/推进 80%/);
+      else assert.equal(await page.inputValue('#yaw_kp'),'0.085');
+      dropManeuver=true;
+      await page.click('#trial-upload');
+      await page.waitForFunction(()=>document.querySelector('#command-status').textContent.includes('不一致'));
+      assert.ok(await page.isDisabled('#trial-start'));
+      assert.equal(sent.length,before+1);
+      dropManeuver=false;
+      await page.click('#trial-upload');await page.waitForSelector('#trial-start:enabled');
+      await option.uncheck();assert.ok(await page.isDisabled('#trial-start'));
+      await option.check();assert.ok(await page.isDisabled('#trial-start'));
+      await page.click('#trial-upload');await page.waitForSelector('#trial-start:enabled');
+      readback.water_plan.task.yaw_kp=.12;
+      await page.click('#trial-start');
+      await page.waitForFunction(()=>document.querySelector('#command-status').textContent.includes('回读已变化'));
+      assert.equal(sent.length,before+3);
+      await push({fresh:true});
+      await page.click('#trial-upload');await page.waitForSelector('#trial-start:enabled');
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await page.evaluate(()=>scrollTo(0,0));
+      await page.screenshot({path:join(tmpdir(),'maneuver-'+id+'-'+name+'.png'),fullPage:true});
+      const plan=readback.water_plan.plan_id;
+      await page.click('#trial-start');
+      await page.waitForFunction(()=>document.querySelector('#command-status').textContent.includes('已启动'));
+      assert.equal(sent.at(-1).plan_id,plan);
+      assert.deepEqual(sent.slice(before).map(p=>p.action),[...Array(4).fill('water_upload'),'water_launch']);
+      for(const request of sent.slice(before)){
+        assert.equal(request.trial_id,id);assert.equal(request.clearance_sha256,taskProof);
+        assert.deepEqual(request.water_task,pkg.water_task);
+      }
+      await push({pool_trial_state:'running',pool_trial_id:id,water_progress:{wrist:2},pwm_enabled:true,active:true});
+      await page.waitForFunction(()=>document.querySelector('#running-task').textContent.includes('机动优先'));
+      await push({fresh:false});assert.ok(await page.isDisabled('#trial-start'));
+      await push({fresh:true});
+      if(id===15)await page.click('.water-review summary');
+      const log=onlineFixture(id,id===16?80:0);
+      await page.setInputFiles('#wr-log',{name:'offline.jsonl',mimeType:'application/x-ndjson',buffer:Buffer.from(log.jsonl())});
+      await page.waitForFunction(id=>document.querySelector('#wr-session').selectedOptions[0]?.textContent.includes(id===15?'定深锁航':'协同控制'),id);
+      assert.match(await page.innerText('#wr-metrics'),/裸鳍 Z\/K\/R 形态先验/);
+      const [review]=(await downloadJson('#wr-export')).runs;
+      assert.equal(review.trial,id);assert.equal(review.task.model.provider,'r66-zkr-v1');
+      assert.equal(review.maneuver.maneuver_frames,150);
+      assert.ok(Math.abs(review.coord.tail_z_residual_mn-25.921539)<.00001);
+      assert.equal(sent.length,before+5);
+    }
+    assert.deepEqual(errors,[]);assert.equal(stops,0);
+    console.log(name,'offline: old board rejected; maneuver #15/#16 uploads, launch guards and Z/K/R review passed');
+    if(maneuverOnly){await page.close();return;}
+    sent.length=0;readback=null;
+    state.link.version='1.5.0-n8r8';
+    await page.evaluate(()=>localStorage.clear());
+    await push({boot_id:7,parameter_revision:1,pool_trial_id:0,pool_trial_state:'idle',pwm_enabled:false,active:false,
+      water_progress:undefined,water_maneuver:undefined,water_allocator:undefined});
+    await page.reload();await page.waitForSelector('#trial-upload:enabled');
+  }
   const download=page.waitForEvent('download');
   await page.click('#export-task');
   const exported=await download;

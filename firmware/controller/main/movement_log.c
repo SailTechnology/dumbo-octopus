@@ -253,6 +253,7 @@ static void logger_task(void *arg) {
                 if(trial.water.id && trial.water.session==m.session_id)
                     snprintf(envelope,sizeof envelope,"session=%lu water=%u wrist=%u w4_extra_um=%u map=%s prior_mN=%u pressure_hz=%u source=%u ref_hz=%.4g lag=%.4g anchor=%.4g task=%u",
                         (unsigned long)m.session_id,trial.water.id,trial.water.wrist,trial.water.w4_extra_um,
+                        trial.water.task.maneuver?WATER_MANEUVER_ID:
                         trial.water.id==WATER_COORD?WATER_COORD_ID:online?WATER_EFFORT_ID:R66_CFD_ID,trial.water.weight_mn,
                         trial.water_pressure_hz,trial.water.source_session,trial.water.reference_hz,trial.water.lag,trial.water.anchor,
                         trial.water.task.enabled?1u:0u);
@@ -269,9 +270,11 @@ static void logger_task(void *arg) {
                 }
                 movement_log_event("motion_config",detail,0);movement_log_event("motion_mapping",mapping,0);
                 movement_log_event("motion_load",load,0);
-                if(online && trial.water.id==WATER_COORD){
+                if(online && (trial.water.id==WATER_COORD || trial.water.task.maneuver)){
+                    bool maneuver=trial.water.task.maneuver;
                     snprintf(detail,sizeof detail,"session=%lu provider=%s source=%s sz=%.8g ref=%s",
-                        (unsigned long)m.session_id,R66_GAIT_PROVIDER,r66_gait_source(trial.water.wrist),
+                        (unsigned long)m.session_id,maneuver?R66_MNV_PROVIDER:R66_GAIT_PROVIDER,
+                        maneuver?R66_MNV_SOURCE:r66_gait_source(trial.water.wrist),
                         water_coord_scale(r66_plant(trial.water.wrist)),R66_REFERENCE_SHA256);
                     movement_log_event("coord_model",detail,0);
                     snprintf(detail,sizeof detail,"session=%lu data=%s data_sha=%s",
@@ -283,6 +286,11 @@ static void logger_task(void *arg) {
                     snprintf(detail,sizeof detail,"session=%lu geometry=%s motion=%s",
                         (unsigned long)m.session_id,R66_CFD_GEOMETRY_SHA256,R66_CFD_MOTION_SHA256);
                     movement_log_event("coord_assets",detail,0);
+                    if(maneuver){
+                        snprintf(detail,sizeof detail,"session=%lu paired_sha=%s",
+                            (unsigned long)m.session_id,R66_MNV_CFD_SHA);
+                        movement_log_event("maneuver_cfd",detail,0);
+                    }
                 }
                 if(trial.water.session==m.session_id && trial.water.task.enabled){
                     const water_task_t *t=&trial.water.task;
@@ -291,10 +299,11 @@ static void logger_task(void *arg) {
                         t->min_hz,t->start_hz,t->max_hz,t->a_deg,t->b_deg,t->depth_kp,t->depth_ki,
                         t->depth_kd,t->yaw_kp,t->yaw_kd,t->yaw_pct,t->forward_pct);
                     movement_log_event("water_task",detail,0);
-                    snprintf(detail,sizeof detail,"session=%lu plan=%u log=%u ballast_g=%d prior_mN=%u%s%s",
+                    snprintf(detail,sizeof detail,"session=%lu plan=%u log=%u ballast_g=%d prior_mN=%u%s%s maneuver=%u%s",
                         (unsigned long)m.session_id,trial.water.plan_id,t->log_enabled?1u:0u,
                         t->ballast_g,trial.water.weight_mn,online?" proof=" WATER_TASK_SHA256:"",
-                        trial.sequence.manual_stop_only?" end=manual":"");
+                        trial.sequence.manual_stop_only?" end=manual":"",t->maneuver?1u:0u,
+                        t->maneuver?" strategy=" WATER_MANEUVER_ID:"");
                     movement_log_event("water_setup",detail,0);
                 }
                 movement_log_event("motion_envelope",envelope,0);

@@ -93,6 +93,16 @@ class ControlTests(unittest.TestCase):
         client=ControlClient(raw,'fixture00001');client.set_fast_state(dict(boot_id=17,control_revision=1))
         with self.assertRaisesRegex(RuntimeError,'PWM'):client.send_fast('/api/servo',dict(action='stop'))
 
+    def test_verified_water_actions_cannot_retarget_after_boot_or_device_change(self):
+        for fast in (False,True):
+            if fast:
+                self.transport.command_client.set_fast_state(dict(device_id='fixture00001',boot_id=17,control_revision=1))
+            for action in (dict(action='water_upload',water_task={'maneuver':True}),dict(action='water_launch',plan_id=1)):
+                for device,boot in (('other',17),('fixture00001',16)):
+                    with self.assertRaises(BoardSessionChanged):
+                        self.transport(self.url,'/api/motion',dict(action,device_id=device,boot_id=boot),1)
+        self.assertEqual(self.posts,[])
+
     def phase(self):return self.transport.snapshot()['control']['commands'][-1]['phase']
 
     def test_queued_completes_with_one_submission(self):

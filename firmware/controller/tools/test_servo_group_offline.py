@@ -26,11 +26,16 @@ subprocess.run([str(args.cc),'-std=c11','-O2','-Wall','-Wextra','-Werror','-Wno-
 completed = subprocess.run([str(exe)],check=True,env=env,capture_output=True,text=True)
 print(completed.stdout.strip())
 for name in ('test_water_envelope', 'test_water_online', 'test_water_coord',
-             'test_r66_coord_adaptive', 'test_r66_coord_adaptive_loop'):
+             'test_r66_coord_adaptive', 'test_r66_coord_adaptive_loop',
+             'test_maneuver_depth', 'test_r66_maneuver', 'test_r66_maneuver_loop'):
     water=out/(name+'.exe')
     subprocess.run([str(args.cc),'-std=c11','-O2','-Wall','-Wextra','-Werror',
         '-I',str(root/'include'),str(root/'tests'/(name+'.c')),'-lm','-o',str(water)],
         check=True,env=env)
-    subprocess.run([str(water)],check=True,env=env)
+    if name == 'test_r66_maneuver_loop':
+        with (out/'maneuver_loop.csv').open('wb') as csv:
+            subprocess.run([str(water)],check=True,env=env,stdout=csv)
+    else:
+        subprocess.run([str(water)],check=True,env=env)
 (out/'result.json').write_text(json.dumps({'passed':True,'evidence':'host_fault_injection_not_physical_stall',
     'output':completed.stdout},indent=2),encoding='utf-8')

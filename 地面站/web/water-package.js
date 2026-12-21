@@ -1,4 +1,4 @@
-import {waterAmplitude} from './water-review.js';
+import {waterAmplitude,maneuverTrial} from './water-review.js';
 
 export const schema='dumbo-water-task/v3';
 export const fields={
@@ -19,6 +19,11 @@ export function checkPackage(pkg){
   const coord=pkg.trial_id===16;
   const t=pkg.water_task;
   const keys=Object.keys(fields).filter(k=>k!=='weight_mn');
+  if(t && Object.hasOwn(t,'maneuver')){
+    if(typeof t.maneuver!=='boolean'||(t.maneuver&&(legacy||!maneuverTrial(pkg.trial_id))))
+      throw Error('机动优先仅适用于 V3 定深锁航或协同控制，开关须为布尔值');
+    keys.push('maneuver');
+  }
   if(!exact(t,[...keys,'ballast_g','log_enabled']) || typeof t.log_enabled!=='boolean' ||
      !(t.ballast_g===null || (Number.isInteger(t.ballast_g)&&t.ballast_g>=0&&t.ballast_g<=5000)))
     throw Error('任务字段、日志开关或实物配重不正确');
@@ -32,6 +37,11 @@ export function checkPackage(pkg){
   if(t.a_deg>waterAmplitude(pkg.wrist,pkg.trial_id,!legacy) ||
      (pkg.trial_id!==11 && (t.a_deg<30 || t.b_deg<(coord&&t.forward_pct>0?30:40))))
     throw Error('鳍幅超出当前腕态或项目范围');
+  // Older boards enforce an exact key set, even for disabled options.
+  if(t.maneuver===false){
+    const {maneuver,...water_task}=t;
+    return {...pkg,water_task};
+  }
   return pkg;
 }
 

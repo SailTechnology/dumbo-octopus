@@ -47,6 +47,7 @@ static bool decode_water_task(const cJSON *o,water_task_t *t,bool upload)
 #undef DECODE_TASK
     t->log_enabled=true;
     t->ballast_g=-1;
+    t->maneuver=false;
     if(upload){
         uint32_t grams;
         if(!boolean(o,"log_enabled",&t->log_enabled))return false;
@@ -55,8 +56,15 @@ static bool decode_water_task(const cJSON *o,water_task_t *t,bool upload)
             t->ballast_g=(int)grams;
         }
         expected+=2;
+        const cJSON *maneuver=cJSON_GetObjectItemCaseSensitive(o,"maneuver");
+        if(maneuver){
+            if(!cJSON_IsBool(maneuver))return false;
+            t->maneuver=cJSON_IsTrue(maneuver);
+            ++expected;
+        }
     }
     t->enabled=true;
+    /* Every required key was read once; duplicates and unknown keys add to count only. */
     return count==expected && water_task_valid(t);
 }
 
@@ -155,6 +163,8 @@ static bool decode(const char *route,const char *action,const cJSON *o,control_c
         const cJSON *axis=cJSON_GetObjectItemCaseSensitive(o,"confirm_yaw_probe");
         const cJSON *window=cJSON_GetObjectItemCaseSensitive(o,"confirm_probe_window");
         if((axis || window) && strcmp(action,"pool_trial_start"))return false;
+        if((!strcmp(action,"start") || !strcmp(action,"pool_trial_start")) &&
+           cJSON_GetObjectItemCaseSensitive(o,"maneuver"))return false;
         if(!strcmp(action,"start")){
             c->op=CONTROL_MOTION_START;
             return parameter_decode(cJSON_GetObjectItemCaseSensitive(o,"config"),&c->args.parameters.config) &&
@@ -164,6 +174,7 @@ static bool decode(const char *route,const char *action,const cJSON *o,control_c
             const cJSON *item;
             cJSON_ArrayForEach(item,o){
                 const char *k=item->string;
+                if(!k || cJSON_GetObjectItemCaseSensitive(o,k)!=item)return false;
                 if(strcmp(k,"plan_id") && strcmp(k,"parameter_revision") && strcmp(k,"prior_session") &&
                    strcmp(k,"device_id") && strcmp(k,"boot_id") && strcmp(k,"action"))return false;
             }

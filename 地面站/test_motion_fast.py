@@ -89,9 +89,9 @@ class FastMotionTests(unittest.TestCase):
         self.link.command(dict(body,device_id='old',boot_id=1,parameter_revision=1),request_epoch=1)
         self.assertEqual(self.calls[-1][1],dict(body,wrist=2,weight_mn=70,w4_extra_um=680))
 
-    def test_staged_upload_and_explicit_launch(self):
-        from control_catalog import operation
+    def staged_request(self):
         self.app.server.stop_epoch=8
+        self.app.require_live=lambda:self.app.server.monitor.url
         self.state.update(active=False,pwm_enabled=False,pool_trial_state='idle',parameter_revision=4,
                           water_task_version=3,water_task_sha256=WATER_TASK_SHA256,water_direct_id=15,water_protocol='r66_wrist_k4b',
                           water_clearance_sha256=WATER_CLEARANCE,water_max_hz=1.5,water_pressure_hz=10,
@@ -99,9 +99,14 @@ class FastMotionTests(unittest.TestCase):
         task=dict(wait_s=2,run_s=37,min_hz=.8,start_hz=1,max_hz=1.5,a_deg=45,b_deg=40,
                   depth_kp=.68,depth_ki=.13,depth_kd=.95,yaw_kp=.054,yaw_kd=.0233,yaw_pct=80,forward_pct=65,
                   ballast_g=45,log_enabled=False)
-        body=dict(action='water_upload',trial_id=15,wrist=2,weight_mn=70,water_task=task,
-                  device_id='test',boot_id=31,prior_session=2,parameter_revision=4,
-                  confirm_water='r66_wrist_k4b',clearance_sha256=WATER_TASK_SHA256)
+        return dict(action='water_upload',trial_id=15,wrist=2,weight_mn=70,water_task=task,
+                    device_id='test',boot_id=31,prior_session=2,parameter_revision=4,
+                    confirm_water='r66_wrist_k4b',clearance_sha256=WATER_TASK_SHA256)
+
+    def test_staged_upload_and_explicit_launch(self):
+        from control_catalog import operation
+        body=self.staged_request()
+        task=body['water_task']
         self.link.save=lambda _:self.fail('plan must not modify saved calibration')
         for patch in (dict(log_enabled=1),dict(ballast_g=True),dict(ballast_g=-1),dict(unexpected=1),dict(b_deg=42),dict(a_deg=46)):
             with self.assertRaises(ValueError):
@@ -149,6 +154,148 @@ class FastMotionTests(unittest.TestCase):
         self.state['water_plan'].update(id=16,task=hover)
         self.link.command(start,request_epoch=8)
         self.assertEqual(self.calls[-1][1],wire)
+
+    def test_maneuver_is_strict_optional_and_staged_only(self):
+        body=self.staged_request()
+        task=body['water_task']
+        for value in (0,1,None,'true',[],{}):
+            with self.assertRaises(ValueError):
+                self.link.command(dict(body,water_task=dict(task,maneuver=value)))
+        for trial in (10,11):
+            with self.assertRaises(ValueError):
+                self.link.command(dict(body,trial_id=trial,water_task=dict(task,maneuver=True)))
+        with self.assertRaises(ValueError):self.link.command(dict(body,maneuver=True))
+        direct={k:v for k,v in task.items() if k not in ('log_enabled','ballast_g')}
+        with self.assertRaises(ValueError):
+            self.link.command(dict(body,action='pool_trial_start',water_task=dict(direct,a_deg=32,maneuver=True)))
+        self.assertFalse(self.calls)
+
+        off=dict(body,water_task=dict(task,maneuver=False))
+        self.link.command(off)
+        self.assertEqual([p for _,p in self.calls],[None,dict(body,w4_extra_um=680)])
+        self.assertIs(off['water_task']['maneuver'],False)
+        self.state.update(water_battery_ready=True,depth_sensor_valid=True,
+                          water_plan=dict(id=15,plan_id=7,wrist=2,weight_mn=70,w4_extra_um=680,task=task),
+                          water=dict(task=off['water_task']))
+        self.link.command(dict(off,action='water_launch',plan_id=7))
+        self.assertNotIn('water_task',self.calls[-1][1])
+        self.state['water_plan']['task']=off['water_task']
+        data=self.link.trial_readback()
+        for name in ('water','water_plan'):
+            self.assertNotIn('maneuver',data[name]['task'])
+
+    def maneuver_fixture(self):
+        body=self.staged_request()
+        body['water_task']['maneuver']=True
+        self.state.update(water_maneuver='r66-maneuver-v1',water_allocator='r66-coord-v1',
+                          water_battery_ready=True,depth_sensor_valid=True)
+        self.next_plan=dict(plan_id=9,id=15,wrist=2,weight_mn=70,w4_extra_um=680,prior_session=2,
+                            parameter_revision=4,task=dict(body['water_task'],yaw_kd=.023299999535))
+        io=self.app.transport
+        def upload(url,path,payload=None,timeout=3):
+            result=io(url,path,payload,timeout)
+            if payload and payload['action']=='water_upload':
+                self.state['water_plan']=copy.deepcopy(self.next_plan)
+            return result
+        self.app.transport=upload
+        return body
+
+    def test_maneuver_upload_readback_then_launch_only_verified_plan(self):
+        body=self.maneuver_fixture()
+        for number,(trial,forward,wrist) in enumerate(((15,65,2),(16,0,1),(16,65,2)),9):
+            with self.subTest(trial=trial,forward=forward):
+                self.calls.clear()
+                body.update(trial_id=trial,wrist=wrist)
+                body['water_task'].update(forward_pct=forward,b_deg=30 if trial==16 and forward else 40)
+                self.next_plan.update(id=trial,plan_id=number,wrist=wrist,w4_extra_um=680 if wrist==2 else 0,
+                                      task=dict(body['water_task'],yaw_kd=.023299999535))
+                self.link.command(body,request_epoch=8)
+                wire=dict(body,w4_extra_um=680) if wrist==2 else body
+                self.assertEqual([p for _,p in self.calls],[None,wire,None])
+                data=self.link.trial_readback()
+                self.assertEqual(data['water_maneuver'],'r66-maneuver-v1')
+                self.assertEqual(data['water_allocator'],'r66-coord-v1')
+                self.assertIs(data['water_plan']['task']['maneuver'],True)
+                launch=dict(body,action='water_launch',plan_id=number)
+                self.link.command(launch,request_epoch=8)
+                self.assertEqual([p for _,p in self.calls[-2:]],[None,dict(action='water_launch',
+                    device_id='test',boot_id=31,parameter_revision=4,prior_session=2,plan_id=number)])
+                with self.assertRaises(RuntimeError):self.link.command(launch)
+                self.assertEqual(sum(p is not None for _,p in self.calls),2)
+
+    def test_maneuver_requires_fresh_capability_and_same_session(self):
+        body=self.maneuver_fixture()
+        body['trial_id']=self.next_plan['id']=16
+        launch=dict(body,action='water_launch',plan_id=9)
+        for command in (body,launch):
+            if command is launch:
+                self.link.command(body)
+                self.calls.clear()
+            for key,value in [('water_maneuver',None),('water_maneuver','r66-maneuver-v2'),
+                              ('water_allocator','old'),('water_task_sha256','wrong'),('water_task_version',2),
+                              ('device_id','other'),('boot_id',32),('session_id',3),('parameter_revision',5)]:
+                with self.subTest(key=key,action=command['action']):
+                    before=self.state.pop(key)
+                    if value is not None:self.state[key]=value
+                    with self.assertRaises(RuntimeError):self.link.command(command)
+                    self.state[key]=before
+            self.assertFalse(any(p for _,p in self.calls))
+
+    def test_maneuver_rejects_unchanged_or_mismatched_upload_readback(self):
+        body=self.maneuver_fixture()
+        good=self.next_plan
+        task=good['task']
+        old={k:v for k,v in task.items() if k!='maneuver'}
+        for bad in (None,dict(good,plan_id=True),dict(good,plan_id=0),dict(good,prior_session=3),
+                    dict(good,parameter_revision=5),dict(good,weight_mn=80),dict(good,task=old),
+                    *(dict(good,task=dict(task,**patch)) for patch in (dict(maneuver=False),dict(maneuver=1),
+                        dict(run_s=38),dict(log_enabled=0),dict(extra=1)))):
+            self.state.pop('water_plan',None)
+            self.next_plan=bad
+            self.calls.clear()
+            with self.assertRaises(RuntimeError):self.link.command(body)
+            self.assertEqual([p for _,p in self.calls],[None,dict(body,w4_extra_um=680),None])
+        self.state['water_plan']=self.next_plan=good
+        with self.assertRaises(RuntimeError):self.link.command(body)
+        with self.assertRaises(RuntimeError):self.link.command(dict(body,action='water_launch',plan_id=9))
+        self.assertFalse(any(p and p['action']=='water_launch' for _,p in self.calls))
+
+    def test_maneuver_launch_rejects_replaced_plan_even_if_request_also_changed(self):
+        body=self.maneuver_fixture()
+        self.link.command(body)
+        launch=dict(body,action='water_launch',plan_id=9)
+        task=body['water_task']
+        old={k:v for k,v in task.items() if k!='maneuver'}
+        for replacement in (old,dict(task,maneuver=False),dict(task,depth_kp=.9)):
+            self.state['water_plan']['task']=replacement
+            with self.assertRaises(RuntimeError):self.link.command(launch)
+            with self.assertRaises(RuntimeError):self.link.command(dict(launch,water_task=replacement))
+        self.state['water_plan'].update(task=task,plan_id=10)
+        with self.assertRaises(RuntimeError):self.link.command(dict(launch,plan_id=10))
+        self.state['water_plan'].update(task=old,plan_id=8)
+        with self.assertRaises(RuntimeError):self.link.command(dict(launch,water_task=old,plan_id=8))
+        self.assertEqual(sum(p is not None for _,p in self.calls),1)
+
+    def test_maneuver_upload_interrupted_by_stop_or_capability_loss(self):
+        body=self.maneuver_fixture()
+        io=self.app.transport
+        def interrupt(url,path,payload=None,timeout=3):
+            result=io(url,path,payload,timeout)
+            if payload and payload['action']=='water_upload':
+                if self.app.server.stop_epoch==8:
+                    with self.assertRaises(RuntimeError):self.link.command(body)
+                    self.app.server.stop_epoch+=1
+                    self.link.command(dict(action='stop'))
+                else:
+                    self.state.pop('water_maneuver')
+            return result
+        self.app.transport=interrupt
+        with self.assertRaisesRegex(RuntimeError,'停止'):self.link.command(body,request_epoch=8)
+        self.next_plan['plan_id']=10
+        with self.assertRaisesRegex(RuntimeError,'机动能力'):self.link.command(body,request_epoch=9)
+        self.state['water_maneuver']='r66-maneuver-v1'
+        with self.assertRaises(RuntimeError):self.link.command(dict(body,action='water_launch',plan_id=10))
+        self.assertEqual([p['action'] for _,p in self.calls if p],['water_upload','stop','water_upload'])
 
     def test_one_click_tasks_no_identification_or_nvs(self):
         task=dict(wait_s=20,run_s=60,min_hz=.8,start_hz=1,max_hz=1.5,a_deg=33.75,b_deg=40,

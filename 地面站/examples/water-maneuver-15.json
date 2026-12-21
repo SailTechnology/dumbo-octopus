@@ -1,0 +1,25 @@
+{
+  "schema": "dumbo-water-task/v3",
+  "trial_id": 15,
+  "wrist": 2,
+  "weight_mn": 70,
+  "water_task": {
+    "maneuver": true,
+    "wait_s": 20,
+    "run_s": 60,
+    "log_enabled": true,
+    "ballast_g": 30,
+    "min_hz": 0.8,
+    "start_hz": 1.00,
+    "max_hz": 1.50,
+    "a_deg": 45,
+    "b_deg": 40,
+    "depth_kp": 0.68,
+    "depth_ki": 0.13,
+    "depth_kd": 0.95,
+    "yaw_kp": 0.085,
+    "yaw_kd": 0.0233,
+    "yaw_pct": 100,
+    "forward_pct": 100
+  }
+}

@@ -3,6 +3,8 @@
 #include <stdint.h>
 #include <math.h>
 
+#define WATER_MANEUVER_ID "r66-maneuver-v1"
+
 /* One immutable RAM snapshot per run. Angles are requested half-strokes,
  * before differential yaw. Hard geometric and electrical limits stay local. */
 #define WATER_TASK_FIELDS(X) \
@@ -19,6 +21,7 @@ typedef struct {
 #define TASK_FIELD(k,lo,hi) float k;
     WATER_TASK_FIELDS(TASK_FIELD)
 #undef TASK_FIELD
+    bool maneuver; /* Optional, off unless explicitly requested for #15 or #16. */
 } water_task_t;
 
 typedef struct {

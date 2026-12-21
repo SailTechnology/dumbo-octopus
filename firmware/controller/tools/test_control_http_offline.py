@@ -9,7 +9,7 @@ p.add_argument('--cc',type=Path,required=True)
 p.add_argument('--output',type=Path,required=True)
 p.add_argument('--cjson',type=Path,required=True)
 a=p.parse_args();root=Path(__file__).resolve().parents[1];out=a.output.resolve();stubs=out/'sdk'
-for name in ('esp_err.h','esp_http_server.h','driver/gpio.h','driver/ledc.h','esp_log.h','esp_timer.h','esp_sleep.h',
+for name in ('esp_err.h','esp_http_server.h','driver/gpio.h','driver/ledc.h','esp_log.h','esp_timer.h','esp_sleep.h','nvs.h',
              'freertos/FreeRTOS.h','freertos/semphr.h','freertos/task.h','mbedtls/sha256.h'):
     file=stubs/name;file.parent.mkdir(parents=True,exist_ok=True);file.write_text('/* Host declarations supplied by harness. */\n')
 env=dict(os.environ);env['PATH']=str(a.cc.parent)+os.pathsep+env.get('PATH','')

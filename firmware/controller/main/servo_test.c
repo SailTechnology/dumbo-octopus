@@ -852,7 +852,7 @@ esp_err_t servo_water_launch(uint32_t plan_id,uint32_t revision,uint32_t session
 esp_err_t servo_water_task_start(unsigned id,unsigned wrist,unsigned weight_mn,unsigned w4_extra_um,
                                  uint32_t revision,uint32_t session,const water_task_t *task)
 {
-    if(id==WATER_COORD)return ESP_ERR_INVALID_ARG;
+    if(id==WATER_COORD || (task && task->maneuver))return ESP_ERR_INVALID_ARG;
     return water_start_checked(id,wrist,weight_mn,w4_extra_um,revision,session,task,0);
 }
 

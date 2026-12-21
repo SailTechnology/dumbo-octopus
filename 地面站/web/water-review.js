@@ -17,6 +17,13 @@ const withYawGuard=[...withRecovery,support,yawGuard];
 const waterTrials=[10,11,12,13,14,15,16];
 const headingTrial=trial=>trial===13||trial===15||trial===16;
 export const coordMap='r66-coord-v1';
+export const maneuverId='r66-maneuver-v1';
+const maneuverProvider='r66-zkr-v1',maneuverSource='bare_zkr_shape';
+const pairedSha='f79804d470859a323b80af253c48483efabef12671f6be07748f63c410d1624f';
+const maneuverEq=6;
+export const maneuverTrial=id=>id===15||id===16;
+export const maneuverFlags={maneuver:1<<25,turn:1<<26,brake:1<<27,boost:1<<28,depth_priority:1<<29,reverse_fallback:1<<30};
+const maneuverMask=Object.values(maneuverFlags).reduce((mask,bit)=>mask|bit,0);
 export const forwardTrial=run=>run?.trial===11||(run?.trial===16&&run.task?.forward_pct>0);
 // Historical 1.2 fixed preset; 1.4 reports a control scale and no fitted gain.
 const fixedGain=7.4*.75*1.9222938;
@@ -55,31 +62,52 @@ const scalar=a=>Array.isArray(a)&&a.length===1?a[0]:null;
 function event(run,action){
   const matches=run.events.filter(e=>e.action===action);
   check(matches.length===1&&matches[0].result===0,'事件缺失或冲突：'+action);
+  if(['motion_envelope','water_setup','water_task','coord_model','coord_data','coord_reference','coord_assets','maneuver_cfd'].includes(action)){
+    // readExport maps pairs to an object, so check the original text for shadowed values.
+    const pairs=matches[0].detail.split(' ').filter(Boolean).map(k=>k.split('='));
+    check(pairs.every(p=>p.length===2&&p[0]&&p[1])&&new Set(pairs.map(p=>p[0])).size===pairs.length,
+      '事件字段重复或格式不符：'+action);
+  }
   return matches[0].fields;
 }
 
+const taskMap=task=>task?.maneuver?maneuverId:task?.model?coordMap:task?.online?effort:prior;
+
 function taskSettings(run,envelope,trial,wrist,version){
-  const events=run.events.filter(e=>e.action==='water_task');
-  if(trial!==16&&!events.length&&[undefined,'0'].includes(envelope.task))return null;
   const coord=trial===16;
-  const online=coord?envelope.map===coordMap:envelope.map===effort;
+  const setup=run.events.some(e=>e.action==='water_setup')?event(run,'water_setup'):null;
+  const maneuver=setup?.maneuver==='1';
+  check(maneuver?maneuverTrial(trial)&&setup.strategy===maneuverId&&envelope.map===maneuverId:
+    [undefined,'0'].includes(setup?.maneuver)&&setup?.strategy===undefined&&envelope.map!==maneuverId&&
+      !run.events.some(e=>e.action==='maneuver_cfd'),
+    '机动标记、策略或任务类型不符');
+  const online=maneuver||envelope.map===(coord?coordMap:effort);
+  if(!maneuver&&!coord)check(!run.events.some(e=>e.action==='coord_model'),'任务与模型来源不符');
+  if(!maneuver&&!coord&&[undefined,'0'].includes(envelope.task)&&!run.events.some(e=>e.action==='water_task'))return null;
   let model;
-  if(coord){
+  if(coord||maneuver){
     model=event(run,'coord_model');
     const valid='协同模型来源、数据集或腕态不符';
     check(online&&model.ref===archive.model_reference_sha256&&inRange(Number(model.sz),.01,10),valid);
-    if(model.provider===cfdProvider){
+    if(maneuver||model.provider===cfdProvider){
       const data=event(run,'coord_data'),ref=event(run,'coord_reference'),assets=event(run,'coord_assets');
-      check(model.source===cfdSource&&data.data===cfdData&&data.data_sha===cfdDataSha&&
+      check((maneuver?model.provider===maneuverProvider&&model.source===maneuverSource:model.source===cfdSource)&&
+        data.data===cfdData&&data.data_sha===cfdDataSha&&
         ref.cfd_ref===cfdReference&&ref.cfd_ref_sha===cfdReferenceSha&&
         assets.geometry===cfdGeometrySha&&assets.motion===cfdMotionSha,valid);
-      model={...model,...data,...ref,...assets};
+      model={...model,data:data.data,data_sha:data.data_sha,cfd_ref:ref.cfd_ref,cfd_ref_sha:ref.cfd_ref_sha,
+        geometry:assets.geometry,motion:assets.motion};
+      if(maneuver){
+        const paired=event(run,'maneuver_cfd');
+        check(Object.keys(paired).length===2&&paired.session===String(run.id)&&paired.paired_sha===pairedSha,
+          '机动配对 CFD 会话或哈希不符');
+        model.paired_sha=paired.paired_sha;
+      }
     }else check(model.provider==='r66-bench-prior-v1'&&model.source===(wrist===1?'bare':'open8mm')&&
       !run.events.some(e=>['coord_data','coord_reference','coord_assets'].includes(e.action)),valid);
   }
-  const setup=run.events.find(e=>e.action==='water_setup')?.fields;
   if(online||setup?.proof!==undefined){
-    check(online&&event(run,'water_setup').proof===taskProof&&Number(setup.plan)>0&&
+    check(online&&setup?.proof===taskProof&&Number(setup.plan)>0&&
       event(run,'motion_load').adapt==='1','在线任务包络、配平模式或任务号不符');
   }
   check(version===protocol&&envelope.task==='1'&&[10,11,15,16].includes(trial)&&
@@ -99,34 +127,57 @@ function taskSettings(run,envelope,trial,wrist,version){
     depth_kp>0&&depth_kp<=3&&depth_ki<=1&&depth_kd<=4&&yaw_kp<=.2&&yaw_kd<=.15&&
     (![15,16].includes(trial)||yaw_kp>0)&&inRange(yaw_pct,1,100)&&
     (inRange(forward_pct,1,100)||(coord&&forward_pct===0)),'任务参数越界');
-  return {online,...(coord?{model}:{}),min_hz,start_hz,max_hz,a_deg,b_deg,depth_kp,depth_ki,depth_kd,yaw_kp,yaw_kd,yaw_pct,forward_pct,wait_ms,run_s};
+  return {online,...(model?{model}:{}),...(maneuver?{maneuver,strategy:maneuverId}:{}),
+    min_hz,start_hz,max_hz,a_deg,b_deg,depth_kp,depth_ki,depth_kd,yaw_kp,yaw_kd,yaw_pct,forward_pct,wait_ms,run_s};
 }
 
-function checkCoordFrame(r,t,limit){
-  const [hz,w,br,dw,ar,eq,rb,fb,a,ap,b,da]=r.gait_parameters,e=.0001;
-  check(near(hz,r.frequency_hz)&&inRange(hz,t.min_hz-e,t.max_hz+e)&&inRange(ap,-45-e,-15+e)&&
-    Math.abs(w)<=.30+e&&Math.max(Math.abs(ar),Math.abs(br))<=.06+e&&Math.abs(rb)<=4+e&&
-    Math.abs(fb)<=3+e&&Math.abs(da)<=2+e&&inRange(b,30-e,t.b_deg+e),'协同步态超出本轮参数域');
+function checkStroke(q,t,limit){
+  const [hz,w,br,dw,ar,eq,rb,fb,a,,b,da]=q,e=.0001;
   for(const side of [-1,1]){
     const amp=a+side*da,base=1+Math.abs(w-side*dw);
     check(inRange(amp,30-e,t.a_deg+e)&&Math.abs(eq+side*rb)+amp<=limit+e&&
       Math.abs(fb)+b<=40+e,'逐侧整拍包络越界');
     check(2*Math.PI*hz*Math.max(amp*(base+2*Math.abs(ar)),b*(base+2*Math.abs(br)))<=450.01,'整拍指令角速度越界');
   }
-  if(t.forward_pct===0)check(rb===0&&fb===0&&da===0&&b===40&&near(a,Math.min(t.a_deg,limit-Math.abs(eq))),
+}
+
+function checkCoordFrame(r,t,limit){
+  const [hz,w,br,,ar,eq,rb,fb,a,ap,b,da]=r.gait_parameters,e=.0001;
+  check(near(hz,r.frequency_hz)&&inRange(hz,t.min_hz-e,t.max_hz+e)&&inRange(ap,-45-e,-15+e)&&
+    Math.abs(w)<=.30+e&&Math.max(Math.abs(ar),Math.abs(br))<=.06+e&&Math.abs(rb)<=4+e&&
+    Math.abs(fb)<=3+e&&Math.abs(da)<=2+e&&inRange(b,30-e,t.b_deg+e),'协同步态超出本轮参数域');
+  checkStroke(r.gait_parameters,t,limit);
+  if(t.forward_pct===0)check(rb===0&&fb===0&&da===0&&b===40&&
+    (t.maneuver||near(a,Math.min(t.a_deg,limit-Math.abs(eq)))),
     '零推进协同悬停族不符');
+}
+
+function checkAllocation(r,t,trial){
   const p=r.predicted_wrench,g=r.target_wrench,d=r.allocation_residual;
   check([[p,6],[g,5],[d,5],[r.rpy_deg,3],[r.adaptive_parameters,5]].every(([v,n])=>
     Array.isArray(v)&&v.length===n&&v.every(Number.isFinite))&&inRange(r.adaptive_parameters[3],.79999,1.20001)&&
     Number.isInteger(r.allocation_evaluations)&&inRange(r.allocation_evaluations,1,47)&&
     (r.allocation_flags&16385)===16385,'协同模型、求解次数或先验标记无效');
+  const eq=r.gait_parameters[5];
+  if(t.maneuver){
+    check(near(r.yaw_channel_command,g[3],.00001)&&Math.abs(g[3])<=t.yaw_pct/100+.00001,
+      '机动航向指令与目标或限幅不符');
+    if(trial===15||t.forward_pct===0)check(r.forward_request_n===0&&r.forward_fraction===0,'无推进任务携带推进请求');
+  }
+  // Body-frame force is a model prior; only its upward projection receives the effort scale.
   const roll=r.rpy_deg[0]*Math.PI/180,pitch=r.rpy_deg[1]*Math.PI/180;
   const yz=p[1]*Math.sin(roll)+p[2]*Math.cos(roll);
   const y=[p[3],p[4],Number(t.model.sz)*(-p[0]*Math.sin(pitch)+yz*Math.cos(pitch)),
-    eq/3.75,p[0]*Math.cos(pitch)+yz*Math.sin(pitch)];
-  check(inRange(r.forward_fraction,0,1)&&r.forward_request_n>=0&&
+    eq/(t.maneuver?maneuverEq:3.75),p[0]*Math.cos(pitch)+yz*Math.sin(pitch)];
+  check(inRange(r.forward_fraction,0,1)&&Number.isFinite(r.forward_request_n)&&r.forward_request_n>=0&&
     near(g[4],r.forward_request_n*r.forward_fraction,.00001)&&
     y.every((v,i)=>near(g[i]-v,d[i],.00002)),'协同目标、预测与残差不一致');
+}
+
+const unit=x=>Math.min(1,Math.max(0,x));
+function maneuverDw(hz,w,eq){
+  const boost=unit((Math.abs(eq)-3.75)/2.25)*unit((hz-1.25)*4)*.06;
+  return -.02*eq-Math.sign(eq)*Math.max(0,boost-Math.abs(w));
 }
 
 function checkEnvelope(rows,run,trial,wrist,version,task){
@@ -151,13 +202,26 @@ function checkEnvelope(rows,run,trial,wrist,version,task){
       continue;
     }
     const hz=r.frequency_hz,warp=trial!==11?0:-.2+(wrist===1?.14*Math.min(1,Math.max(0,(hz-1.3)/.2)):0);
-    const amplitude=task?.online?Math.min(task.a_deg,limit-Math.abs(q[5])):task?.a_deg??waterAmplitude(wrist,trial);
-    if(trial===16)checkCoordFrame(r,task,limit);
-    else check(inRange(hz,(task?.min_hz??.8)-.00001,(task?.max_hz??1.5)+.00001)&&near(q[0],hz)&&
-      near(q[1],warp*(task?.forward_pct??100)/100)&&near(q[8],amplitude)&&
-      q[9]===-30&&near(q[10],task?.b_deg??40)&&[2,4,6,7,11].every(j=>q[j]===0),'拍频或步态超出本次指令域');
-    const maxEq=[12,13,15,16].includes(trial)?3.75*(task?.yaw_pct??100)/100+.00001:0;
-    check(near(q[3],-.02*q[5],.00001)&&Math.abs(q[5])<=maxEq,'EQ 与 DW 组合不符');
+    const maneuver=task?.maneuver===true;
+    check(maneuver?(r.allocation_flags&maneuverFlags.maneuver)!==0:!(r.allocation_flags&maneuverMask),
+      '机动分配标记与任务不一致');
+    const maxEq=[12,13,15,16].includes(trial)?(maneuver?maneuverEq:3.75)*(task?.yaw_pct??100)/100+.00001:0;
+    const dw=maneuver?maneuverDw(q[0],q[1],q[5]):-.02*q[5];
+    check(near(q[3],dw,1e-5)&&Math.abs(q[5])<=maxEq,'EQ 与 DW 组合不符');
+    if(maneuver){
+      const cruise=trial===16&&task.forward_pct>0;
+      check(q[9]===-30&&[2,4,6,7,11].every(j=>q[j]===0)&&
+        (cruise?inRange(q[1],-.30001,0):q[1]===0&&q[10]===40),'机动步态不属于 Z/K/R 族');
+    }
+    if(trial===16||maneuver){
+      checkCoordFrame(r,task,limit);
+      checkAllocation(r,task,trial);
+    }else{
+      const amplitude=task?.online?Math.min(task.a_deg,limit-Math.abs(q[5])):task?.a_deg??waterAmplitude(wrist,trial);
+      check(inRange(hz,(task?.min_hz??.8)-.00001,(task?.max_hz??1.5)+.00001)&&near(q[0],hz)&&
+        near(q[1],warp*(task?.forward_pct??100)/100)&&near(q[8],amplitude)&&
+        q[9]===-30&&near(q[10],task?.b_deg??40)&&[2,4,6,7,11].every(j=>q[j]===0),'拍频或步态超出本次指令域');
+    }
     const course=trial===11||trial===15||(trial===13&&withYawGuard.includes(version))?30:60;
     const normal=[10,11,15,16].includes(trial);
     const valid=(v,limit)=>normal?Number.isFinite(scalar(v)):inRange(scalar(v),-limit,limit);
@@ -401,7 +465,7 @@ function rejectedTrace(run,first,version){
     const start=run.events.find(e=>e.action==='state'&&e.fields.reason==='pool_trial_running');
     if(first!==run.samples[0]||!start||!near(first.uptime_ms,start.uptime_ms,40)||
        Number(envelope.wrist)!==first.water_wrist||Number(envelope.water)!==first.water_id||
-       envelope.map!==(task?.model?coordMap:task?.online?effort:prior)||Number(config.rev)!==first.revision||Number(config.fmax)!==(task?.max_hz??1.5)||
+       envelope.map!==taskMap(task)||Number(config.rev)!==first.revision||Number(config.fmax)!==(task?.max_hz??1.5)||
        !waterTrials.includes(first.water_id)||!wrists[first.water_wrist])return null;
     extraBound(envelope,first.water_wrist,version);
     return depthTrace(checkEnvelope(run.samples,run,first.water_id,first.water_wrist,version,task),task);
@@ -455,7 +519,7 @@ function analyze(run,poolTrials,version,confirmedStops){
   const task=taskSettings(run,envelope,trial,wrist,version);
   const pressureHz=[...withYawGuard,trim].includes(version)?Number(envelope.pressure_hz):null;
   if(pressureHz!==null)check([10,20,50].includes(pressureHz),'压力档位不符');
-  check(Number(envelope.water)===trial&&Number(envelope.wrist)===wrist&&envelope.map===(task?.model?coordMap:task?.online?effort:prior)&&
+  check(Number(envelope.water)===trial&&Number(envelope.wrist)===wrist&&envelope.map===taskMap(task)&&
     Number.isInteger(weight)&&inRange(weight,task?20:60,task?150:95)&&Number(config.rev)===revision&&Number(config.fmax)===(task?.max_hz??1.5),
     '动作包络、先验或参数事件不符');
   const {start,center,stop,manual,reason,endEvent}=waterTimes(run,poolTrials,trial,task);
@@ -489,10 +553,12 @@ function analyze(run,poolTrials,version,confirmedStops){
     if(task?.online){
       const a=rows.map(r=>r.gait_parameters[8]);
       out.online={proof:setup.proof,a_range_deg:[Math.min(...a),Math.max(...a)],
-        balance_hz:trial===16?null:Math.sqrt(Math.max(0,weight+out.tail_trim_mn)/70)};
+        balance_hz:task.model?null:Math.sqrt(Math.max(0,weight+out.tail_trim_mn)/70)};
     }
   }
   if(withYawGuard.includes(version))out.support=supportTrace(rows,tail,out,version);
+  if(task?.maneuver)out.maneuver=Object.fromEntries(Object.entries(maneuverFlags).map(([name,bit])=>
+    [name+'_frames',rows.filter(r=>r.allocation_flags&bit).length]));
   const cycles=trial===14?6:version===legacy?8:10;
   if(trial===12||trial===14){
     if(withRecovery.includes(version))check(event(run,'probe_window').baseline_mask==='0','基线记录缺失或异常');
@@ -501,7 +567,7 @@ function analyze(run,poolTrials,version,confirmedStops){
   if(trial===12){
     checkExcitation(rows,start,center,run.id%2?-1:1,cycles);
   }
-  if(trial===16){
+  if(task?.model){
     const range=xs=>[Math.min(...xs),Math.max(...xs)];
     out.coord={source:task.model.source,provider:task.model.provider,peak_evaluations:Math.max(...rows.map(r=>r.allocation_evaluations)),
       b_range_deg:range(rows.map(r=>r.gait_parameters[10])),
@@ -649,7 +715,7 @@ export function readWaterLog(text){
     if(!first && setup?.log==='0'){
       const env=event(run,'motion_envelope');
       const trial=Number(env.water),wrist=Number(env.wrist);
-      const task=run.events.some(e=>e.action==='water_task')?taskSettings(run,env,trial,wrist,h.water_protocol):null;
+      const task=taskSettings(run,env,trial,wrist,h.water_protocol);
       report.runs.push({session:run.id,trial,wrist,task,frames:0,log_enabled:false,
         plan_id:Number(setup.plan),ballast_g:setup.ballast_g==='-1'?null:Number(setup.ballast_g),
         weight_mn:Number(setup.prior_mN),stop_reason:run.events.find(e=>e.action==='state'&&e.fields.pwm==='0')?.fields.reason});

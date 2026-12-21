@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {readWaterLog,reviewWindow,noteEvidence,verdict,probeReason,clearance,worldAcceleration,waterWarning} from './web/water-review.js';
-import {archive} from './web/fin-mapping.js';
+import {readWaterLog,reviewWindow,noteEvidence,verdict,probeReason,worldAcceleration,waterWarning} from './web/water-review.js';
+import {directFixture,onlineFixture} from './test_water_fixture.mjs';
 import {stopReason} from './web/components/water.js';
 import {checkPackage,matchesTask} from './web/water-package.js';
 
@@ -47,6 +47,33 @@ test('coordinated V3 accepts a full B hover or bounded cruise, not old single-st
   }
 });
 
+test('maneuver examples round-trip; false is omitted and true requires V3 #15 or #16',()=>{
+  for(const id of [15,16]){
+    const pkg=checkPackage(JSON.parse(readFileSync(new URL('./examples/water-maneuver-'+id+'.json',import.meta.url))));
+    const t=pkg.water_task;
+    assert.deepEqual([pkg.trial_id,pkg.wrist,pkg.weight_mn,t.maneuver,t.ballast_g,t.min_hz,t.start_hz,t.max_hz,t.a_deg,t.b_deg],
+      [id,2,70,true,30,.8,1,1.5,45,40]);
+    assert.equal(id===15?t.yaw_kp:t.forward_pct,id===15?.085:80);
+    const board={id,wrist:2,weight_mn:70,w4_extra_um:680,task:t};
+    assert.ok(matchesTask(board,pkg));
+    const off=checkPackage({...pkg,water_task:{...t,maneuver:false}});
+    assert.ok(!Object.hasOwn(off.water_task,'maneuver'));
+    assert.ok(matchesTask({...board,task:off.water_task},off));
+    assert.ok(!matchesTask({...board,task:off.water_task},pkg));
+    assert.ok(!matchesTask(board,off));
+    for(const maneuver of [false,1,0,'true',null]){
+      const task={...t,maneuver};
+      assert.ok(!matchesTask({...board,task},pkg));
+      if(maneuver!==false)assert.throws(()=>checkPackage({...pkg,water_task:task}),/机动/);
+    }
+    for(const trial_id of [10,11])assert.throws(()=>checkPackage({...pkg,trial_id,water_task:{...t,a_deg:30}}),/机动/);
+    assert.throws(()=>checkPackage({...pkg,water_task:{...t,extra:true}}));
+    const old={...pkg,schema:'dumbo-water-task/v2',trial_id:15,water_task:{...off.water_task,a_deg:33.75}};
+    assert.equal(checkPackage(old),old);
+    assert.throws(()=>checkPackage({...old,water_task:{...old.water_task,maneuver:true}}),/机动/);
+  }
+});
+
 test('historical stop records remain readable',()=>{
   assert.match(stopReason({pool_trial_reason:'water_tilt',reason:'idle'}),/20°.*water_tilt/);
   assert.match(stopReason({reason:'water_pitch'}),/^俯仰达到 20°.*water_pitch/);
@@ -55,37 +82,146 @@ test('historical stop records remain readable',()=>{
   assert.match(stopReason({reason:'idle'}),/未取得/);
 });
 
-// Standalone synthetic first session, with no previous K probe or anchor.
-function directFixture(wrist){
-  const map='r66-cfd-1213-4b3dc31a986b',gain=10.66873;
-  const header={...archive,type:'header',kind:'dumbo_board_movement_log',schema:1,device_id:'test',
-    boot_id:9,sample_first:1,sample_end:3000,sample_hz:50,yaw_controller_id:'heading-recheck-20261218',
-    pwm_semantics:'commanded_pulse_us_not_measured_angle',water_protocol:'r66_wrist_k4b',
-    water_clearance_sha256:clearance,water_lift_prior:map};
-  const events=[];
-  const emit=(action,detail,uptime_ms=20000)=>events.push({type:'event',action,detail,uptime_ms,result:0});
-  emit('motion_load','session=1 adapt=0');
-  emit('motion_config','session=1 rev=2 fmax=1.5');
-  emit('motion_mapping','session=1 ch=1/0/4/3 dir=-1/-1/-1/-1 span=1000/1000/1000/1000 center=1500/1500/0/1500/1500 flap=120');
-  emit('motion_envelope','session=1 water=15 wrist='+wrist+' w4_extra_um='+(wrist===2?680:0)+
-    ' map='+map+' prior_mN=70 pressure_hz=50 source=0 ref_hz=0 lag=0.4 anchor=0');
-  for(const [state,t,reason] of [[2,20000,'pool_trial_running'],[6,80000,'motion_centering'],[3,82300,'motion_complete']]){
-    emit('pool_trial','trial=15 state='+state+' depth_control=1',t);
-    emit('state','session=1 pwm='+Number(state!==3)+' motion='+Number(state===2)+' reason='+reason,t);
+test('maneuver #15 and #16 validate full stroke, signed yaw, speed and Z/K/R allocation',()=>{
+  for(const [id,forward] of [[15,0],[16,0],[16,80]]){
+    const {read,mutate,events}=onlineFixture(id,forward);
+    const r=read();
+    assert.equal(r.error,undefined);
+    assert.equal(r.task.maneuver,true);assert.equal(r.task.strategy,'r66-maneuver-v1');
+    assert.equal(r.coord.provider,'r66-zkr-v1');assert.equal(r.coord.source,'bare_zkr_shape');
+    assert.equal(r.online.balance_hz,null);
+    assert.ok(Math.abs(r.coord.tail_z_residual_mn-25.921539)<.00001);
+    assert.ok(Math.abs(r.coord.predicted_forward_mn[0]-44.30127)<.00001);
+    assert.equal(r.manual_stop,true);
+    assert.deepEqual(r.maneuver,{maneuver_frames:150,turn_frames:1,brake_frames:1,boost_frames:1,depth_priority_frames:1,reverse_fallback_frames:1});
+    assert.equal(mutate(f=>{
+      f.gait_parameters[5]*=-1;f.gait_parameters[3]*=-1;
+      f.yaw_channel_command=f.target_wrench[3]=-.6;f.allocation_residual[3]=.2;
+    }).error,undefined);
+    assert.match(mutate(f=>{f.allocation_flags&=~(1<<25);}).error,/机动/);
+    assert.match(mutate(f=>{f.gait_parameters[3]=-.144;}).error,/EQ/);
+    assert.match(mutate(f=>{f.gait_parameters[5]=4.81;f.gait_parameters[3]=-.02*4.81;}).error,/EQ/);
+    assert.match(mutate(f=>{f.yaw_channel_command=.8;}).error,/航向指令/);
+    assert.match(mutate(f=>{f.allocation_residual[3]=.6-4.8/3.75;}).error,/残差/);
+    assert.match(mutate(f=>{f.allocation_residual[2]=.07-.06;}).error,/残差/);
+    assert.match(mutate(f=>{f.allocation_residual[2]=.07-.03673205;}).error,/残差/);
+    assert.match(mutate(f=>{f.allocation_residual[4]+=.01;}).error,/残差/);
+    assert.match(mutate(f=>{f.rpy_deg[0]*=-1;}).error,/残差/);
+    assert.match(mutate(f=>{f.allocation_evaluations=48;}).error,/求解次数/);
+    assert.match(mutate(f=>{f.allocation_flags&=~16384;}).error,/先验/);
+    for(const amp of [29.9,41.21])assert.match(mutate(f=>{f.gait_parameters[8]=amp;}).error,/逐侧/);
+    // At 42 degrees, 1.5 Hz and EQ=4.8 the new K slope fits unless cruise warp is added.
+    const folded=onlineFixture(id,forward,true,1);
+    assert.equal(folded.mutate(f=>{f.gait_parameters[8]=42;}).error,undefined);
+    const fast=folded.mutate(f=>{
+      f.frequency_hz=f.gait_parameters[0]=1.5;f.gait_parameters[8]=42;
+      f.gait_parameters[3]=forward?-.096:-.124;
+    });
+    if(forward)assert.match(fast.error,/角速度/);else assert.equal(fast.error,undefined);
+    if(id===16){
+      assert.equal(!!mutate(f=>{f.gait_parameters[10]=35;}).error,!forward);
+    }else{
+      for(const [k,v] of [[1,.01],[9,-31],[10,39],[4,.01],[6,1],[11,1]])
+        assert.match(mutate(f=>{f.gait_parameters[k]=v;}).error,/步态/);
+    }
+    const task=events.find(e=>e.action==='water_task');
+    task.detail=task.detail.replace('/80 fwd','/100 fwd');
+    for(const sign of [-1,1]){
+      assert.equal(mutate(f=>{
+        f.gait_parameters[5]=6*sign;f.gait_parameters[3]=-.12*sign;
+        f.yaw_channel_command=f.target_wrench[3]=sign;f.allocation_residual[3]=0;
+      }).error,undefined);
+    }
+    assert.match(mutate(f=>{f.gait_parameters[5]=6.01;f.gait_parameters[3]=-.1202;}).error,/EQ/);
   }
-  const frames=Array.from({length:3000},(_,i)=>{
-    const t=20*i+10,eq=t>=4000&&t<5000?1:0;
-    return {type:'sample',seq:i+1,uptime_ms:20000+t,session:1,revision:2,control_ticks:t/5,
-      water_id:15,water_wrist:wrist,water_anchor_dps:0,water_updates:0,water_gain_dps:gain,
-      controller_id:3,bench_force_frame:true,identification_mode:0,flags:103,allocation_flags:0,
-      pwm_us:[1500,1500,null,1500,1500],frequency_hz:1,ramp:[Math.min(1,t/750)],
-      gait_parameters:[1,0,0,-.02*eq,0,eq,0,0,wrist===2?33.75:43.75,-30,40,0],
-      depth_sample_age_ms:[0],depth_target_m:[.2],depth_m:[.2],depth_integral_force_n:[.005],
-      depth_error_m:[0],depth_rate_mps:[0],yaw_error_deg:[eq*8],rpy_deg:[0,0,-eq*8],
-      ...(t>750?{yaw_response_dps:gain,yaw_bias_dps:0,yaw_trim_updates:0,yaw_autotrim:false,yaw_lost:false}:{})};
-  });
-  return {header,events,frames};
-}
+});
+
+test('paired CFD DW uses both ramps and subtracts common warp before applying the EQ sign',()=>{
+  for(const id of [15,16]){
+    const {events,mutate}=onlineFixture(id,id===16?80:0);
+    const task=events.find(e=>e.action==='water_task');
+    task.detail=task.detail.replace('/80 fwd','/100 fwd');
+    const sample=(hz,eq,w,dw)=>mutate(f=>{
+      const q=f.gait_parameters;
+      q[0]=f.frequency_hz=hz;q[1]=w;q[3]=dw;q[5]=eq;
+      f.allocation_residual[3]=f.target_wrench[3]-eq/6;
+    });
+    const cases=[
+      [1.5,0,0,0],[1.5,3.75,0,-.075],[1.25,6,0,-.12],[1.1,6,0,-.12],
+      [1.375,4.875,0,-.1125],[1.5,6,0,-.18]
+    ];
+    if(id===16)cases.push([1.375,4.875,-.01,-.1025],[1.375,4.875,-.015,-.0975],
+      [1.375,4.875,-.03,-.0975],[1.5,6,-.025,-.155],[1.5,6,-.06,-.12]);
+    for(const [hz,eq,w,dw] of cases)for(const sign of [-1,1]){
+      assert.equal(sample(hz,eq*sign,w,dw*sign).error,undefined,[id,hz,eq*sign,w].join('/'));
+    }
+    assert.equal(sample(1.5,6,0,-.18+9e-6).error,undefined);
+    assert.match(sample(1.5,6,0,-.18+11e-6).error,/EQ 与 DW/);
+    assert.match(sample(1.5,6,0,-.12).error,/EQ 与 DW/);
+    assert.match(sample(1.25,-6,0,.18).error,/EQ 与 DW/);
+    if(id===16)assert.match(sample(1.5,6,-.025,-.18).error,/EQ 与 DW/);
+  }
+});
+
+test('both maneuver trials require a unique Z/K/R model and matching CFD provenance',()=>{
+  for(const id of [15,16]){
+    const {read,events}=onlineFixture(id);
+    const sha='f79804d470859a323b80af253c48483efabef12671f6be07748f63c410d1624f';
+    assert.equal(read().task.model.paired_sha,sha);
+    for(const action of ['coord_model','coord_data','coord_reference','coord_assets','maneuver_cfd']){
+      const index=events.findIndex(e=>e.action===action);
+      const [e]=events.splice(index,1);
+      assert.match(read().error,/事件缺失/);
+      events.splice(index,0,e,e);
+      assert.match(read().error,/冲突/);
+      events.splice(index,1);
+    }
+    const paired=events.find(e=>e.action==='maneuver_cfd'),savedDetail=paired.detail;
+    paired.result=-1;assert.match(read().error,/事件缺失或冲突/);paired.result=0;
+    for(const detail of ['session=2 paired_sha='+sha,'session=1','session=1 paired_sha='+sha.slice(0,-1)+'0',
+      'session=1 paired_sha='+sha.toUpperCase(),savedDetail+' paired_sha='+sha,savedDetail+' other=1']){
+      paired.detail=detail;assert.ok(read().error,detail);
+    }
+    paired.detail=savedDetail;
+    const old=onlineFixture(id,0,false);
+    assert.equal(old.read().task.model?.paired_sha,undefined);
+    old.events.push(paired);assert.match(old.read().error,/机动/);
+    for(const [action,from,to] of [
+      ['motion_envelope','map=r66-maneuver-v1','map=r66-effort-v1'],
+      ['motion_envelope','map=r66-maneuver-v1','map=r66-coord-v1'],
+      ['coord_model','r66-zkr-v1','r66-cfd-first-v1'],['coord_model','bare_zkr_shape','cfd_bare_plus_delta'],
+      ['coord_model','r66-zkr-v1','r66-zkr-v1=other'],
+      ['coord_model','r66-zkr-v1','old provider=r66-zkr-v1'],
+      ['coord_model','sz=1.2','sz=1'],['coord_model','ref=','ref=bad'],
+      ['coord_data','data_sha=','data_sha=bad'],['coord_reference','cfd_ref_sha=','cfd_ref_sha=bad'],
+      ['coord_assets','geometry=','geometry=bad'],['coord_assets','motion=','motion=bad']
+    ]){
+      const event=events.find(e=>e.action===action),saved=event.detail;
+      event.detail=saved.replace(from,to);
+      assert.ok(read().error,from);event.detail=saved;
+    }
+  }
+});
+
+test('neither partial, conflicting nor duplicated strategy tags unlock maneuver; legacy bounds stay exact',()=>{
+  for(const id of [15,16]){
+    const {read,events}=onlineFixture(id);
+    const setup=events.find(e=>e.action==='water_setup');
+    const base=setup.detail.split(' maneuver=')[0];
+    for(const tags of ['', 'maneuver=1','strategy=r66-maneuver-v1','maneuver=1 strategy=other',
+      'maneuver=0 strategy=r66-maneuver-v1','maneuver=0 maneuver=1 strategy=r66-maneuver-v1',
+      'maneuver=1 strategy=wrong strategy=r66-maneuver-v1']){
+      setup.detail=base+' '+tags;assert.match(read().error,/机动|重复/);
+    }
+    const old=onlineFixture(id,0,false);
+    assert.equal(old.read().error,undefined);
+    old.events.find(e=>e.action==='water_setup').detail+=' maneuver=0';
+    assert.equal(old.read().error,undefined);
+    assert.match(old.mutate(f=>{f.gait_parameters[8]=38;}).error,/步态|悬停/);
+    assert.match(old.mutate(f=>{f.gait_parameters[3]=-.09;}).error,/EQ/);
+    assert.match(old.mutate(f=>{f.allocation_flags|=1<<25;}).error,/机动/);
+  }
+});
 
 test('fixed 60 s heading is independent of paired heading and rejects interrupted or adaptive logs',()=>{
   for(const wrist of [1,2]){

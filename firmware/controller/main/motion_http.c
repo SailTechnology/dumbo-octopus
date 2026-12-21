@@ -35,6 +35,7 @@ static void report_task(cJSON *parent,const water_task_t *t)
     cJSON_AddBoolToObject(task,"log_enabled",t->log_enabled);
     if(t->ballast_g<0)cJSON_AddNullToObject(task,"ballast_g");
     else cJSON_AddNumberToObject(task,"ballast_g",t->ballast_g);
+    if(t->maneuver)cJSON_AddBoolToObject(task,"maneuver",true);
 }
 
 static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const control_receipt_t *receipt)
@@ -103,6 +104,7 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON_AddStringToObject(o,"water_protocol",WATER_PROTOCOL);
     cJSON_AddNumberToObject(o,"water_direct_id",WATER_DIRECT);
     cJSON_AddStringToObject(o,"water_allocator",WATER_COORD_ID);
+    cJSON_AddStringToObject(o,"water_maneuver",WATER_MANEUVER_ID);
     cJSON_AddNumberToObject(o,"water_task_version",3);
     cJSON_AddStringToObject(o,"water_task_sha256",WATER_TASK_SHA256);
     const water_plan_t *plan=&trial.pending;
@@ -360,7 +362,6 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON_AddNumberToObject(o,"phase_rad",s.phase_rad);
     cJSON_AddNumberToObject(o,"current_frequency_hz",s.current_frequency_hz);
     cJSON_AddNumberToObject(o,"target_frequency_hz",s.config.frequency_hz);
-    cJSON_AddNumberToObject(o,"ramp",s.ramp);
     cJSON_AddItemToObject(o,"config",config_json(&s.config));
     cJSON_AddNumberToObject(o,"parameter_schema",1);
     cJSON_AddNumberToObject(o,"parameter_revision",s.parameter_revision);

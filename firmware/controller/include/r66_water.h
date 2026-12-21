@@ -43,6 +43,8 @@ typedef struct {
     unsigned count;
     float phase, filtered, sum, rotation, duration, heading;
     bool open, dirty, locked, support_low;
+    bool maneuver_turn;
+    float maneuver_floor, maneuver_forward;
     unsigned sinking;
     int correction;
     unsigned unresponsive;
@@ -71,6 +73,7 @@ static inline bool water_task_allowed(const water_task_t *t,unsigned id,unsigned
     const r66_plant_t *p=r66_plant(wrist);
     if(!water_trial(id) || !t || !water_task_valid(t) || !p || extra_um!=p->extra_um ||
        weight_mn<20 || weight_mn>150)return false;
+    if(t->maneuver && id!=WATER_DIRECT && id!=WATER_COORD)return false;
     if(id==WATER_COORD)
         return t->yaw_kp>0 && t->a_deg>=30 && t->b_deg>=30 &&
             (t->forward_pct>=1 || (t->forward_pct==0 && t->b_deg==40));
@@ -168,7 +171,13 @@ static inline float water_seconds(unsigned id)
 
 #include "r66_identification.h"
 #include "r66_feedback.h"
+#include "r66_maneuver_model.h"
+
+static inline float water_eq_unit(const water_task_t *t)
+{ return t->maneuver?WATER_M_EQ:YAW_K_EQ_DEG; }
+
 #include "r66_coord.h"
+#include "r66_maneuver.h"
 
 /* R66-specific strict envelope. Use the common sensor transforms, trajectory
  * and installed PWM calibration; reject rather than clip any output. */
@@ -185,6 +194,7 @@ static inline const char *water_advance_context(water_work_t *w,water_result_t *
     const water_task_t *t=&r->task;
     bool tuned=t->enabled,online=tuned && r->plan_id;
     bool coord=r->id==WATER_COORD;
+    if(t->maneuver && (!online || (r->id!=WATER_DIRECT && !coord)))return "water_task";
     if(coord && !online)return "water_task";
     bool expanded=online && r->id!=WATER_FORWARD;
     if(tuned && (!water_task_allowed(t,r->id,r->wrist,r->weight_mn,r->w4_extra_um) ||
@@ -195,7 +205,7 @@ static inline const char *water_advance_context(water_work_t *w,water_result_t *
     float min_hz=tuned?t->min_hz:.8f,max_hz=tuned?t->max_hz:YAW_K_MAX_HZ;
     float forward_scale=tuned?t->forward_pct*.01f:1;
     if(!amplitude || r->wrist!=w->wrist)return "water_wrist";
-    if(view && !coord)return "water_task";
+    if(view && (!coord || t->maneuver))return "water_task";
     if(coord && s->initialized && (!w->plant || w->combined!=(view!=NULL) ||
        (!view && w->plant->wrist!=w->wrist)))return "water_wrist";
     if(r->w4_extra_um!=w->w4_extra_um)return "water_clearance";
@@ -230,7 +240,7 @@ static inline const char *water_advance_context(water_work_t *w,water_result_t *
         s->q[U_W]=forward?forward_scale*water_warp(r->wrist,b->hz_goal):0;
         s->q[U_A]=amplitude;s->q[U_AP]=-30;s->q[U_B]=flap;
     }
-    if(coord){
+    if(coord || t->maneuver){
         const r66_plant_t *p=r66_plant(view?view->endpoint:w->wrist);
         bool moving=view && view->transient;
         if(!w->plant || w->plant->prior!=p->prior || moving!=w->transient){
@@ -257,16 +267,19 @@ static inline const char *water_advance_context(water_work_t *w,water_result_t *
     if(b->next<=0){
         b->next+=.1f;
         s->flags=0;
-        b->demand=YAW_K_DRIVE*water_yaw_demand(r,m,w->locked);
+        b->demand=YAW_K_DRIVE*(t->maneuver?water_maneuver_demand(w,r,m):
+                               water_yaw_demand(r,m,w->locked));
         water_depth_demand(w,r,m,min_hz,max_hz);
-        if(coord && !water_coord_allocate(w,t,m))return "water_allocator";
+        if(t->maneuver){
+            if(!water_maneuver_allocate(w,r,m))return "water_allocator";
+        }else if(coord && !water_coord_allocate(w,t,m))return "water_allocator";
         ++s->allocations;
     }
     if(w->gyro_clip_ms)s->flags|=U_IMU_HELD;
     else s->flags&=~U_IMU_HELD;
     if(tuned && (amplitude!=water_amplitude(r->wrist,r->id) || flap!=40 ||
        (forward && t->forward_pct!=100)))s->flags|=U_MODEL_EXTRAPOLATED;
-    if(coord){
+    if(coord || t->maneuver){
         if(!water_coord_slew(w,t,m,dt))return "water_allocator";
     }else{
         b->drive+=unified_clip(b->demand-b->drive,-2.5f*dt,2.5f*dt);
@@ -293,7 +306,7 @@ static inline const char *water_advance_context(water_work_t *w,water_result_t *
         float scale=c->pwm_half_span_us[i]/(i%2?c->flap_total_deg*.5f:90.f);
         float logical=s->ramp*s->angles_deg[i]*scale;
         float step=scale*460*dt;
-        if(coord)step=floorf(step);
+        if(coord || t->maneuver)step=floorf(step);
         if(trial && isfinite(logical) && fabsf(logical-m->logical_us[i])>step){
             logical=m->logical_us[i]+copysignf(step,logical-m->logical_us[i]);
             s->flags|=U_PWM_CLIPPED;
@@ -302,19 +315,27 @@ static inline const char *water_advance_context(water_work_t *w,water_result_t *
         if(!motion_range(pulse,c->min_us[ch],c->max_us[ch]) ||
            fabsf(logical)>c->pwm_half_span_us[i] ||
            fabsf(logical-m->logical_us[i])>step+.0001f)return "water_pwm_limit";
-        float previous_us=coord?roundf(m->output_us[ch]):0;
+        float previous_us=(coord || t->maneuver)?roundf(m->output_us[ch]):0;
         pulses[ch]=(uint16_t)lroundf(pulse);
-        if(coord && fabsf((float)pulses[ch]-previous_us)>step)return "water_pwm_limit";
+        if((coord || t->maneuver) && fabsf((float)pulses[ch]-previous_us)>step)return "water_pwm_limit";
         m->logical_us[i]=logical;m->output_us[ch]=pulse;
     }
     if(!water_pulses_within(limit,c,pulses))return "water_clearance";
+    if(t->maneuver)water_maneuver_beat(w,m,rate,dt,s->phase<previous_phase);
+    if((coord || t->maneuver) && !water_coord_observe(w,r,m))return "water_allocator";
     if(coord){
-        if(!water_coord_observe(w,r,m))return "water_allocator";
         w->beat_end=s->phase<previous_phase;
     }else{
+        if(t->maneuver){
+            w->online.beat.bad_depth|=w->maneuver_turn || w->maneuver_floor>b->hz_goal ||
+                (s->flags&(U_FORCE_LIMITED|U_ALLOCATION_HELD));
+            w->online.beat.bad_yaw|=w->maneuver_turn || s->yaw_cycle.lost;
+        }
         if(online)water_online_step(&w->online,b,r,m,dt,rate,s->phase<previous_phase);
-        s->wrench[2]=online?water_effort(s->q[U_F]):.001f*water_lift_mn(forward,s->q[U_F],b->drive);
-        s->residual[2]=s->target[2]-s->wrench[2];
+        if(!t->maneuver){
+            s->wrench[2]=online?water_effort(s->q[U_F]):.001f*water_lift_mn(forward,s->q[U_F],b->drive);
+            s->residual[2]=s->target[2]-s->wrench[2];
+        }
     }
     m->saturated=(s->flags&(U_FORCE_LIMITED|U_YAW_RESIDUAL|U_PWM_CLIPPED))!=0;
     m->current_frequency_hz=s->q[U_F];m->phase_rad=s->phase;m->ramp=s->ramp;
