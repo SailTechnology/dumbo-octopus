@@ -1,0 +1,20 @@
+{
+  "schema": "a55_session_annotation_v1",
+  "run_id": "c2bb4660db294ab0a0025ddd88b88fae",
+  "session_id": "A55_WRIST_7MM_20261211",
+  "display_name": "A55 距离腕部上表面 8 mm 版本",
+  "label": "距离腕部上表面8mm版本",
+  "geometry_label": {
+    "measurement_reference": "wrist_upper_surface",
+    "distance_mm": 8,
+    "source": "用户于2026-12-11实验结束后明确指定",
+    "classification": "user_reported"
+  },
+  "sealed_batch_setup": {
+    "wrist_state": "wrist_attached",
+    "wrist_spacer_mm": 7,
+    "fixture_support_id": "H6",
+    "body": "fixed_inverted"
+  },
+  "note": "外层数据版本按距离腕部上表面8 mm标注；批次封装中的 wrist_spacer_mm=7 保持原值，二者不是同一几何量，不修改原始记录或哈希。"
+}

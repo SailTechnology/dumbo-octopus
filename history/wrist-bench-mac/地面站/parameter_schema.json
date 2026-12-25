@@ -1,0 +1,643 @@
+{
+  "schema_version": 1,
+  "parameters": [
+    {
+      "key": "stabilize",
+      "label": "启用控制器",
+      "default": false,
+      "group": "控制",
+      "unit": "",
+      "live": false,
+      "min": 0,
+      "max": 1,
+      "type": "bool",
+      "hidden": false
+    },
+    {
+      "key": "autonomous",
+      "label": "兼容模式",
+      "default": false,
+      "group": "控制",
+      "unit": "",
+      "live": false,
+      "min": 0,
+      "max": 1,
+      "type": "bool",
+      "hidden": true
+    },
+    {
+      "key": "inertial_assist",
+      "label": "惯性辅助（实验）",
+      "default": false,
+      "group": "控制",
+      "unit": "",
+      "live": false,
+      "min": 0,
+      "max": 1,
+      "type": "bool",
+      "hidden": false
+    },
+    {
+      "key": "frequency_hz",
+      "label": "拍动频率",
+      "default": 0.5,
+      "group": "动作",
+      "unit": "Hz",
+      "live": true,
+      "min": 1e-06,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "amplitude_us",
+      "label": "共同拍幅",
+      "default": 20,
+      "group": "动作",
+      "unit": "μs",
+      "live": true,
+      "min": -3e+38,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "twist_us",
+      "label": "转盘幅值",
+      "default": 10,
+      "group": "动作",
+      "unit": "μs",
+      "live": true,
+      "min": -3e+38,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "bias_us",
+      "label": "推进偏置",
+      "default": 0,
+      "group": "动作",
+      "unit": "μs",
+      "live": true,
+      "min": -3e+38,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "yaw_rate_dps",
+      "label": "偏航目标角速度",
+      "default": 0,
+      "group": "动作",
+      "unit": "°/s",
+      "live": true,
+      "min": -3e+38,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "kp_roll",
+      "label": "kp_roll",
+      "default": 0.8,
+      "group": "传统 PD",
+      "unit": "",
+      "live": true,
+      "min": -3e+38,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "kd_roll",
+      "label": "kd_roll",
+      "default": 0.25,
+      "group": "传统 PD",
+      "unit": "",
+      "live": true,
+      "min": -3e+38,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "kp_pitch",
+      "label": "kp_pitch",
+      "default": 0.8,
+      "group": "传统 PD",
+      "unit": "",
+      "live": true,
+      "min": -3e+38,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "kd_pitch",
+      "label": "kd_pitch",
+      "default": 0.25,
+      "group": "传统 PD",
+      "unit": "",
+      "live": true,
+      "min": -3e+38,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "kp_yaw",
+      "label": "kp_yaw",
+      "default": 0.8,
+      "group": "传统 PD",
+      "unit": "",
+      "live": true,
+      "min": -3e+38,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "kd_yaw",
+      "label": "kd_yaw",
+      "default": 0.25,
+      "group": "传统 PD",
+      "unit": "",
+      "live": true,
+      "min": -3e+38,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "kz_position",
+      "label": "kz_position",
+      "default": 5,
+      "group": "惯性辅助",
+      "unit": "",
+      "live": true,
+      "min": -3e+38,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "kz_velocity",
+      "label": "kz_velocity",
+      "default": 10,
+      "group": "惯性辅助",
+      "unit": "",
+      "live": true,
+      "min": -3e+38,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "kz_accel",
+      "label": "kz_accel",
+      "default": 10,
+      "group": "惯性辅助",
+      "unit": "",
+      "live": true,
+      "min": -3e+38,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "target_roll_deg",
+      "label": "目标横滚",
+      "default": 0,
+      "group": "控制",
+      "unit": "°",
+      "live": true,
+      "min": -3e+38,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "target_pitch_deg",
+      "label": "目标俯仰",
+      "default": 0,
+      "group": "控制",
+      "unit": "°",
+      "live": true,
+      "min": -3e+38,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "frequency_slew_hz_s",
+      "label": "frequency_slew_hz_s",
+      "default": 0,
+      "group": "兼容",
+      "unit": "",
+      "live": false,
+      "min": -3e+38,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": true
+    },
+    {
+      "key": "slew_us_s",
+      "label": "slew_us_s",
+      "default": 0,
+      "group": "兼容",
+      "unit": "",
+      "live": false,
+      "min": -3e+38,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": true
+    },
+    {
+      "key": "ramp_s",
+      "label": "ramp_s",
+      "default": 0,
+      "group": "兼容",
+      "unit": "",
+      "live": false,
+      "min": -3e+38,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": true
+    },
+    {
+      "key": "duration_s",
+      "label": "duration_s",
+      "default": 0,
+      "group": "兼容",
+      "unit": "",
+      "live": false,
+      "min": -3e+38,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": true
+    },
+    {
+      "key": "channel",
+      "label": "A1/B1/A2/B2 通道",
+      "default": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "group": "输出映射",
+      "unit": "S",
+      "live": false,
+      "min": 0,
+      "max": 4,
+      "type": "uint8_t",
+      "hidden": false
+    },
+    {
+      "key": "direction",
+      "label": "A1/B1/A2/B2 方向",
+      "default": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "group": "输出映射",
+      "unit": "",
+      "live": false,
+      "min": -1,
+      "max": 1,
+      "type": "int8_t",
+      "hidden": false
+    },
+    {
+      "key": "center_us",
+      "label": "S0～S4 PWM 中位",
+      "default": [
+        1500,
+        1500,
+        1500,
+        1500,
+        1500
+      ],
+      "group": "舵机输出",
+      "unit": "μs",
+      "live": false,
+      "min": 0,
+      "max": 4096,
+      "type": "uint16_t",
+      "hidden": false
+    },
+    {
+      "key": "controller_id",
+      "label": "控制算法",
+      "default": 0,
+      "group": "控制",
+      "unit": "",
+      "live": false,
+      "min": 0,
+      "max": 2,
+      "type": "uint8_t",
+      "hidden": false,
+      "choices": {
+        "0": "传统姿态 PD",
+        "1": "角速度 PID",
+        "2": "姿态外环 + 角速度 PID"
+      }
+    },
+    {
+      "key": "waveform_id",
+      "label": "动作发生器",
+      "default": 0,
+      "group": "动作",
+      "unit": "",
+      "live": false,
+      "min": 0,
+      "max": 1,
+      "type": "uint8_t",
+      "hidden": false,
+      "choices": {
+        "0": "双正弦（原驱动）",
+        "1": "可调快慢行程三角波"
+      }
+    },
+    {
+      "key": "stroke_fraction",
+      "label": "正向行程占周期比例",
+      "default": 0.5,
+      "group": "动作",
+      "unit": "",
+      "live": true,
+      "min": 0.01,
+      "max": 0.99,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "phase_deg",
+      "label": "A1/B1/A2/B2 相位偏置",
+      "default": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "group": "动作",
+      "unit": "°",
+      "live": true,
+      "min": -3e+38,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "logical_gain",
+      "label": "A1/B1/A2/B2 幅值倍率",
+      "default": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "group": "动作",
+      "unit": "",
+      "live": true,
+      "min": -3e+38,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "trim_us",
+      "label": "S0～S4 整体行程偏移",
+      "default": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "group": "舵机输出",
+      "unit": "μs",
+      "live": false,
+      "min": -4096,
+      "max": 4096,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "min_us",
+      "label": "S0～S4 输出下限",
+      "default": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "group": "舵机输出",
+      "unit": "μs",
+      "live": false,
+      "min": 0,
+      "max": 4096,
+      "type": "uint16_t",
+      "hidden": false
+    },
+    {
+      "key": "max_us",
+      "label": "S0～S4 输出上限",
+      "default": [
+        4096,
+        4096,
+        4096,
+        4096,
+        4096
+      ],
+      "group": "舵机输出",
+      "unit": "μs",
+      "live": false,
+      "min": 0,
+      "max": 4096,
+      "type": "uint16_t",
+      "hidden": false
+    },
+    {
+      "key": "angle_p",
+      "label": "姿态外环 P",
+      "default": [
+        4,
+        4,
+        2
+      ],
+      "group": "级联 PID",
+      "unit": "1/s",
+      "live": true,
+      "min": 0,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "rate_target_dps",
+      "label": "横滚/俯仰/偏航角速度目标",
+      "default": [
+        0,
+        0,
+        0
+      ],
+      "group": "级联 PID",
+      "unit": "°/s",
+      "live": true,
+      "min": -3e+38,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "rate_p",
+      "label": "角速度 P",
+      "default": [
+        0.25,
+        0.25,
+        0.25
+      ],
+      "group": "级联 PID",
+      "unit": "μs/(°/s)",
+      "live": true,
+      "min": 0,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "rate_i",
+      "label": "角速度 I",
+      "default": [
+        0,
+        0,
+        0
+      ],
+      "group": "级联 PID",
+      "unit": "μs/°",
+      "live": true,
+      "min": 0,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "rate_d",
+      "label": "角速度 D",
+      "default": [
+        0,
+        0,
+        0
+      ],
+      "group": "级联 PID",
+      "unit": "μs/(°/s²)",
+      "live": true,
+      "min": 0,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "rate_ff",
+      "label": "角速度前馈",
+      "default": [
+        0,
+        0,
+        0
+      ],
+      "group": "级联 PID",
+      "unit": "μs/(°/s)",
+      "live": true,
+      "min": 0,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "rate_imax",
+      "label": "积分项限幅",
+      "default": [
+        100,
+        100,
+        100
+      ],
+      "group": "级联 PID",
+      "unit": "μs",
+      "live": true,
+      "min": 0,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "rate_limit_dps",
+      "label": "角速度目标限幅",
+      "default": 180,
+      "group": "级联 PID",
+      "unit": "°/s",
+      "live": true,
+      "min": 0.001,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "control_limit_us",
+      "label": "控制修正限幅",
+      "default": 300,
+      "group": "级联 PID",
+      "unit": "μs",
+      "live": true,
+      "min": 0.001,
+      "max": 4096,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "d_filter_hz",
+      "label": "D 项低通截止频率",
+      "default": 20,
+      "group": "级联 PID",
+      "unit": "Hz",
+      "live": true,
+      "min": 0.001,
+      "max": 3e+38,
+      "type": "float",
+      "hidden": false
+    },
+    {
+      "key": "pwm_half_span_us",
+      "label": "Roll/Flap 正负对称 PWM 半行程",
+      "default": [
+        1000,
+        1000,
+        1000,
+        1000
+      ],
+      "group": "输出映射",
+      "unit": "μs",
+      "live": false,
+      "min": 1,
+      "max": 2048,
+      "type": "uint16_t",
+      "hidden": false
+    },
+    {
+      "key": "flap_total_deg",
+      "label": "Flap 总角行程（左右共用）",
+      "default": 120,
+      "group": "输出映射",
+      "unit": "°",
+      "live": false,
+      "min": 1,
+      "max": 360,
+      "type": "float",
+      "hidden": false
+    }
+  ]
+}

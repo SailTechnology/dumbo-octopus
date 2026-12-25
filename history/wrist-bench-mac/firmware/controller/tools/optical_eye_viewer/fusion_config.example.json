@@ -1,0 +1,131 @@
+{
+  "schema_version": 1,
+  "provenance": "unconfigured",
+  "description": "未标定模板；null外参/灯位/初态必须实测填写，名义空气方向不得用作正式融合。",
+  "fusion": {
+    "mode": "moving_beacons",
+    "attitude_mode": "imu_relative",
+    "max_bearing_residual_rad": 0.3490658503988659,
+    "calibration_id": null,
+    "gravity_world_mps2": [
+      0,
+      0,
+      -9.80665
+    ],
+    "eyes": {
+      "eye0": {
+        "calibrated": false,
+        "p_world_m": null,
+        "q_world_eye_wxyz": null
+      },
+      "eye1": {
+        "calibrated": false,
+        "p_world_m": null,
+        "q_world_eye_wxyz": null
+      }
+    },
+    "beacons": {
+      "beacon1": {
+        "position_body_m": null
+      },
+      "beacon2": {
+        "position_body_m": null
+      }
+    },
+    "noise": {
+      "accel_noise_density": 0.04,
+      "gyro_noise_density": 0.004,
+      "accel_bias_rw": 0.001,
+      "gyro_bias_rw": 0.0001
+    },
+    "history_s": 3.0,
+    "max_imu_gap_s": 0.05,
+    "gate_chi2": 9.21,
+    "optical_timeout_s": 1.5
+  },
+  "initial_state": null,
+  "optical": {
+    "decoder": {
+      "source": "board_led_profile",
+      "frequencies_hz": [
+        8.0,
+        13.0
+      ],
+      "window_s": 0.75,
+      "update_interval_ms": 100
+    },
+    "maximum_window_s": 1.0,
+    "eyes": {
+      "eye0": {
+        "hardware_eye_index": 0,
+        "direction_model": {
+          "kind": "nominal_air",
+          "calibrated": false,
+          "calibration_id": null,
+          "gain_generation": 0,
+          "gain_signature": "Rf=22M;Cf=47pF;post=1k+3.3uF;manual_fixed",
+          "aperture_mm": 7.0,
+          "gap_mm": 3.9,
+          "max_angle_deg": 45.0
+        },
+        "id_mapping": {
+          "1": "beacon1",
+          "2": "beacon2"
+        },
+        "gates": {
+          "minimum_amplitude_v": 0.0004,
+          "minimum_amplitude_snr": 6.0,
+          "maximum_residual_rms_v": 0.05,
+          "maximum_uv_std": 0.1,
+          "minimum_quadrant_fraction": 0.01,
+          "minimum_sensitivity_uv_per_rad": 0.05,
+          "maximum_jacobian_condition": 30.0,
+          "sigma_floor_rad": 0.005,
+          "window_motion_sigma_rad": 0.02,
+          "maximum_sigma_rad": 0.15,
+          "frequency_tolerance_hz": 0.05
+        },
+        "gain": {
+          "mode": "fixed_hardware",
+          "generation": 0,
+          "signature": "Rf=22M;Cf=47pF;post=1k+3.3uF;manual_fixed"
+        }
+      },
+      "eye1": {
+        "hardware_eye_index": 1,
+        "direction_model": {
+          "kind": "nominal_air",
+          "calibrated": false,
+          "calibration_id": null,
+          "gain_generation": 0,
+          "gain_signature": "Rf=22M;Cf=47pF;post=1k+3.3uF;manual_fixed",
+          "aperture_mm": 7.0,
+          "gap_mm": 3.9,
+          "max_angle_deg": 45.0
+        },
+        "id_mapping": {
+          "1": "beacon1",
+          "2": "beacon2"
+        },
+        "gates": {
+          "minimum_amplitude_v": 0.0004,
+          "minimum_amplitude_snr": 6.0,
+          "maximum_residual_rms_v": 0.05,
+          "maximum_uv_std": 0.1,
+          "minimum_quadrant_fraction": 0.01,
+          "minimum_sensitivity_uv_per_rad": 0.05,
+          "maximum_jacobian_condition": 30.0,
+          "sigma_floor_rad": 0.005,
+          "window_motion_sigma_rad": 0.02,
+          "maximum_sigma_rad": 0.15,
+          "frequency_tolerance_hz": 0.05
+        },
+        "gain": {
+          "mode": "fixed_hardware",
+          "generation": 0,
+          "signature": "Rf=22M;Cf=47pF;post=1k+3.3uF;manual_fixed"
+        }
+      }
+    }
+  }
+}

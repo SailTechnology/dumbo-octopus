@@ -1,0 +1,42 @@
+{
+  "image": "controller-0.9.7-n8r8.bin",
+  "bytes": 1212912,
+  "sha256": "da6f16e60ffb3d1d8279f17e8beaed1300bcbce02ea2f79b838412b8b3675d0c",
+  "before": {
+    "device_id": "ac276ed2adf8",
+    "version": "0.9.6-n8r8",
+    "app_elf_sha256": "97aead46225aa743e365b1223936a53792ce5cf0b251d28116305252115936f3",
+    "running_partition": "ota_1",
+    "boot_partition": "ota_1",
+    "update_partition": "ota_0",
+    "max_image_bytes": 3145728,
+    "authentication_required": true,
+    "credential_configured": true,
+    "boot_confirmed": true,
+    "image_state": 2,
+    "rollback_enabled": true,
+    "busy": false,
+    "received_bytes": 0,
+    "total_bytes": 0,
+    "last_error": "ESP_OK"
+  },
+  "after": {
+    "device_id": "ac276ed2adf8",
+    "version": "0.9.7-n8r8",
+    "app_elf_sha256": "a2df3618c7dd008350cd117ea22f45a291f53252d3be14bb911c1e7de26e5f2a",
+    "running_partition": "ota_0",
+    "boot_partition": "ota_0",
+    "update_partition": "ota_1",
+    "max_image_bytes": 3145728,
+    "authentication_required": true,
+    "credential_configured": true,
+    "boot_confirmed": true,
+    "image_state": 2,
+    "rollback_enabled": true,
+    "busy": false,
+    "received_bytes": 0,
+    "total_bytes": 0,
+    "last_error": "ESP_OK"
+  },
+  "new_slot_boot_verified": true
+}

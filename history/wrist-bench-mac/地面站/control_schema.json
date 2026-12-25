@@ -1,0 +1,225 @@
+{
+  "schema_version": 1,
+  "protocol": "dumbo_control_v1",
+  "commands": [
+    {
+      "enum": "STOP",
+      "operation": "stop",
+      "route": "/api/servo",
+      "action": "stop",
+      "label": "停止全部输出",
+      "priority": "stop",
+      "parameters": []
+    },
+    {
+      "enum": "SERVO_ENABLE",
+      "operation": "servo.enable",
+      "route": "/api/servo",
+      "action": "enable",
+      "label": "保持位置",
+      "parameters": [
+        "servo",
+        "pulse_us"
+      ]
+    },
+    {
+      "enum": "SERVO_MOVE",
+      "operation": "servo.move",
+      "route": "/api/servo",
+      "action": "move",
+      "label": "更新目标位置",
+      "parameters": [
+        "servo",
+        "pulse_us"
+      ]
+    },
+    {
+      "enum": "SERVO_SET",
+      "operation": "servo.set",
+      "route": "/api/servo",
+      "action": "set",
+      "label": "设定舵机脉宽",
+      "parameters": [
+        "servo",
+        "pulse_us"
+      ]
+    },
+    {
+      "enum": "GROUP_ENABLE",
+      "operation": "group.enable",
+      "route": "/api/servos",
+      "action": "enable",
+      "label": "启动五路输出",
+      "parameters": [
+        "pulse_us"
+      ]
+    },
+    {
+      "enum": "GROUP_MOVE",
+      "operation": "group.move",
+      "route": "/api/servos",
+      "action": "move",
+      "label": "更新五路目标",
+      "parameters": [
+        "pulse_us"
+      ]
+    },
+    {
+      "enum": "SWEEP_START",
+      "operation": "sweep.start",
+      "route": "/api/servo-program",
+      "action": "start",
+      "label": "开始往复",
+      "parameters": [
+        "servo",
+        "parameters",
+        "half_period_s",
+        "expected_revision"
+      ]
+    },
+    {
+      "enum": "SWEEP_SPEED",
+      "operation": "sweep.speed",
+      "route": "/api/servo-program",
+      "action": "set_speed",
+      "label": "调整往复速度",
+      "parameters": [
+        "session_id",
+        "expected_revision",
+        "half_period_s"
+      ]
+    },
+    {
+      "enum": "MOTION_START",
+      "operation": "motion.start",
+      "route": "/api/motion",
+      "action": "start",
+      "label": "开始运动",
+      "parameters": [
+        "config"
+      ]
+    },
+    {
+      "enum": "MOTION_FREQUENCY",
+      "operation": "motion.frequency",
+      "route": "/api/motion",
+      "action": "set_frequency",
+      "label": "调整拍动频率",
+      "parameters": [
+        "session_id",
+        "frequency_hz"
+      ]
+    },
+    {
+      "enum": "MOTION_HEARTBEAT",
+      "operation": "motion.heartbeat",
+      "route": "/api/motion",
+      "action": "heartbeat",
+      "label": "兼容状态确认",
+      "parameters": [
+        "session_id"
+      ]
+    },
+    {
+      "enum": "PARAMETERS_APPLY",
+      "operation": "parameters.apply",
+      "route": "/api/parameters",
+      "action": "apply",
+      "label": "应用运动参数",
+      "parameters": [
+        "config",
+        "revision"
+      ]
+    },
+    {
+      "enum": "PARAMETERS_SAVE",
+      "operation": "parameters.save",
+      "route": "/api/parameters",
+      "action": "save",
+      "label": "保存运动参数",
+      "parameters": [
+        "revision"
+      ]
+    },
+    {
+      "enum": "MOUNT_SAVE",
+      "operation": "mount.save",
+      "route": "/api/imu/mount",
+      "action": "save",
+      "label": "保存安装方向",
+      "parameters": [
+        "angles_deg"
+      ]
+    },
+    {
+      "enum": "CURRENT_LIMITS",
+      "operation": "guard.limits",
+      "route": "/api/servos",
+      "action": "configure",
+      "label": "设置电流保护",
+      "parameters": [
+        "current_limit_a",
+        "hold_ms"
+      ]
+    },
+    {
+      "enum": "FAULT_RESET",
+      "operation": "guard.reset",
+      "route": "/api/servos",
+      "action": "reset_fault",
+      "label": "解除保护锁定",
+      "parameters": []
+    },
+    {
+      "enum": "CURRENT_ENABLE",
+      "operation": "guard.enable",
+      "route": "/api/servos",
+      "action": "current_protection",
+      "label": "设置电流保护开关",
+      "parameters": [
+        "enabled"
+      ]
+    },
+    {
+      "enum": "POWER_MODE",
+      "operation": "power.mode",
+      "route": "/api/servos",
+      "action": "power_mode",
+      "label": "选择供电模式",
+      "parameters": [
+        "mode"
+      ]
+    },
+    {
+      "enum": "PWM_FREQUENCY",
+      "operation": "pwm.frequency",
+      "route": "/api/servos",
+      "action": "pwm_frequency",
+      "label": "设置PWM频率",
+      "parameters": [
+        "frequency_hz"
+      ]
+    },
+    {
+      "enum": "GROUP_TEST",
+      "operation": "group.test",
+      "route": "/api/servos",
+      "action": "test",
+      "label": "五路小幅测试",
+      "parameters": []
+    },
+    {
+      "enum": "POOL_FREQUENCY",
+      "operation": "motion.pool_frequency",
+      "route": "/api/motion",
+      "action": "pool_frequency",
+      "label": "水池定高临时拍频",
+      "parameters": [
+        "session_id",
+        "parameter_revision",
+        "sample_ms",
+        "frequency_hz"
+      ]
+    }
+  ]
+}

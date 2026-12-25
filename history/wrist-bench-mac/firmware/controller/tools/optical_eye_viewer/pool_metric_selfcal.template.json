@@ -1,0 +1,20 @@
+{
+  "z_reference": "pool_floor_z_up",
+  "attitude_input": "sensor_vqf_wxyz",
+  "geometry_source": "",
+  "mount_source": "",
+  "optics_signature": "",
+  "mount_rpy_deg": [null, null, null],
+  "lamps": [
+    {"id": 1, "frequency_hz": null, "world_m": [null, null, 0.60]},
+    {"id": 2, "frequency_hz": null, "world_m": [null, null, 0.90]},
+    {"id": 3, "frequency_hz": null, "world_m": [null, null, 0.60]},
+    {"id": 5, "frequency_hz": null, "world_m": [null, null, 0.60]},
+    {"id": 6, "frequency_hz": null, "world_m": [null, null, 0.90]},
+    {"id": 7, "frequency_hz": null, "world_m": [null, null, 0.60]}
+  ],
+  "eyes": [
+    {"hardware_eye_index": 0, "center_body_m": [null, null, null], "rpy_body_eye_deg": [null, null, null], "nominal_tangent": [[null, null, null], [null, null, null]]},
+    {"hardware_eye_index": 1, "center_body_m": [null, null, null], "rpy_body_eye_deg": [null, null, null], "nominal_tangent": [[null, null, null], [null, null, null]]}
+  ]
+}
