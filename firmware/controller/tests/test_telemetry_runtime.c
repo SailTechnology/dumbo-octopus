@@ -77,6 +77,15 @@ int main(void)
     s_motion_snapshot.session_id=31;
     assert(telemetry_get(&r)==ESP_OK && r.status==200 && strlen(r.response)<1024);
     assert(strstr(r.response,"\"water_progress\":[13,2,0,0,0,12.000,13.000,2,-4.00,"));
+    assert(!strstr(r.response,"\"wrist_progress\""));
+    if(getenv("R66_RECOVERY_FIXTURE"))puts(r.response);
+    s_pool_trial_snapshot.water=(water_result_t){.id=WATER_COORD,.wrist=WATER_OPEN,.session=31,
+        .effective=16,.task={.wrist_assist=true},.wrist_phase="recover",.wrist_strokes=4,
+        .wrist_pwm_us=500,.wrist_trim_mn=78.52f};
+    s_motion_snapshot.depth_m=.214f;
+    s_motion_snapshot.depth_target_m=WRIST_SURFACE_M;
+    assert(telemetry_get(&r)==ESP_OK && r.status==200 && strlen(r.response)<1024);
+    assert(strstr(r.response,"\"wrist_progress\":[\"recover\",4,500,78.52]"));
     if(getenv("R66_RECOVERY_FIXTURE"))puts(r.response);
     s_motion_snapshot=idle;
     s_pool_trial_snapshot=(servo_pool_trial_snapshot_t){0};

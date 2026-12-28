@@ -1,6 +1,26 @@
 import {waterAmplitude,maneuverTrial} from './water-review.js';
 
 export const schema='dumbo-water-task/v3';
+export const wristAssistId='r66-wrist-v1';
+export const wristFields={
+  wrist_hz:['单拍内频率 / Hz',.2,1.5,.01,1],
+  wrist_close_pct:['收拢 / %',10,70,1,20],
+  wrist_hold_pct:['停留 / %',0,30,1,9],
+  wrist_amp_pct:['幅度上限 / %',1,100,1,85],
+};
+const wristKeys=['wrist_assist',...Object.keys(wristFields),'wrist_reverse'];
+
+export function checkWrist(t){
+  if(t.wrist_assist!==true||typeof t.wrist_reverse!=='boolean')
+    throw Error('扑腕任务需完整的六项参数，启用值须为 true，反向须为布尔值');
+  for(const [k,[name,min,max,step]] of Object.entries(wristFields)){
+    const n=t[k];
+    if(!Number.isFinite(n)||n<min||n>max||(step===1?!Number.isInteger(n):n!==Math.round(100*n)/100))
+      throw Error(name+' 须为 '+min+' 至 '+max+'，步长 '+step);
+  }
+  if(t.wrist_close_pct+t.wrist_hold_pct>90)throw Error('收拢与停留之和不能超过 90%');
+}
+
 // Optional fast-stroke fields are not part of ordinary tasks or local drafts.
 export const fastRatios={
   stroke_ratio:['快拍相位倍率',1,2,.05,1.5],
@@ -26,6 +46,13 @@ export function checkPackage(pkg){
   const coord=pkg.trial_id===16;
   const t=pkg.water_task;
   const keys=Object.keys(fields).filter(k=>k!=='weight_mn');
+  if(t && wristKeys.some(k=>Object.hasOwn(t,k))){
+    if(legacy||!coord||pkg.wrist!==2||t.forward_pct!==0||t.b_deg!==40||
+       Object.hasOwn(t,'maneuver')||Object.hasOwn(t,'fast_stroke'))
+      throw Error('扑腕仅限 V3 #16 展腕、零推进、B 固定 40°，不可叠加机动或快拍');
+    checkWrist(t);
+    keys.push(...wristKeys);
+  }
   if(t && (Object.hasOwn(t,'fast_stroke')||ratioKeys.some(k=>Object.hasOwn(t,k)))){
     if(t.fast_stroke!==true||legacy||pkg.wrist!==2||!maneuverTrial(pkg.trial_id)||t.maneuver!==true||t.log_enabled!==true)
       throw Error('快拍慢回仅可为 true，限 V3 展腕锁航任务，须开启机动优先和运动日志');
@@ -65,6 +92,7 @@ export function matchesTask(board,pkg){
   const t=board?.task;
   return board?.id===pkg.trial_id && board.wrist===pkg.wrist && board.weight_mn===pkg.weight_mn &&
     (board.w4_extra_um??0)===(pkg.wrist===2?680:0) && exact(t,Object.keys(pkg.water_task)) &&
+    (!pkg.water_task.wrist_assist||(t.b_deg===40&&wristKeys.every(k=>t[k]===pkg.water_task[k]))) &&
     (!pkg.water_task.fast_stroke||ratioKeys.every(k=>validRatio(k,t[k]))) &&
     Object.entries(pkg.water_task).every(([k,v])=>typeof v==='number'?
       Number.isFinite(t[k])&&Math.abs(t[k]-v)<=Math.abs(v)*1e-6:t[k]===v);

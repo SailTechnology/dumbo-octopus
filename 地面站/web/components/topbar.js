@@ -2,7 +2,7 @@ import { api, bind, esc, notify } from '../api.js';
 import { store, subscribe, fresh } from '../store.js';
 
 const pages = [
-  ['engineering', '步态与辨识'], ['servos', '舵机与保护'],
+  ['wrist', '腕部预演'], ['engineering', '步态与辨识'], ['servos', '舵机与保护'],
   ['optical', '水池光学采样'], ['navigation', '实时定位'], ['force', '三维力监控'],
   ['installation', '永久安装参数'], ['mapping', '三维对照']
 ];
@@ -108,7 +108,7 @@ export function mountTopbar(host, navigate) {
       : (group.battery_valid ?? p.battery_valid) ? `电池 ${group.pack_v ?? p.pack_v ?? '—'} V (${cell1 ?? '—'} / ${cell2 ?? '—'} V)`
       : `电源 ${p.pack_v ?? '—'} V · 单节未知`;
     const rtt = Number.isFinite(s.transport?.mean_rtt_ms) ? s.transport.mean_rtt_ms : '—';
-    if(store.page==='motion'){
+    if(store.page==='motion'||store.page==='wrist'){
       host.querySelector('#live-status').textContent=live?voltage+' · '+rtt+' ms':'离线';
       return;
     }

@@ -74,6 +74,36 @@ test('maneuver examples round-trip; false is omitted and true requires V3 #15 or
   }
 });
 
+test('only the tagged V1 lift task accepts the logged S2 travel and absolute depth',()=>{
+  for(const reverse of [0,1]){
+    const {events,jsonl}=onlineFixture(16,0,false,2);
+    const record={type:'event',action:'water_wrist',uptime_ms:20000,result:0,
+      detail:'session=1 target_m=0.20 hz=1.00 close=20 hold=9 amp=85 reverse='+reverse};
+    events.splice(7,0,record);
+    const lines=jsonl().split('\n').map(s=>JSON.parse(s));
+    const rows=lines.filter(e=>e.type==='sample');
+    for(const r of rows){
+      r.gait_parameters[8]=39;
+      r.pwm_us[2]=reverse?2500:500;
+    }
+    const read=()=>readWaterLog(lines.map(o=>JSON.stringify(o)).join('\n')).report.runs[0];
+    rows[42].pwm_us[2]=reverse?800:2200;
+    const result=read();
+    assert.equal(result.error,undefined);
+    assert.equal(result.task.wrist_reverse,!!reverse);
+    assert.deepEqual(result.wrist_range_us,reverse?[800,2500]:[500,2200]);
+    rows[42].pwm_us[2]+=reverse?-1:1;
+    assert.match(read().error,/脉宽/);
+    rows[42].pwm_us[2]=1500;
+    rows[42].depth_target_m=[1.05];
+    assert.match(read().error,/目标/);
+    rows[42].depth_target_m=[.20];
+    for(const r of rows)r.gait_parameters[8]=43;
+    lines.splice(lines.findIndex(e=>e.action==='water_wrist'),1);
+    assert.match(read().error,/S2/);
+  }
+});
+
 test('historical stop records remain readable',()=>{
   assert.match(stopReason({pool_trial_reason:'water_tilt',reason:'idle'}),/20°.*water_tilt/);
   assert.match(stopReason({reason:'water_pitch'}),/^俯仰达到 20°.*water_pitch/);

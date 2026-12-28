@@ -11,6 +11,8 @@ const example=name=>JSON.parse(readFileSync(new URL('./examples/water-'+name+'.j
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 const fastBoard={water_fast_stroke:'r66-fast-v1'};
 const fastKeys=['fast_stroke','stroke_ratio','lift_ratio'];
+const wristBoard={water_wrist_assist:'r66-wrist-v1',water_maneuver:undefined};
+const wristKeys=['wrist_assist','wrist_hz','wrist_close_pct','wrist_hold_pct','wrist_amp_pct','wrist_reverse'];
 function fastPackage(id,stroke_ratio=1.5,lift_ratio=1){
   const pkg=example('maneuver-'+id);
   Object.assign(pkg.water_task,{fast_stroke:true,stroke_ratio,lift_ratio});
@@ -44,7 +46,7 @@ function container(){
 
 async function page(t,capabilities={}){
   const root=container(),el=id=>root.querySelector('#'+id);
-  const state={link:{connected:true,age_ms:0,version:'1.6.0-n8r8'},motion:{
+  const state={link:{connected:true,age_ms:0,version:capabilities.water_wrist_assist?'1.7.0-n8r8':'1.6.0-n8r8'},motion:{
     fresh:true,device_id:'test',boot_id:5,session_id:7,parameter_revision:3,pool_trial_state:'idle',pwm_enabled:false,active:false}};
   const board={water_task_version:3,water_task_sha256:taskProof,water_allocator:'r66-coord-v1',
     water_maneuver:'r66-maneuver-v1',...capabilities};
@@ -482,4 +484,235 @@ test('lost launch readback never generates a second command',async t=>{
   h.beforeRead=null;h.now+=3000;h.push({fresh:true});await flush();
   await h.start();
   assert.deepEqual(h.sent.map(p=>p.action),['water_upload','water_launch']);
+});
+
+test('V3 wrist assist accepts exactly six fields, only for extended #16 with zero thrust and B=40',()=>{
+  const pkg=example('wrist-16'),task=pkg.water_task;
+  const withTask=change=>({...pkg,water_task:{...task,...change}});
+  assert.equal(checkPackage(pkg),pkg);
+  assert.deepEqual(Object.keys(task).filter(k=>k.startsWith('wrist_')).sort(),[...wristKeys].sort());
+  for(const change of [{schema:'dumbo-water-task/v2'},{trial_id:10},{trial_id:11},{trial_id:15},{wrist:1}])
+    assert.throws(()=>checkPackage({...pkg,...change}));
+  for(const change of [{wrist_assist:false},{wrist_assist:1},{wrist_reverse:0},{wrist_reverse:'false'},
+    {wrist_hz:.19},{wrist_hz:1.51},{wrist_hz:1.001},{wrist_hz:'1.0'},{wrist_hz:NaN},
+    {wrist_close_pct:9},{wrist_close_pct:71},{wrist_close_pct:10.1},{wrist_hold_pct:-1},
+    {wrist_hold_pct:31},{wrist_hold_pct:.25},{wrist_amp_pct:0},{wrist_amp_pct:101},{wrist_amp_pct:85.2},
+    {wrist_close_pct:70,wrist_hold_pct:21},{forward_pct:1},{b_deg:39},{maneuver:false},{maneuver:true},
+    {fast_stroke:false},{fast_stroke:true,stroke_ratio:1.5,lift_ratio:1},{stroke_ratio:1},{extra:0}])
+    assert.throws(()=>checkPackage(withTask(change)),JSON.stringify(change));
+  for(let i=20;i<=150;i++)checkPackage(withTask({wrist_hz:i/100}));
+  checkPackage(withTask({wrist_close_pct:10,wrist_hold_pct:0,wrist_amp_pct:1,log_enabled:false}));
+  checkPackage(withTask({wrist_close_pct:70,wrist_hold_pct:20,wrist_amp_pct:100,wrist_reverse:true}));
+  checkPackage(withTask({wrist_close_pct:60,wrist_hold_pct:30}));
+  const board={id:16,wrist:2,weight_mn:70,w4_extra_um:680,task};
+  assert.ok(matchesTask(board,pkg));
+  const normal=structuredClone(pkg);
+  for(const key of wristKeys){
+    delete normal.water_task[key];
+    const partial=structuredClone(pkg);
+    delete partial.water_task[key];
+    assert.throws(()=>checkPackage(partial),key);
+    assert.ok(!matchesTask({...board,task:partial.water_task},pkg),key);
+    partial.water_task[key]=typeof task[key]==='boolean'?!task[key]:task[key]+1e-7;
+    assert.ok(!matchesTask({...board,task:partial.water_task},pkg),key);
+  }
+  assert.equal(checkPackage(normal),normal);
+  assert.ok(!matchesTask(board,normal));
+  assert.throws(()=>checkPackage({...normal,water_task:{...normal.water_task,wrist_reverse:false}}));
+});
+
+test('one-click wrist preset isolates old #16 drafts and previews signed half-cosine slopes and timing',async t=>{
+  const h=await page(t,{...fastBoard,...wristBoard}),pkg=example('wrist-16');
+  const key='r66.task.v3.16.2',old='{"forward_pct":100,"b_deg":35,"wrist_assist":true,"wrist_hz":1.4}';
+  localStorage.setItem(key,old);
+  h.choose('kind',16);
+  assert.ok(!h.el('wrist-assist').checked&&h.el('trial-upload').disabled);
+  h.input('wrist-assist',true);
+  assert.deepEqual(await h.save(),pkg);
+  assert.ok(!h.el('wrist-gait').hidden&&!h.el('trial-upload').disabled);
+  for(const id of ['trial-modes','maneuver-row','fast-stroke-row','forward-row','forward-guard'])
+    assert.ok(h.el(id).hidden,id);
+  assert.match(h.el('plan').textContent,/#16.*展腕.*零推进.*40°.*急停/);
+  assert.match(h.root.html,/水面下 0\.20 m/);
+  assert.match(h.root.html,/S2 · 腕部/);
+  assert.match(h.el('wrist-direction').textContent,/展开 500.*收拢 2500/);
+  assert.match(h.el('wrist-limit').textContent,/500 → 2200 → 500 µs/);
+  const segments=key=>['close','hold','open'].map(k=>Number(h.el('wrist-'+k+'-'+key).value));
+  assert.deepEqual(segments('ms'),[200,90,710]);
+  assert.deepEqual(segments('slope'),[13.352,0,-3.761]);
+  h.input('wrist_reverse',true);h.input('wrist_amp_pct',100);
+  h.input('wrist_hz',.5);h.input('wrist_hold_pct',0);h.input('wrist_close_pct',50);
+  assert.match(h.el('wrist-direction').textContent,/展开 2500.*收拢 500/);
+  assert.match(h.el('wrist-limit').textContent,/2500 → 500 → 2500/);
+  assert.deepEqual(segments('ms'),[1000,0,1000]);
+  assert.deepEqual(segments('slope'),[-3.142,0,3.142]);
+  assert.equal(h.el('wrist-open-pct').value,'50%');
+  const tuned=await h.save();
+  assert.equal(localStorage.getItem(key),old);
+  h.input('wrist-assist',false);
+  assert.ok(h.el('forward_pct').valueAsNumber===100&&h.el('trial-upload').disabled);
+  const ordinary=await h.save();
+  assert.ok(wristKeys.every(k=>!Object.hasOwn(ordinary.water_task,k)));
+  h.input('wrist-assist',true);
+  assert.deepEqual(await h.save(),tuned);
+  h.el('defaults').onclick();
+  assert.deepEqual(await h.save(),pkg);
+  assert.equal(localStorage.getItem(key),old);
+  assert.deepEqual(h.sent,[]);
+});
+
+test('only the bottom-rise preset starts at A42 and depth 1.0/0.05/3.8; overrides survive editing and import',async t=>{
+  const h=await page(t,wristBoard),pkg=example('wrist-16');
+  const keys=['a_deg','depth_kp','depth_ki','depth_kd'];
+  const gains=()=>keys.map(key=>h.el(key).valueAsNumber);
+  const baseline=[45,.68,.13,.95],preset=[42,1,.05,3.8];
+  for(const id of [15,16,10,11]){
+    h.choose('kind',id);assert.deepEqual(gains(),id===11?[35,...baseline.slice(1)]:baseline);
+  }
+  h.input('wrist-assist',true);
+  assert.deepEqual(gains(),preset);assert.deepEqual(await h.save(),pkg);
+  assert.match(h.el('device-info').textContent,/1\.7\.0-n8r8/);
+  assert.match(h.root.html,/单拍内频率 .*Hz/);
+  assert.match(h.root.html,/拍间有恢复间隔.*收展为半余弦.*幅度是上限/);
+  const tuned=[41.5,.92,.065,3.55];
+  for(const [i,key] of keys.entries()){
+    assert.ok(!h.el(key).disabled&&!h.el(key).readOnly);
+    h.input(key,tuned[i]);pkg.water_task[key]=tuned[i];
+  }
+  await h.upload();assert.deepEqual(h.sent[0].water_task,pkg.water_task);
+  h.input('wrist-assist',false);h.choose('kind',16);assert.deepEqual(gains(),baseline);
+  h.input('wrist-assist',true);assert.deepEqual(gains(),tuned);
+  h.el('defaults').onclick();assert.deepEqual(gains(),preset);
+  await h.load(pkg);assert.deepEqual(gains(),tuned);
+  assert.deepEqual(await h.save(),pkg);
+  await h.load(example('maneuver-16'));assert.deepEqual(gains(),baseline);
+});
+
+test('invalid wrist timing stays editable but cannot upload, arm or export a stale valid task',async t=>{
+  const h=await page(t,wristBoard);
+  h.input('wrist-assist',true);
+  h.input('wrist_close_pct',70);h.input('wrist_hold_pct',21);
+  assert.ok(h.el('wrist-preview').hidden&&h.el('trial-upload').disabled);
+  assert.match(h.el('wrist-error').textContent,/90%/);
+  h.el('export-task').onclick();assert.equal(h.blob,undefined);
+  await h.upload();await h.start();assert.deepEqual(h.sent,[]);
+  h.input('wrist_hold_pct',20);
+  assert.equal(h.el('wrist-open-pct').value,'10%');
+  h.input('wrist_hz',.213);await h.upload();assert.deepEqual(h.sent,[]);
+  h.input('wrist_hz',.21);assert.equal(h.el('wrist-error').textContent,'');
+  await h.upload();assert.ok(!h.el('trial-start').disabled);
+  h.input('wrist_reverse',true);await h.start();assert.ok(h.el('trial-start').disabled);
+  assert.deepEqual(h.sent.map(p=>p.action),['water_upload']);
+});
+
+test('assisted uploads remain explicit with logs off, verify both tasks, and show live S2 independently of draft',async t=>{
+  const h=await page(t,wristBoard),pkg=example('wrist-16');
+  Object.assign(pkg.water_task,{log_enabled:false,wrist_hz:1.23,wrist_reverse:true,ballast_g:43});
+  await h.load(pkg);
+  assert.deepEqual(await h.save(),pkg);
+  await h.start();assert.equal(h.sent.length,0);
+  await h.upload();assert.ok(!h.el('trial-start').disabled);
+  assert.match(h.el('command-status').textContent,/已回读.*0\.20 m.*1\.23 Hz.*未启动/);
+  await h.start();await h.start();
+  assert.deepEqual(h.sent.map(p=>p.action),['water_upload','water_launch']);
+  assert.equal(h.sent[1].plan_id,1);
+  for(const p of h.sent){
+    assert.equal(p.trial_id,16);assert.equal(p.wrist,2);assert.equal(p.clearance_sha256,taskProof);
+    assert.deepEqual(p.water_task,pkg.water_task);
+  }
+  assert.match(h.el('command-status').textContent,/已启动.*池底起浮/);
+  const run={wrist_phase:'close',wrist_strokes:0,wrist_pwm_us:1921,wrist_trim_mn:70.125};
+  Object.assign(h.board.water,run);
+  delete h.board.pool_trial_state;
+  h.push({pool_trial_state:'running',pool_trial_id:16,water_progress:{wrist:2},active:true,pwm_enabled:true,
+    pulse_us:[1200,1700,1921,1800,1300]});
+  await flush();
+  assert.ok(!h.el('wrist-live').hidden&&h.el('wrist_hz').disabled);
+  const readouts=()=>['phase','strokes','pwm','trim'].map(k=>h.el('live-wrist-'+k).value);
+  assert.deepEqual(readouts(),['收拢','0','1921','70.13']);
+  assert.equal(h.el('pulse-2').textContent,'1921');
+  const before=h.requests.length;
+  h.input('wrist-assist',false);
+  assert.match(h.el('running-task').textContent,/0\.20 m.*1\.23 Hz.*急停.*日志关/);
+  Object.assign(h.board.water,{wrist_phase:'recover',wrist_strokes:3,wrist_pwm_us:2500,wrist_trim_mn:62});
+  h.now+=500;h.push({});h.push({});await flush();
+  assert.equal(h.requests.length,before+1);
+  assert.deepEqual(readouts(),['恢复','3','2500','62.00']);
+  for(const [phase,label] of Object.entries({ready:'就绪',prepare:'准备',close:'收拢',hold:'停留',open:'复展',recover:'恢复'})){
+    h.now+=500;h.push({water_progress:{wrist:2,...run,wrist_phase:phase}});
+    assert.equal(h.el('live-wrist-phase').value,label);
+  }
+  assert.equal(h.requests.length,before+1);
+  h.push({pool_trial_reason:'duration_reached_manual_stop'});assert.match(h.el('stage').textContent,/等待人工急停/);
+  window.dispatchEvent(new Event('trial-stop'));
+  h.push({pool_trial_state:'cancelled',pwm_enabled:false,active:false});await flush();
+  assert.ok(h.el('wrist-live').hidden&&h.el('trial-start').disabled);
+  assert.deepEqual(readouts(),['--','--','--','--']);
+  assert.deepEqual(h.sent.map(p=>p.action),['water_upload','water_launch']);
+  assert.ok(h.requests.every(p=>['/gcs/api/trial','/gcs/api/motion'].includes(p)));
+});
+
+test('old controller keeps assisted drafts offline without fallback, ordinary and maneuver imports stay unchanged',async t=>{
+  const h=await page(t,fastBoard),pkg=example('wrist-16');
+  h.input('wrist-assist',true);
+  assert.match(h.el('wrist-status').textContent,/未确认/);
+  await h.upload();await h.start();
+  await h.load(pkg);assert.deepEqual(await h.save(),pkg);
+  assert.ok(h.el('trial-upload').disabled);
+  await h.upload();await h.start();assert.deepEqual(h.sent,[]);
+  for(const old of [fastPackage(16),example('maneuver-15'),example('hold-60s')]){
+    await h.load(old);
+    assert.ok(!h.el('wrist-assist').checked&&h.el('wrist-gait').hidden);
+    assert.deepEqual(await h.save(),old);
+    await h.upload();assert.deepEqual(h.sent.at(-1).water_task,old.water_task);
+  }
+});
+
+test('wrist preflight needs V1 capability, original proof, allocator and context, not maneuver capability',async t=>{
+  const h=await page(t,wristBoard);h.input('wrist-assist',true);
+  for(const [k,v] of Object.entries({water_wrist_assist:'new',water_task_sha256:'other',water_task_version:2,
+    water_allocator:'other',parameter_revision:7,session_id:8,boot_id:6,device_id:'other'})){
+    const old=h.board[k];h.board[k]=v;
+    await h.upload();assert.equal(h.sent.length,0,k);
+    if(old===undefined)delete h.board[k];else h.board[k]=old;
+    h.now+=1000;h.push({fresh:false});h.push({fresh:true});await flush();
+  }
+  await h.upload();assert.equal(h.sent.length,1);
+  h.push({water_wrist_assist:'wrong'});await h.start();
+  assert.ok(h.el('trial-start').disabled&&h.el('trial-upload').disabled);
+  h.push({water_wrist_assist:undefined});await h.start();assert.equal(h.sent.length,1);
+});
+
+test('incomplete or replaced wrist plans cannot launch and an inconsistent running task is never retried',async t=>{
+  const h=await page(t,wristBoard);await h.load(example('wrist-16'));
+  for(const corrupt of [p=>delete p.task.wrist_reverse,p=>p.task.wrist_hz=1.01,p=>p.task.wrist_assist=1,
+    p=>p.task.maneuver=false,p=>p.plan_id--,p=>p.prior_session++]) {
+    h.afterUpload=corrupt;await h.upload();
+    assert.ok(h.el('trial-start').disabled);
+  }
+  h.afterUpload=null;
+  for(const corrupt of [p=>p.task.wrist_reverse=true,p=>delete p.task.wrist_hold_pct,p=>p.plan_id=99,
+    ()=>delete h.board.water_wrist_assist]){
+    await h.upload();assert.ok(!h.el('trial-start').disabled);
+    corrupt(h.board.water_plan);await h.start();
+    assert.ok(h.el('trial-start').disabled);
+  }
+  assert.ok(h.sent.every(p=>p.action==='water_upload'));
+  Object.assign(h.board,wristBoard);h.push({fresh:false});h.push({fresh:true});await flush();
+  h.afterLaunch=p=>delete p.task.wrist_amp_pct;
+  await h.upload();await h.start();await h.start();
+  assert.match(h.el('command-status').textContent,/扑腕任务回读不一致.*未重发/);
+  assert.equal(h.sent.filter(p=>p.action==='water_launch').length,1);
+});
+
+test('stop and disconnect cancel a pending wrist launch without automatic retry',async t=>{
+  const h=await page(t,wristBoard);
+  h.input('wrist-assist',true);
+  for(const cancel of [()=>window.dispatchEvent(new Event('trial-stop')),()=>h.push({fresh:false})]){
+    await h.upload();assert.ok(!h.el('trial-start').disabled);
+    h.beforeRead=()=>{h.beforeRead=null;cancel();};
+    await h.start();h.push({fresh:true});await flush();await h.start();
+    assert.ok(h.el('trial-start').disabled);
+  }
+  assert.deepEqual(h.sent.map(p=>p.action),['water_upload','water_upload']);
 });

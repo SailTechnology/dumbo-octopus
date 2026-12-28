@@ -76,7 +76,7 @@ static esp_err_t telemetry_get(httpd_req_t *req)
         }
     }
     /* Progress only. An estimate must come from an explicit full readback. */
-    char progress[192]={0};
+    char progress[256]={0};
     if(trial.water.id && !recovery[0] && (trial.sequence.state==POOL_TRIAL_WAIT_PLACEMENT ||
        (!motion.active || trial.water.session==motion.session_id))){
         uint64_t start=trial.sequence.armed_us/1000+trial.sequence.placement_ms;
@@ -90,6 +90,15 @@ static esp_err_t telemetry_get(httpd_req_t *req)
             yes(motion.active && motion.depth_valid && motion.session_id==trial.water.session),trial.water.wrist);
         if(used<0 || (size_t)used>=sizeof progress)
             return httpd_resp_send_err(req,HTTPD_500_INTERNAL_SERVER_ERROR,"Water overflow");
+        /* Preserve the 14-field layout for older compact1 readers. */
+        if(trial.water.task.wrist_assist && motion.active && trial.sequence.state==POOL_TRIAL_RUNNING){
+            size_t left=sizeof progress-(size_t)used;
+            int n=snprintf(progress+used,left,"\"wrist_progress\":[\"%s\",%u,%u,%.2f],",
+                trial.water.wrist_phase?trial.water.wrist_phase:"ready",trial.water.wrist_strokes,
+                trial.water.wrist_pwm_us,F(trial.water.wrist_trim_mn));
+            if(n<0 || (size_t)n>=left)
+                return httpd_resp_send_err(req,HTTPD_500_INTERNAL_SERVER_ERROR,"Wrist overflow");
+        }
     }else if(!trial.water.id && pool_trial_probe(trial.sequence.trial_id) && !recovery[0] &&
        (trial.sequence.state==POOL_TRIAL_WAIT_PLACEMENT ||
         (trial.yaw_probe.session==motion.session_id && (!motion.active || trial.sequence.state==POOL_TRIAL_RUNNING)))){

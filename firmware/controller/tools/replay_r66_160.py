@@ -380,7 +380,7 @@ def summarize(case, samples, traces):
     return results
 
 
-def session(case, path, records, samples, contract, limits, exe, env, out):
+def session(case, path, records, samples, contract, limits, exe, env, out, wrist_assist=False):
     events = host.task_events(path, records, case.session, ('motion_config', 'maneuver_cfd'))
     config = host.task_config(path, events, samples[0], case.session, case.trial, contract)
     setup, envelope = events['water_setup'], events['motion_envelope']
@@ -411,12 +411,22 @@ def session(case, path, records, samples, contract, limits, exe, env, out):
     else:
         print(f'  Cold start at tick {case.ticks[0]}; no preceding ticks, no post-stop hold.')
         payload = '\n'.join([config, *lines]) + '\n'
-        for mode in ('maneuver', 'fast_stroke'):
+        modes = ['maneuver', 'fast_stroke']
+        if wrist_assist and case.trial == 16:
+            modes.append('wrist_assist')
+        for mode in modes:
             trace = host.replay(exe, env, None, case.trial, True, payload, samples,
-                                pool=True, fast_stroke=mode == 'fast_stroke')
+                                pool=True, fast_stroke=mode == 'fast_stroke', wrist_assist=mode == 'wrist_assist')
             for i, r in enumerate(trace):
                 r['control_ticks'] = case.ticks[0]+i
             traces[mode] = trace
+        if 'wrist_assist' in traces:
+            trace = traces['wrist_assist']
+            starts = [r['control_ticks'] for a, r in zip(trace, trace[1:]) if r['pulses'] > a['pulses']]
+            meta['virtual_wrist'] = dict(pulse_start_ticks=starts, end_phase=int(trace[-1]['assist_phase']),
+                                         peak_up_eq_mn=max(r['up_eq_mn'] for r in trace),
+                                         peak_gap_eq_mn=max(r['gap_eq_mn'] for r in trace))
+            print('  Simulated empty wrist, no plant response:', meta['virtual_wrist'])
         diff = compare_gaits(traces['maneuver'], traces['fast_stroke'])
         meta['fast_vs_maneuver_q_excluding_ar_br'] = diff
         print(f"  q excluding AR/BR: {diff['changed_ticks']}/{diff['compared_ticks']} ticks differ"
@@ -458,7 +468,7 @@ METHOD = (
 
 def maneuver_headers():
     names = ('water_task.h', 'r66_water.h', 'r66_coord.h', 'r66_maneuver.h', 'r66_maneuver_model.h',
-             'motion_model.h')
+             'motion_model.h', 'r66_feedback.h', 'r66_wrist_coord.h', 'r66_wrist_assist.h')
     return {name: hashlib.sha256((host.ROOT / 'include' / name).read_bytes()).hexdigest()
             for name in names}
 
@@ -481,6 +491,9 @@ def run(args, out):
                   modes={'maneuver': dict(maneuver=True, fast_stroke=False, stroke_ratio=0, lift_ratio=0),
                          'fast_stroke': dict(maneuver=True, fast_stroke=True, stroke_ratio=2, lift_ratio=1.5)},
                   sessions={})
+    if args.wrist_assist:
+        report['modes']['wrist_assist'] = dict(maneuver=True, fast_stroke=False,
+            scope='complete #16 only; virtual empty wrist, power and sweep permitted, no plant response')
     print(METHOD)
     print(f'Maneuver: stroke/lift=0/0 plan/step=450/460 deg/s; fast: stroke/lift=2/1.5 '
           f'plan/step=900/{FAST_STEP_DPS:.9f} deg/s, firmware step={limits["step_dps"][1]:.9f}')
@@ -490,7 +503,7 @@ def run(args, out):
             if case.boot == boot:
                 rows = [s for s in samples if s['session'] == case.session]
                 report['sessions'][case.key] = session(
-                    case, path, records, rows, contract, limits, exe, env, out)
+                    case, path, records, rows, contract, limits, exe, env, out, args.wrist_assist)
     (out / 'summary.json').write_text(json.dumps(report, indent=2, allow_nan=False) + '\n', encoding='utf-8')
 
 
@@ -499,6 +512,7 @@ def main():
     parser.add_argument('--cc', required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--logs', type=Path, default=LOGS)
+    parser.add_argument('--wrist-assist', action='store_true', help='also simulate an empty wrist on complete #16 runs')
     args = parser.parse_args()
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)

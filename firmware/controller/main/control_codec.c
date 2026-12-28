@@ -35,9 +35,17 @@ static bool boolean(const cJSON *o,const char *key,bool *v)
     *v=cJSON_IsTrue(n);return true;
 }
 
+static bool has_wrist_options(const cJSON *o)
+{
+    return cJSON_GetObjectItemCaseSensitive(o,"wrist_assist") || cJSON_GetObjectItemCaseSensitive(o,"wrist_hz") ||
+           cJSON_GetObjectItemCaseSensitive(o,"wrist_close_pct") || cJSON_GetObjectItemCaseSensitive(o,"wrist_hold_pct") ||
+           cJSON_GetObjectItemCaseSensitive(o,"wrist_amp_pct") || cJSON_GetObjectItemCaseSensitive(o,"wrist_reverse");
+}
+
 static bool decode_water_task(const cJSON *o,water_task_t *t,bool upload)
 {
     if(!cJSON_IsObject(o))return false;
+    *t=(water_task_t){.log_enabled=true,.ballast_g=-1};
     unsigned count=0,expected=0;
     const cJSON *item;
     cJSON_ArrayForEach(item,o)++count;
@@ -45,11 +53,6 @@ static bool decode_water_task(const cJSON *o,water_task_t *t,bool upload)
 #define DECODE_TASK(k,lo,hi) if(!real(o,#k,&v))return false; t->k=(float)v; ++expected;
     WATER_TASK_FIELDS(DECODE_TASK)
 #undef DECODE_TASK
-    t->log_enabled=true;
-    t->ballast_g=-1;
-    t->maneuver=false;
-    t->fast_stroke=false;
-    t->stroke_ratio=t->lift_ratio=0;
     if(upload){
         uint32_t grams;
         if(!boolean(o,"log_enabled",&t->log_enabled))return false;
@@ -73,6 +76,25 @@ static bool decode_water_task(const cJSON *o,water_task_t *t,bool upload)
             t->fast_stroke=true;
             expected+=3;
         }
+        const cJSON *assist=cJSON_GetObjectItemCaseSensitive(o,"wrist_assist");
+        if(assist){
+            uint32_t close,hold,amp;
+            /* Do not round a near miss into the exact selectors in water_task_allowed. */
+            if(!cJSON_IsTrue(assist) || maneuver || fast ||
+               cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(o,"forward_pct"))!=t->forward_pct ||
+               cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(o,"b_deg"))!=t->b_deg ||
+               !real(o,"wrist_hz",&v) || v!=water_wrist_hz_rounded(v) ||
+               !integer(o,"wrist_close_pct",&close,UINT32_MAX) ||
+               !integer(o,"wrist_hold_pct",&hold,UINT32_MAX) ||
+               !integer(o,"wrist_amp_pct",&amp,UINT32_MAX) ||
+               !boolean(o,"wrist_reverse",&t->wrist_reverse))return false;
+            t->wrist_assist=true;
+            t->wrist_hz=(float)v;
+            t->wrist_close_pct=(float)close;
+            t->wrist_hold_pct=(float)hold;
+            t->wrist_amp_pct=(float)amp;
+            expected+=6;
+        }
     }
     t->enabled=true;
     /* Every required key was read once; duplicates and unknown keys add to count only. */
@@ -83,8 +105,8 @@ static bool decode(const char *route,const char *action,const cJSON *o,control_c
 {
     if(!cJSON_IsObject(o)||!action)return false;
     if(!strcmp(action,"stop")){c->op=CONTROL_STOP;return true;}
-    if(cJSON_GetObjectItemCaseSensitive(o,"fast_stroke") || cJSON_GetObjectItemCaseSensitive(o,"stroke_ratio") ||
-       cJSON_GetObjectItemCaseSensitive(o,"lift_ratio"))return false;
+    if(has_wrist_options(o) || cJSON_GetObjectItemCaseSensitive(o,"fast_stroke") ||
+       cJSON_GetObjectItemCaseSensitive(o,"stroke_ratio") || cJSON_GetObjectItemCaseSensitive(o,"lift_ratio"))return false;
     /* A misrouted wrist command must not become an unguarded legacy start. */
     bool upload=!strcmp(action,"water_upload");
     if((strcmp(route,"/api/motion") || (strcmp(action,"pool_trial_start") && !upload)) &&
@@ -309,7 +331,7 @@ bool control_decode(const char *route,const cJSON *o,control_command_t *c)
 #include "control_catalog.inc"
 #undef CONTROL_COMMAND
         };
-        if(!op)return false;
+        if(!op || (strcmp(op,"stop") && has_wrist_options(o)))return false;
         for(unsigned i=0;i<CONTROL_OP_COUNT;i++)if(!strcmp(op,control_op_name(i)))return decode(routes[i],actions[i],args,c);
         return false;
     }

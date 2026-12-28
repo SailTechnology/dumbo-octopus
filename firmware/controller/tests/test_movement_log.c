@@ -83,7 +83,7 @@ int httpd_register_uri_handler(httpd_handle_t h,const httpd_uri_t *r){return ESP
 #include "../main/movement_log.c"
 static cJSON *read_page(const char *q){httpd_req_t r={.query=q};assert(log_get(&r)==ESP_OK);cJSON *o=cJSON_Parse(response);assert(o);return o;}
 static bool samples_close(float a,float b){return fabsf(a-b)<1e-5f;}
-static bool direct_hold,tuned,no_log,coord,maneuver,fast_stroke;
+static bool direct_hold,tuned,no_log,coord,maneuver,fast_stroke,wrist_lift;
 /* Replay synthetic pressure and gyro through the real water controller.
  * Keep placement, return and stop visible to the production 50 Hz logger. */
 static void next_water_frame(void){
@@ -112,6 +112,12 @@ static void next_water_frame(void){
                 .a_deg=tuned?32:45,.b_deg=40,.depth_kp=.68f,.depth_ki=.13f,.depth_kd=.95f,
                 .yaw_kp=.054f,.yaw_kd=.0233f,.yaw_pct=90,.forward_pct=100};
             if(coord){r->task.a_deg=45;r->task.forward_pct=water_wrist==2?85:0;}
+            if(wrist_lift){
+                r->task.wrist_assist=true;
+                r->task.a_deg=42;r->task.forward_pct=0;
+                r->task.wrist_hz=1;r->task.wrist_amp_pct=85;
+                r->task.wrist_close_pct=20;r->task.wrist_hold_pct=9;
+            }
             if(maneuver){
                 r->task.maneuver=true;
                 r->task.fast_stroke=fast_stroke;
@@ -136,6 +142,7 @@ static void next_water_frame(void){
         assert(pool_trial_begin(seq,water_sequence(id),test_ms*1000,tuned?r->task.run_s:water_seconds(id),.3f,.03f,.015f));
         if(tuned)seq->placement_ms=12000;
         seq->manual_stop_only=coord || maneuver;
+        if(wrist_lift)seq->surface_target_m=WRIST_SURFACE_M;
         test_trial.depth_control_enabled=true;
         test_trial.water_pressure_hz=water_wrist==WATER_FOLDED?10:50;
         trial_servo.reason="pool_trial_wait_placement";
@@ -160,6 +167,11 @@ static void next_water_frame(void){
         /* Arm, motion start and restore each advance the revision. */
         test_motion.parameter_revision=10+run*3;
         test_motion.depth_target_m=test_motion.depth_m=target;test_motion.depth_valid=true;
+        if(wrist_lift){
+            test_motion.depth_m=1;
+            test_motion.depth_error_m=1-target;
+            test_motion.output_us[2]=wrist_pulse_us(&r->task,0);
+        }
         test_motion.depth_sample_ms=test_motion.depth_raw_ms=test_ms;
         assert(motion_advance(&test_motion,test_ms,true,test_nav.attitude_quaternion,test_nav.gyro_rps));
         trial_servo.enabled=true;trial_servo.reason="pool_trial_running";
@@ -304,6 +316,7 @@ int main(int argc,char **argv){
         if(!strcmp(argv[1],"W1"))water_wrist=1;
         if(!strcmp(argv[1],"W2"))water_wrist=2;
         if(!strcmp(argv[1],"DIRECT")){direct_hold=true;water_wrist=2;}
+        if(!strcmp(argv[1],"WRIST16")){direct_hold=tuned=coord=wrist_lift=true;water_wrist=2;}
         if(!strcmp(argv[1],"COORD1") || !strcmp(argv[1],"COORD2")){
             direct_hold=tuned=coord=true;water_wrist=argv[1][5]-'0';
         }

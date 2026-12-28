@@ -672,7 +672,11 @@ static esp_err_t motion_output_begin_locked(const motion_config_t *config,const 
     const navigation_snapshot_t *nav,const depth_snapshot_t *depth,uint64_t now)
 {
     esp_err_t err=ESP_OK;
-    for(unsigned i=0;i<5 && err==ESP_OK;i++)err=write_channel(i,(uint16_t)lroundf(config->center_us[i]+config->trim_us[i]));
+    uint16_t initial[5];
+    for(unsigned i=0;i<5;i++)initial[i]=(uint16_t)lroundf(config->center_us[i]+config->trim_us[i]);
+    bool assist=s_water_owner && s_pool_trial.water.task.wrist_assist;
+    if(assist)initial[2]=wrist_pulse_us(&s_pool_trial.water.task,0);
+    for(unsigned i=0;i<5 && err==ESP_OK;i++)err=write_channel(i,initial[i]);
     if(err==ESP_OK) {
         uint32_t revision=s_motion.parameter_revision+1;
         bool saved=s_motion.parameters_saved && parameter_equal(&s_motion.config,config);
@@ -700,7 +704,12 @@ static esp_err_t motion_output_begin_locked(const motion_config_t *config,const 
             s_motion.end_ms=now+6000;
         s_state.deadline_ms=s_motion.deadline_ms;
         s_state.reason="motion_running";
-        for(unsigned i=0;i<5;i++)s_group.pulse_us[i]=(uint16_t)lroundf(config->center_us[i]+config->trim_us[i]);
+        if(assist){
+            s_motion.output_us[2]=initial[2];
+            s_pool_trial.water.wrist_pwm_us=initial[2];
+            s_pool_trial.water.wrist_trim_mn=s_pool_trial.water.weight_mn;
+        }
+        for(unsigned i=0;i<5;i++)s_group.pulse_us[i]=initial[i];
         s_state.pulse_us=s_state.target_us=s_group.pulse_us[4];
         servo_current_guard_begin(&s_group.protection,now,31);
         ++s_group.accepted_commands;
@@ -893,6 +902,7 @@ static esp_err_t water_start_checked(unsigned id,unsigned wrist,unsigned weight_
     installation_motion_preserve(&input,&s_motion.config);
     imu_mount_get(input.mount_deg,NULL);
     if(!motion_config_valid(&input) || !water_config(&input))goto done;
+    if(task && task->wrist_assist && (input.min_us[2]>500 || input.max_us[2]<2500))goto done;
     yaw_probe_result_t *r=&s_pool_trial.yaw_probe;
     bool same=(id==WATER_PAIR || id==WATER_LOCK) && seq->state==POOL_TRIAL_COMPLETE && s_pool_trial.water.id==WATER_PAIR &&
         s_pool_trial.water_pressure_hz==depth.config.rate_hz &&
@@ -921,6 +931,7 @@ static esp_err_t water_start_checked(unsigned id,unsigned wrist,unsigned weight_
     if(task){
         water.task=*task;
         seq->placement_ms=(uint32_t)task->wait_s*1000u;
+        if(task->wrist_assist)seq->surface_target_m=WRIST_SURFACE_M;
     }
     s_pool_trial.water=water;s_pool_trial.depth_control_enabled=true;
     s_pool_trial.water_pressure_hz=depth.config.rate_hz;
@@ -1198,6 +1209,8 @@ static void servo_task(void *argument)
             }
             if(trial_state==POOL_TRIAL_RUNNING && s_pool_motion_started && s_motion.active) {
                 s_motion.depth_target_m=target;
+                if(s_pool_trial.sequence.surface_target_m>0)
+                    s_motion.depth_error_m=s_motion.depth_m-target;
                 s_motion.depth_target_rate_mps=s_pool_trial.sequence.velocity_mps;
                 s_motion.depth_target_accel_mps2=reference_dt>0?
                     (s_motion.depth_target_rate_mps-previous_reference_rate)/reference_dt:0;

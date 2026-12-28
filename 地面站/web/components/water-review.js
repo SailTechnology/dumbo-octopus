@@ -75,6 +75,12 @@ export function mountWaterReview(section,names){
       if([15,16].includes(r.trial))metric('航向 PD · 限幅',p.yaw_kp+' / '+p.yaw_kd+' · '+p.yaw_pct+'%');
       if([11,16].includes(r.trial))metric('推进比例',p.forward_pct+'%');
       if(p.maneuver)metric('机动优先（试验）',p.strategy);
+      if(p.wrist_assist){
+        metric('定深目标 / 首次进入 ±2 cm','20 cm / '+(r.wrist_entry_s==null?'未进入':r.wrist_entry_s.toFixed(2)+' s'));
+        metric('腕部单拍频率 / 幅度上限',p.wrist_hz+' Hz / '+p.wrist_amp_pct+'%');
+        metric('收 / 停 / 展占比',[p.wrist_close_pct,p.wrist_hold_pct,100-p.wrist_close_pct-p.wrist_hold_pct].join(' / ')+' %');
+        metric('S2 指令'+(p.wrist_reverse?'（反向）':''),r.wrist_range_us.join(' 至 ')+' µs');
+      }
     }
     if(r.maneuver){
       const m=r.maneuver;

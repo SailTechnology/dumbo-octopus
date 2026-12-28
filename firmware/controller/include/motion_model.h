@@ -118,6 +118,16 @@ static inline float unified_stroke_ratio(const float q[UQ_COUNT],float side_warp
     return fminf(1+(max_ratio-1)*strength,2*base/(base+2*fabsf(q[U_AR])));
 }
 
+/* Derived only. No additional control, task, or log coordinates. */
+typedef struct { float warp,ratio; } unified_side_timing_t;
+
+static inline unified_side_timing_t unified_side_timing(const float q[UQ_COUNT],
+                                                        unsigned side,float limit)
+{
+    float warp=q[U_W]+(side?-q[U_DW]:q[U_DW]);
+    return (unified_side_timing_t){warp,unified_stroke_ratio(q,warp,limit)};
+}
+
 static inline float unified_timed_phase(float p,float warp,float ratio)
 {
     if(ratio<=1)return p;
@@ -130,12 +140,12 @@ static inline void unified_timed_angles(const float q[UQ_COUNT],float phase,floa
     const float rad=.0174532925199433f;
     for(unsigned side=0;side<2;side++) {
         float sign=side?-1:1;
-        float p=phase+(q[U_W]+sign*q[U_DW])*sinf(phase);
+        unified_side_timing_t timing=unified_side_timing(q,side,max_ratio);
+        float p=phase+timing.warp*sinf(phase);
         float a,b;
         if(max_ratio>1){
-            float warp=q[U_W]+sign*q[U_DW];
             /* Fast tasks share A/B timing; preserve their geometric loop. */
-            b=unified_timed_phase(p+q[U_BR]*sinf(2*phase),warp,unified_stroke_ratio(q,warp,max_ratio));
+            b=unified_timed_phase(p+q[U_BR]*sinf(2*phase),timing.warp,timing.ratio);
             a=b+q[U_AP]*rad;
         }else{
             a=p+q[U_AP]*rad+q[U_AR]*sinf(2*phase);

@@ -79,6 +79,14 @@ def normalize_compact1(data):
                  depth_sensor_m=p[9] if p[12] else None,depth_m=p[9] if p[12] else None,
                  depth_target_m=p[10] if p[12] else None,depth_error_m=p[9]-p[10] if p[12] else None,
                  depth_rate_mps=p[11] if p[12] else None,yaw_feedback_enabled=p[0] in (13,15,16) and p[12] and p[6]>0)
+        if 'wrist_progress' in data:
+            w=data['wrist_progress']
+            if (p[0]!=16 or p[13]!=2 or not isinstance(w,list) or len(w)!=4
+                    or w[0] not in ('ready','prepare','close','hold','open','recover')
+                    or type(w[1]) is not int or w[1]<0 or type(w[2]) is not int or not 500<=w[2]<=2500
+                    or type(w[3]) not in (int,float) or not math.isfinite(w[3])):
+                raise ValueError('S2 腕部遥测无效')
+            m['water_progress'].update(wrist_phase=w[0],wrist_strokes=w[1],wrist_pwm_us=w[2],wrist_trim_mn=w[3])
     if 'z' in data:
         # Compact depth: 0 unzeroed, 1 zeroed but stale, 2 fresh; mm; Hz.
         d=data['z']

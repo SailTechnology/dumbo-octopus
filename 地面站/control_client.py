@@ -31,8 +31,9 @@ class ControlClient:
 
     def arguments(self, payload, current):
         # A plan ID is local to one boot. Never retarget it after the motion GET.
+        task=payload.get('water_task',{})
         if payload.get('action')=='water_launch' or (payload.get('action')=='water_upload' and
-                payload.get('water_task',{}).get('maneuver') is True):
+                (task.get('maneuver') is True or task.get('wrist_assist') is True)):
             if (payload.get('boot_id')!=current.get('boot_id') or
                     payload.get('device_id')!=current.get('device_id',self.device_id)):
                 raise BoardSessionChanged('核对任务后主板已切换或重启，请重新上传')
@@ -207,6 +208,8 @@ class ControlClient:
         if endpoint=='/api/servo':return result
         try:
             data=self.raw(endpoint,timeout=1.5)
+            if op in ('motion.water_upload','motion.water_launch') and data.get('device_id')!=result['device_id']:
+                raise BoardSessionChanged('任务回读设备不符，原命令未重发')
             if data.get('boot_id',state['boot_id'])!=state['boot_id']:
                 raise BoardSessionChanged('执行后主板已重启，原命令未重发')
         except (OSError,RuntimeError,ValueError,http.client.HTTPException) as error:

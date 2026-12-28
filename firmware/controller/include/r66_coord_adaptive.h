@@ -9,7 +9,7 @@
 typedef struct {
     uint64_t now_ms, pressure_ms;
     float effort_n, yaw_u, heading_deg, yaw_rate_dps, depth_error_m, balance_n;
-    bool beat_end, valid, depth_ok, yaw_ok;
+    bool beat_end, valid, depth_ok, yaw_ok, wrist_assist;
 } r66_coord_sample_t;
 
 typedef struct {
@@ -160,7 +160,7 @@ static inline void r66_coord_response(r66_coord_adaptive_t *a,bool yaw,float x,f
     }
 }
 
-static inline void r66_coord_depth_end(r66_coord_adaptive_t *a,float balance)
+static inline void r66_coord_depth_end(r66_coord_adaptive_t *a,float balance,bool wrist_assist)
 {
     const r66_coord_beat_t *p=&a->beat;
     r66_coord_heave_t prev=a->previous;
@@ -182,8 +182,9 @@ static inline void r66_coord_depth_end(r66_coord_adaptive_t *a,float balance)
         r66_coord_discard(&a->lift,&a->estimate.lift_confidence);
         return;
     }
-    /* Local, effective 1 kg heave model. Difference full-beat pressure
-     * slopes at their centroids, never consecutive raw pressure samples. */
+    /* Difference whole-beat pressure slopes, never raw 5 ms samples.
+     * W4: nominal open disk added mass and projected vertical drag.
+     * The legacy fixed-wrist experiments retain their original scaling. */
     float dt=prev.to_end_s+centroid;
     if(!(dt>=.4f && dt<=1.6f)){
         r66_coord_discard(&a->lift,&a->estimate.lift_confidence);
@@ -191,9 +192,21 @@ static inline void r66_coord_depth_end(r66_coord_adaptive_t *a,float balance)
     }
     float mid_v=.5f*(v+prev.velocity);
     float accel=(v-prev.velocity)/dt;
-    float effect=-accel-(.31f+3.5f*fabsf(mid_v))*mid_v;
+    float effect=wrist_assist?-5.969f*accel-24.90f*fabsf(mid_v)*mid_v:
+                              -accel-(.31f+3.5f*fabsf(mid_v))*mid_v;
     float force=(prev.remaining_impulse+impulse)/dt;
     r66_coord_response(a,false,force,effect);
+    if(wrist_assist){
+        if(fabsf(mz)>.065f || fabsf(mid_v)>.035f ||
+           (mz*mid_v<0 && fabsf(mid_v)>.004f))return;
+        float estimate=force-effect/r66_coord_estimate(a).lift_scale;
+        float delta=r66_coord_bound(.48f*(estimate-balance),.012f*dt);
+        if(fabsf(delta)>.00012f){
+            a->estimate.trim_delta_n=delta;
+            ++a->estimate.trim_updates;
+        }
+        return;
+    }
 
     /* A persistent slow drift can identify the direction of a local trim
      * even when it cannot separate lift scale from a constant net load. */
@@ -269,7 +282,7 @@ static inline void r66_coord_adapt_step(r66_coord_adaptive_t *a,const r66_coord_
     if(s->pressure_ms<=s->now_ms && s->pressure_ms>a->pressure_ms)a->pressure_ms=s->pressure_ms;
     if(!s->beat_end || !fresh)return;
     bool whole=p->seconds>=.62f && p->seconds<=1.32f;
-    if(whole && !p->bad_depth && p->samples>=5)r66_coord_depth_end(a,s->balance_n);
+    if(whole && !p->bad_depth && p->samples>=5)r66_coord_depth_end(a,s->balance_n,s->wrist_assist);
     else{
         a->previous.valid=false;
         r66_coord_discard(&a->lift,&a->estimate.lift_confidence);

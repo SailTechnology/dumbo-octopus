@@ -26,16 +26,21 @@ typedef struct {
     float anchor, reference_hz, lag, gain, effective, bias, trim_n, model_support;
     float lift_confidence, yaw_confidence;
     unsigned lift_updates, trim_updates;
+    const char *wrist_phase;
+    unsigned wrist_strokes, wrist_pwm_us;
+    float wrist_trim_mn;
     water_task_t task;
 } water_result_t;
 #include "r66_online.h"
+#include "r66_wrist_front.h"
 typedef struct {
     r66_closed_t depth;
+    wrist_front_t front;
     water_online_t online;
     r66_coord_adaptive_t adaptive;
     const r66_plant_t *plant;
     float coord_limit_deg;
-    bool beat_end,combined,transient;
+    bool beat_end,combined,transient,wrist_assist;
     float effort_scale,capacity_error,capacity_gait[UQ_COUNT];
     uint32_t session, wrist, w4_extra_um;
     uint64_t sample_ms[10], rejected_ms, local_since_ms, gyro_clip_ms;
@@ -77,6 +82,8 @@ static inline bool water_task_allowed(const water_task_t *t,unsigned id,unsigned
        weight_mn<20 || weight_mn>150)return false;
     if(t->maneuver && id!=WATER_DIRECT && id!=WATER_COORD)return false;
     if(t->fast_stroke && wrist!=WATER_OPEN)return false;
+    if(t->wrist_assist && (id!=WATER_COORD || wrist!=WATER_OPEN || t->forward_pct!=0 ||
+       t->b_deg!=40 || t->maneuver || t->fast_stroke))return false;
     if(id==WATER_COORD)
         return t->yaw_kp>0 && t->a_deg>=30 && t->b_deg>=30 &&
             (t->forward_pct>=1 || (t->forward_pct==0 && t->b_deg==40));
@@ -101,9 +108,9 @@ static inline bool water_angles_allowed(unsigned wrist,bool online,const float a
 
 /* Back-check the integer pulses, including the fifth channel, before any
  * write. Only the rounding allowance is consumed here, not tracking margin. */
-static inline bool water_pulses_within(float a,const motion_config_t *c,const uint16_t us[5])
+static inline bool water_fin_pulses_within(float a,const uint16_t us[5])
 {
-    if(!(a>0) || !isfinite(a) || us[2]!=lroundf(c->center_us[2]+c->trim_us[2]))return false;
+    if(!(a>0) || !isfinite(a))return false;
     static const unsigned ch[4]={1,0,4,3};
     for(unsigned i=0;i<4;i++){
         float deg=fabsf((float)us[ch[i]]-1500)*(i%2?.06f:.09f);
@@ -111,6 +118,9 @@ static inline bool water_pulses_within(float a,const motion_config_t *c,const ui
     }
     return true;
 }
+
+static inline bool water_pulses_within(float a,const motion_config_t *c,const uint16_t us[5])
+{ return us[2]==lroundf(c->center_us[2]+c->trim_us[2]) && water_fin_pulses_within(a,us); }
 
 static inline bool water_pulses_allowed(unsigned wrist,bool online,const motion_config_t *c,const uint16_t us[5])
 { return water_pulses_within(water_a_limit(wrist,online),c,us); }
@@ -184,8 +194,9 @@ static inline float water_eq_unit(const water_task_t *t)
 
 /* R66-specific strict envelope. Use the common sensor transforms, trajectory
  * and installed PWM calibration; reject rather than clip any output. */
-static inline const char *water_advance_context(water_work_t *w,water_result_t *r,motion_snapshot_t *m,
-        uint64_t now,bool fresh,const double q[4],const double gyro[3],const r66_plant_view_t *view)
+static inline const char *water_advance_core(water_work_t *w,water_result_t *r,motion_snapshot_t *m,
+        uint64_t now,bool fresh,const double q[4],const double gyro[3],const r66_plant_view_t *view,
+        bool assist)
 {
     const motion_config_t *c=&m->config;
     unified_state_t *s=&m->unified;
@@ -209,11 +220,19 @@ static inline const char *water_advance_context(water_work_t *w,water_result_t *
     float min_hz=tuned?t->min_hz:.8f,max_hz=tuned?t->max_hz:YAW_K_MAX_HZ;
     float forward_scale=tuned?t->forward_pct*.01f:1;
     if(!amplitude || r->wrist!=w->wrist)return "water_wrist";
-    if(view && (!coord || t->maneuver))return "water_task";
+    /* The older host preview supplies synthetic feedback. The board path
+     * uses the one open prior and a fixed swept envelope, even between beats. */
+    if(t->wrist_assist && (view || !online))return "water_task";
+    if(assist){
+        if(!coord || !view || view->endpoint!=WATER_OPEN || w->wrist!=WATER_OPEN ||
+           t->fast_stroke)return "water_task";
+    }else if(view && (!coord || t->maneuver))return "water_task";
+    bool assisted=assist || t->wrist_assist;
     if(coord && s->initialized && (!w->plant || w->combined!=(view!=NULL) ||
-       (!view && w->plant->wrist!=w->wrist)))return "water_wrist";
+       w->wrist_assist!=assisted || (!view && w->plant->wrist!=w->wrist)))return "water_wrist";
     if(r->w4_extra_um!=w->w4_extra_um)return "water_clearance";
     float limit=water_a_limit(r->wrist,expanded);
+    if(t->wrist_assist)limit=fminf(limit,WRIST_SWEEP_DEG);
     if(view){
         const r66_plant_t *p=r66_plant(view->endpoint);
         if(!p || (!s->initialized && p->wrist!=w->wrist) ||
@@ -246,14 +265,23 @@ static inline const char *water_advance_context(water_work_t *w,water_result_t *
     }
     if(coord || t->maneuver){
         const r66_plant_t *p=r66_plant(view?view->endpoint:w->wrist);
-        bool moving=view && view->transient;
+        if(t->wrist_assist)wrist_front_step(&w->front,r,m,dt);
+        bool moving=t->wrist_assist?w->front.stage!=WR_READY:view && view->transient;
         if(!w->plant || w->plant->prior!=p->prior || moving!=w->transient){
-            if(w->plant)water_coord_rebase(w,r,m);
+            if(w->plant && assisted){
+                /* Same installation after a pulse. Flush partial beats and
+                 * regression windows, retaining the last qualified gains. */
+                w->adaptive=(r66_coord_adaptive_t){.estimate=w->adaptive.estimate};
+                w->capacity_error=0;
+                memset(w->capacity_gait,0,sizeof w->capacity_gait);
+                w->depth.next=0;
+            }else if(w->plant)water_coord_rebase(w,r,m);
             w->plant=p;
             w->effort_scale=water_coord_scale(w->plant);
             if(!(w->effort_scale>0))return "water_allocator";
         }
         w->combined=view!=NULL;
+        w->wrist_assist=assisted;
         w->transient=moving;
         w->coord_limit_deg=limit;
     }
@@ -267,9 +295,9 @@ static inline const char *water_advance_context(water_work_t *w,water_result_t *
         if(!online || !r->effective)r->effective=WATER_DIRECT_SCALE_DPS;
     }
     if(!w->gyro_clip_ms)s->filtered_yaw_rate_dps+=dt/(.15f+dt)*(rate-s->filtered_yaw_rate_dps);
-    b->next-=dt*s->q[U_F];
+    b->next-=dt*(t->wrist_assist?1:s->q[U_F]);
     if(b->next<=0){
-        b->next+=.1f;
+        b->next+=t->wrist_assist?.020f:.1f;
         s->flags=0;
         b->demand=YAW_K_DRIVE*(t->maneuver?water_maneuver_demand(w,r,m):
                                water_yaw_demand(r,m,w->locked));
@@ -304,7 +332,7 @@ static inline const char *water_advance_context(water_work_t *w,water_result_t *
        !motion_range(s->q[U_A],0,amplitude) || (coord?!motion_range(s->q[U_B],30,flap):s->q[U_B]!=flap) ||
        !motion_range(fabsf(b->drive),0,YAW_K_DRIVE))return "water_clearance";
     uint16_t pulses[5]={0};
-    pulses[2]=(uint16_t)lroundf(m->output_us[2]);
+    pulses[2]=t->wrist_assist?(uint16_t)r->wrist_pwm_us:(uint16_t)lroundf(m->output_us[2]);
     for(unsigned i=0;i<4;++i){
         unsigned ch=c->channel[i];
         float scale=c->pwm_half_span_us[i]/(i%2?c->flap_total_deg*.5f:90.f);
@@ -324,7 +352,11 @@ static inline const char *water_advance_context(water_work_t *w,water_result_t *
         if((coord || t->maneuver) && fabsf((float)pulses[ch]-previous_us)>step)return "water_pwm_limit";
         m->logical_us[i]=logical;m->output_us[ch]=pulse;
     }
-    if(!water_pulses_within(limit,c,pulses))return "water_clearance";
+    if(t->wrist_assist){
+        if(!water_fin_pulses_within(limit,pulses) || pulses[2]<500 || pulses[2]>2500 ||
+           pulses[2]<c->min_us[2] || pulses[2]>c->max_us[2])return "water_clearance";
+        m->output_us[2]=pulses[2];
+    }else if(!water_pulses_within(limit,c,pulses))return "water_clearance";
     if(t->maneuver)water_maneuver_beat(w,m,rate,dt,s->phase<previous_phase);
     if((coord || t->maneuver) && !water_coord_observe(w,r,m))return "water_allocator";
     if(coord){
@@ -347,8 +379,11 @@ static inline const char *water_advance_context(water_work_t *w,water_result_t *
     return NULL;
 }
 
-/* Board entry: a declared installation is immutable. No wrist trajectory
- * is inferred from an upload or dispatched to the unused PWM channel. */
+static inline const char *water_advance_context(water_work_t *w,water_result_t *r,motion_snapshot_t *m,
+        uint64_t now,bool fresh,const double q[4],const double gyro[3],const r66_plant_view_t *view)
+{ return water_advance_core(w,r,m,now,fresh,q,gyro,view,false); }
+
+/* Board entry. Only an explicit, uploaded wrist-assist task drives S2. */
 static inline const char *water_advance(water_work_t *w,water_result_t *r,motion_snapshot_t *m,
         uint64_t now,bool fresh,const double q[4],const double gyro[3])
 { return water_advance_context(w,r,m,now,fresh,q,gyro,NULL); }

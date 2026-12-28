@@ -92,6 +92,27 @@ button.danger:hover, button.danger:focus-visible { background:#8f1723; color:#ff
 .trial-commands #trial-upload:enabled{border-color:#087666;color:#006354;background:#f4fffb}
 .trial-inputs .trial-log{display:flex;flex-direction:row;align-items:center;justify-content:center;gap:6px;min-height:40px;align-self:end;font-weight:600}
 .trial-log input{width:18px;height:18px;accent-color:#007965}
+.trial .wrist-preset,#wrist-gait label.trial-log{display:flex;flex-direction:row;align-items:center;gap:6px;cursor:pointer}
+.trial .wrist-preset{flex-wrap:wrap;padding:10px 8px;margin:12px 0 0;border:1px solid #b9d5d4;border-radius:6px;background:#f4faf9;font-size:15px;color:#13564f}
+.trial .wrist-preset input{flex:none}
+.trial .wrist-preset span{margin-left:auto;font-size:14px}
+.trial .wrist-preset:has(:checked){background:#dcf3ee;border-color:#007b71;color:#006057}
+#wrist-gait{color:#415e68;font-size:14px;line-height:1.5;border-bottom:1px solid #d3e0e3;padding-bottom:10px}
+#wrist-gait .trial-actions{gap:4px 12px}
+#wrist-gait a{font-size:13px;color:#006057;text-underline-offset:3px}
+#wrist-gait .wrist-note{display:block;margin-bottom:8px}
+#wrist-gait .trial-inputs{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:0}
+#wrist-gait input:disabled{background:#edf4f5}
+.wrist-timing{background:#f0f6f7;margin-bottom:4px}
+.trial .wrist-timing :is(th,td){padding:3px 8px;font-size:14px;border:0}
+.wrist-timing thead th{color:#145c54;white-space:nowrap}
+.trial .wrist-timing tbody th{font-size:13px;font-weight:400}
+#wrist-live{border-top:0;margin-top:0;padding-top:0}
+#wrist-live output{color:#006057;overflow-wrap:anywhere}
+@media(max-width:460px),(min-width:851px) and (max-width:960px){
+ #wrist-gait .trial-inputs{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .trial .wrist-timing :is(th,td),.trial .wrist-timing tbody th{padding:3px;font-size:12px}
+}
 #trial-start{background:#007965}
 #trial-start:hover{background:#005d4e}
 .trial-commands #trial-upload:disabled,#trial-start:disabled{background:#d5e3e6;border-color:#d5e3e6;color:#425d67;cursor:not-allowed}

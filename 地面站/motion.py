@@ -1,6 +1,7 @@
 """Motion draft + observed board state. Never renew a lease in a worker."""
 from __future__ import annotations
 import copy
+import http.client
 import math
 import threading
 import time
@@ -30,6 +31,9 @@ WATER_COORD = 16
 COORD_ID = 'r66-coord-v1'
 MANEUVER_ID = 'r66-maneuver-v1'
 FAST_STROKE_ID = 'r66-fast-v1'
+WRIST_ASSIST_ID = 'r66-wrist-v1'
+WRIST_PCT_LIMITS = {'wrist_close_pct': (10,70), 'wrist_hold_pct': (0,30), 'wrist_amp_pct': (1,100)}
+WRIST_FIELDS = WRIST_PCT_LIMITS.keys() | {'wrist_assist','wrist_hz','wrist_reverse'}
 WINDOWS = {6:'short_8',7:'neutral_6'}
 
 TASK_LIMITS = {
@@ -41,12 +45,34 @@ TASK_LIMITS = {
 }
 
 
+def check_wrist_task(trial, wrist, task, staged):
+    if (not staged or trial!=WATER_COORD or wrist!=2 or task['forward_pct']!=0 or task['b_deg']!=40
+            or 'maneuver' in task or 'fast_stroke' in task):
+        raise ValueError('扑腕仅限上传后启动的 #16 展腕、零推进、B 为 40 度，不可叠加机动或快拍')
+    if task['wrist_assist'] is not True or type(task['wrist_reverse']) is not bool:
+        raise ValueError('扑腕开关只接受 true，反向须为布尔值')
+    hz=task['wrist_hz']
+    if type(hz) not in (int,float) or not .2<=hz<=1.5 or hz!=round(hz,2):
+        raise ValueError('腕拍频须为 0.20 至 1.50 Hz，步长 0.01 Hz')
+    for key,(low,high) in WRIST_PCT_LIMITS.items():
+        if type(task[key]) is not int or not low<=task[key]<=high:
+            raise ValueError(f'{key} 须为 {low} 至 {high} 的整数')
+    if task['wrist_close_pct']+task['wrist_hold_pct']>90:
+        raise ValueError('腕收拢与停留之和不能超过 90%')
+
+
 def check_task(trial, wrist, task, *, staged=False):
-    keys=TASK_LIMITS.keys() | ({'ballast_g','log_enabled'} if staged else set())
-    if isinstance(task,dict) and 'fast_stroke' in task:
-        keys|={'stroke_ratio','lift_ratio'}
-    if trial not in (10,11,WATER_DIRECT,WATER_COORD) or not isinstance(task,dict) or task.keys()-{'maneuver','fast_stroke'}!=keys:
+    if trial not in (10,11,WATER_DIRECT,WATER_COORD) or not isinstance(task,dict):
         raise ValueError('池试模式或任务字段不正确')
+    keys=TASK_LIMITS.keys() | ({'ballast_g','log_enabled'} if staged else set())
+    if 'fast_stroke' in task:
+        keys|={'stroke_ratio','lift_ratio'}
+    if 'wrist_assist' in task:
+        keys|=WRIST_FIELDS
+    if task.keys()-{'maneuver','fast_stroke'}!=keys:
+        raise ValueError('池试模式或任务字段不正确')
+    if 'wrist_assist' in task:
+        check_wrist_task(trial,wrist,task,staged)
     maneuver=task.get('maneuver',False)
     if type(maneuver) is not bool:
         raise ValueError('机动开关必须为布尔值')
@@ -89,7 +115,7 @@ def check_task(trial, wrist, task, *, staged=False):
 
 def wire_task(task):
     # Old boards use an exact key set. Never treat numeric 0/1 as booleans.
-    if isinstance(task,dict) and task.get('maneuver') is False:
+    if isinstance(task,dict) and 'wrist_assist' not in task and task.get('maneuver') is False:
         return {k:v for k,v in task.items() if k!='maneuver'}
     return task
 
@@ -104,24 +130,32 @@ def water_state(data):
     return data
 
 
-def check_water_plan(plan, wire):
+def bound_task(task):
+    return task.get('maneuver') is True or task.get('wrist_assist') is True
+
+
+def check_water_plan(plan, wire, *, launched=False):
     if not isinstance(plan,dict) or type(plan.get('plan_id')) is not int or not 0<plan['plan_id']<=0xffffffff:
-        raise RuntimeError('缺少有效板端任务编号，请重新上传')
+        raise RuntimeError('运行任务缺少有效编号' if launched else '缺少有效板端任务编号，请重新上传')
     expected=dict(id=wire['trial_id'],wrist=wire['wrist'],weight_mn=wire['weight_mn'],
                   w4_extra_um=wire.get('w4_extra_um',0))
     if 'plan_id' in wire:
         expected['plan_id']=wire['plan_id']
-    if wire['water_task'].get('maneuver'):
+    if not launched and bound_task(wire['water_task']):
         expected.update(parameter_revision=wire['parameter_revision'],prior_session=wire['prior_session'])
     task=plan.get('task')
     def matches(k,v):
+        if k in WRIST_PCT_LIMITS:
+            return type(task[k]) is int and task[k]==v
+        if k=='wrist_hz':
+            return type(task[k]) in (int,float) and .2<=task[k]<=1.5 and math.isclose(task[k],v,rel_tol=1e-7)
         if type(v) in (int,float):
             return type(task[k]) in (int,float) and math.isclose(task[k],v,rel_tol=1e-6)
         return task[k] is v
     if (any(type(plan.get(k)) is not int or plan[k]!=v for k,v in expected.items())
             or not isinstance(task,dict) or task.keys()!=wire['water_task'].keys()
             or not all(matches(k,v) for k,v in wire['water_task'].items())):
-        raise RuntimeError('板端任务已变化，请重新上传')
+        raise RuntimeError('运行任务与上传内容不符' if launched else '板端任务已变化，请重新上传')
     return plan['plan_id']
 
 
@@ -186,7 +220,7 @@ class MotionLink:
     def __init__(self, app):
         self.app = app
         self._plan_lock = threading.Lock()
-        self._verified_maneuver = None
+        self._verified_plan = None
         self.observed = {}
         self.received = 0
         self.error = ''
@@ -298,22 +332,25 @@ class MotionLink:
         url=a.require_live()
         with a.lock:
             monitor=a.server.monitor
+            device=a.device_id
             boot=(a.board or {}).get('boot_id')
         data=water_state(a.transport(url,'/api/motion',timeout=2))
         with a.lock:
             if (a.server.monitor is not monitor or a.source!='live' or
+                    a.device_id!=device or data.get('device_id')!=device or
                     data.get('protocol')!='dumbo_motion_v1' or data.get('boot_id')!=boot or
                     (a.board or {}).get('boot_id')!=boot):
                 raise RuntimeError('主板运动状态接口不可用')
         return {key:data.get(key) for key in (
-            'device_id','boot_id','session_id','parameter_revision','water_task_version','water_task_sha256','water_allocator','water_maneuver','water_fast_stroke','water','water_plan',
+            'device_id','boot_id','session_id','parameter_revision','water_task_version','water_task_sha256',
+            'water_allocator','water_maneuver','water_fast_stroke','water_wrist_assist','water','water_plan',
             'pool_trial_state','pool_trial_reason','pool_trial_wait_remaining_ms','servo_reason',
             'water_pressure_hz','water_pressure_measured_hz','depth_sensor_valid','depth_sensor_zeroed',
             'water_battery_ready','external_supply_mode','protection_latched','protection_enabled','imu_recording')}
 
-    def read_water_state(self, body, monitor):
+    def read_water_state(self, body, monitor, *, launched=False, response=None):
         a=self.app
-        current=water_state(a.transport(monitor.url,'/api/motion',timeout=1.5))
+        current=water_state(response if response is not None else a.transport(monitor.url,'/api/motion',timeout=1.5))
         if current.get('protocol')!='dumbo_motion_v1' or current.get('water_protocol')!=WATER_ID:
             raise RuntimeError('主板尚未提供当前池试协议')
         if body['action'] in ('water_upload','water_launch') and current.get('water_task_version')!=3:
@@ -322,20 +359,35 @@ class MotionLink:
             raise RuntimeError('当前固件不支持协同分配器')
         if body['trial_id']==WATER_DIRECT and current.get('water_direct_id')!=WATER_DIRECT:
             raise RuntimeError('当前固件不支持定深锁航')
-        if body.get('water_task',{}).get('maneuver'):
-            if body['water_task'].get('fast_stroke') and current.get('water_fast_stroke')!=FAST_STROKE_ID:
+        task=body.get('water_task',{})
+        if bound_task(task):
+            assist=task.get('wrist_assist') is True
+            name='扑腕' if assist else '机动'
+            capability,required=('water_wrist_assist',WRIST_ASSIST_ID) if assist else ('water_maneuver',MANEUVER_ID)
+            if task.get('fast_stroke') and current.get('water_fast_stroke')!=FAST_STROKE_ID:
                 raise RuntimeError('未确认主板快拍慢回能力')
-            if (current.get('water_maneuver')!=MANEUVER_ID or current.get('water_task_sha256')!=WATER_TASK_SHA256
+            if (current.get(capability)!=required or current.get('water_task_sha256')!=WATER_TASK_SHA256
                     or body['clearance_sha256']!=WATER_TASK_SHA256):
-                raise RuntimeError('未确认主板机动能力或任务协议不匹配，请检查固件和任务包')
+                raise RuntimeError(f'未确认主板{name}能力或任务协议不匹配，请检查固件和任务包')
+            # Placement changes the revision, and the first beat starts a new session.
+            expected={'boot_id':body['boot_id']}
+            if not launched:
+                expected.update(parameter_revision=body['parameter_revision'],session_id=body['prior_session'])
             with a.lock:
+                board=a.board or {}
                 if (a.source!='live' or a.server.monitor is not monitor or
                         current.get('device_id')!=a.device_id or body['device_id']!=a.device_id or
-                        (a.board or {}).get('boot_id')!=body['boot_id'] or
-                        any(type(current.get(k)) is not int or current[k]!=v for k,v in (
-                            ('boot_id',body['boot_id']),('parameter_revision',body['parameter_revision']),
-                            ('session_id',body['prior_session'])))):
-                    raise RuntimeError('机动任务的主板或会话已变化，请重新上传')
+                        board.get('device_id',a.device_id)!=a.device_id or board.get('boot_id')!=body['boot_id'] or
+                        any(type(current.get(k)) is not int or current[k]!=v for k,v in expected.items())):
+                    raise RuntimeError(f'{name}任务的主板或会话已变化，请重新上传')
+                # /api/motion has the capability; the bound telemetry carries the board family.
+                if assist and board.get('version') and not str(board['version']).endswith('-n8r8'):
+                    raise RuntimeError('扑腕仅适用于 V1 N8R8 主板，请核对 1.7.0-n8r8 或兼容固件')
+        if launched:
+            check_water_plan(current.get('water'),body,launched=True)
+            if current.get('pool_trial_state') not in ('waiting_placement','running'):
+                raise RuntimeError('未确认主板进入放置或运行状态')
+            return current
         if (current.get('pool_trial_state') not in ('idle','complete','cancelled','failed')
                 or current.get('pwm_enabled') is not False or current.get('active') is not False):
             raise RuntimeError('主板仍在执行动作或 PWM 未停')
@@ -407,11 +459,17 @@ class MotionLink:
             return wire,previous.get('plan_id') if isinstance(previous,dict) else None
         if launch:
             check_water_plan(current.get('water_plan'),wire)
-            verified=self._verified_maneuver
-            bound=verified and verified[0] is monitor and verified[1]['boot_id']==wire['boot_id']
-            if (bound and verified[1]!=wire) or (wire['water_task'].get('maneuver') and not bound):
-                raise RuntimeError('机动任务与本站上传回读不符，请重新上传')
-            wire={k:body[k] for k in ('action','device_id','boot_id','plan_id','parameter_revision','prior_session')}
+            verified=self._verified_plan
+            bound=(verified and verified[0] is monitor and verified[1]['boot_id']==wire['boot_id']
+                   and verified[1]['device_id']==wire['device_id'])
+            if bound and wire['water_task'].get('wrist_assist'):
+                # A station-wide stop goes through /api/servo, not MotionLink.command.
+                if verified[2] is not None and verified[2]!=a.server.stop_epoch:
+                    raise RuntimeError('扑腕任务上传后已停止，请重新上传')
+                # The launch form may contain float32 gains copied from the board.
+                check_water_plan(current.get('water_plan'),verified[1])
+            elif (bound and verified[1]!=wire) or (bound_task(wire['water_task']) and not bound):
+                raise RuntimeError('任务与本站上传回读不符，请重新上传')
         if current.get('imu_recording'):
             raise RuntimeError('主板 IMU 原始采集占用中，请先停止采集')
         if current.get('external_supply_mode'):
@@ -470,18 +528,23 @@ class MotionLink:
         water = action in ('pool_trial_start','water_upload','water_launch') and type(body.get('trial_id')) is int and body['trial_id'] in (10,11,12,13,14,WATER_DIRECT,WATER_COORD)
         if action in ('water_upload','water_launch') and not water:
             raise ValueError('任务编号无效')
-        if {'water_task','maneuver','fast_stroke','stroke_ratio','lift_ratio','confirm_water','wrist','clearance_checked','clearance_sha256','w4_extra_mm','w4_extra_um'} & body.keys() and not water and action not in ('stop','pool_trial_stop'):
+        if ({'water_task','maneuver','fast_stroke','stroke_ratio','lift_ratio','confirm_water','wrist',
+             'clearance_checked','clearance_sha256','w4_extra_mm','w4_extra_um',*WRIST_FIELDS} & body.keys()
+                and not water and action not in ('stop','pool_trial_stop')):
             raise ValueError('组合试验不兼容其他运动命令')
         if (('confirm_yaw_probe' in body or 'confirm_probe_window' in body) and not probe
                 and action not in ('stop','pool_trial_stop')):
             raise ValueError('自动辨识确认仅限池试 5、6、7')
         if water:
-            payload,previous_plan_id=self.water_request(body,monitor)
+            plan,previous_plan_id=self.water_request(body,monitor)
+            payload=plan
+            if action=='water_launch':
+                payload={k:plan[k] for k in ('action','device_id','boot_id','plan_id','parameter_revision','prior_session')}
             if (request_epoch is not None and a.server.stop_epoch!=request_epoch) or (
                     a.source!='live' or a.server.monitor is not monitor):
                 raise RuntimeError('已停止或连接已变化，取消本次池试')
             if action in ('water_upload','water_launch'):
-                self._verified_maneuver=None
+                self._verified_plan=None
         elif action in ('start', 'pool_trial_start'):
             confirm = (action=='pool_trial_start' and type(body.get('trial_id')) is int
                        and body['trial_id'] in (1,3) and body.get('confirm_yaw_recheck') is True)
@@ -560,16 +623,21 @@ class MotionLink:
                     raise RuntimeError('当前固件不支持运行中变频，请升级至 0.7.1 或更高版本')
                 payload['frequency_hz'] = target
         elif action in ('stop','pool_trial_stop'):
+            self._verified_plan=None
             payload = {'action': 'stop'}
         # No retry, and no background renewal after browser close/disconnect.
         result = a.transport(monitor.url, '/api/motion', payload, timeout=1.5)
         if result.get('accepted') is not True:
             raise RuntimeError('主板未接受运动命令')
-        if result.get('protocol') == 'dumbo_motion_v1':
+        wrist_plan=action in ('water_upload','water_launch') and body['water_task'].get('wrist_assist')
+        if wrist_plan and any(result.get(k)!=payload[k] for k in ('device_id','boot_id')):
+            raise RuntimeError('扑腕任务回执设备或开机号不符，请核实主板状态，未重发')
+        full=result.get('protocol')=='dumbo_motion_v1'
+        if full:
             if payload['action']=='stop' and result.get('pwm_enabled') is not False:
                 raise RuntimeError('主板尚未确认全部 PWM 停止')
             result=water_state(result)
-            self.accept(result, monitor)
+            if not wrist_plan:self.accept(result, monitor)
         else:
             # 快通道回执只证明命令完成，不伪造新会话号或刷新旧姿态年龄。
             control = result.get('control') or {}
@@ -582,20 +650,32 @@ class MotionLink:
             if payload['action']=='stop' and control.get('pwm_enabled') is not False:
                 raise RuntimeError('主板尚未确认全部 PWM 停止')
             result = {**result, 'motion_state_pending': True}
-        if action=='water_upload' and payload['water_task'].get('maneuver'):
-            # A completed control receipt does not contain the board's pending task.
-            current=self.read_water_state(payload,monitor)
+        if action=='water_upload' and bound_task(payload['water_task']):
+            # ControlClient.send already did an independent motion GET; a fast receipt did not.
+            response=result if wrist_plan and full and 'control' in result else None
+            current=self.read_water_state(payload,monitor,response=response)
             plan_id=check_water_plan(current.get('water_plan'),payload)
             if plan_id==previous_plan_id:
-                raise RuntimeError('未读回新的机动任务编号，请重新上传')
+                raise RuntimeError('未读回新的板端任务编号，请重新上传')
             if request_epoch is not None and a.server.stop_epoch!=request_epoch:
                 raise RuntimeError('上传回读期间已停止，请重新上传')
             self.accept(current,monitor)
-            self._verified_maneuver=(monitor,dict(copy.deepcopy(payload),action='water_launch',plan_id=plan_id))
+            launch=dict(copy.deepcopy(payload),action='water_launch',plan_id=plan_id)
+            self._verified_plan=(monitor,launch,request_epoch)
+        elif wrist_plan:
+            try:
+                current=self.read_water_state(plan,monitor,launched=True,response=result if full else None)
+            except (OSError,RuntimeError,ValueError,http.client.HTTPException) as error:
+                raise RuntimeError(f'扑腕启动已受理，回读未确认：{error}。请核实主板状态，未重发') from error
+            self.accept(current,monitor)
+        if wrist_plan:
+            result={**result,**current,'motion_state_pending':False}
         if action in ('water_upload','water_launch'):
             task=body['water_task']
+            duration=(f"扑腕 {task['wrist_hz']:.2f} Hz，水面下 0.20 m，手动停止，提醒 {task['run_s']} s"
+                      if task.get('wrist_assist') else f"运行 {task['run_s']} s")
             a.workspace.event('池试任务已上传' if action=='water_upload' else '已启动板端任务',
-                              detail=f"项目 {body['trial_id']}，运行 {task['run_s']} s，配重 {task['ballast_g']} g，日志 {task['log_enabled']}")
+                              detail=f"项目 {body['trial_id']}，{duration}，配重 {task['ballast_g']} g，日志 {task['log_enabled']}")
         elif action in ('start','pool_trial_start'):
             if not probe and not water:self.save({**config,'unified_yaw_recheck':False})
             wait=payload.get('water_task',{}).get('wait_s',20)

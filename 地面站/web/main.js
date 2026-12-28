@@ -2,7 +2,7 @@ import {api,notify} from './api.js';
 import {store,setState} from './store.js';
 import {mountTopbar} from './components/topbar.js';
 const pages={motion:'trial',engineering:'motion',servos:'servos',optical:'optical',navigation:'navigation',
-  installation:'installation',logs:'logs',force:'force',mapping:'mapping'};
+  installation:'installation',logs:'logs',force:'force',mapping:'mapping',wrist:'wrist'};
 const main=document.querySelector('#main');
 let generation=0;
 const top=mountTopbar(document.querySelector('#top'),navigate);

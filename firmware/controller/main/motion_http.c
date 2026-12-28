@@ -41,6 +41,14 @@ static void report_task(cJSON *parent,const water_task_t *t)
         cJSON_AddNumberToObject(task,"stroke_ratio",t->stroke_ratio);
         cJSON_AddNumberToObject(task,"lift_ratio",t->lift_ratio);
     }
+    if(t->wrist_assist){
+        cJSON_AddBoolToObject(task,"wrist_assist",true);
+        cJSON_AddNumberToObject(task,"wrist_hz",water_wrist_hz_rounded(t->wrist_hz));
+        cJSON_AddNumberToObject(task,"wrist_close_pct",t->wrist_close_pct);
+        cJSON_AddNumberToObject(task,"wrist_hold_pct",t->wrist_hold_pct);
+        cJSON_AddNumberToObject(task,"wrist_amp_pct",t->wrist_amp_pct);
+        cJSON_AddBoolToObject(task,"wrist_reverse",t->wrist_reverse);
+    }
 }
 
 static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const control_receipt_t *receipt)
@@ -111,6 +119,7 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON_AddStringToObject(o,"water_allocator",WATER_COORD_ID);
     cJSON_AddStringToObject(o,"water_maneuver",WATER_MANEUVER_ID);
     cJSON_AddStringToObject(o,"water_fast_stroke",WATER_FAST_ID);
+    cJSON_AddStringToObject(o,"water_wrist_assist",WATER_WRIST_ASSIST_ID);
     cJSON_AddNumberToObject(o,"water_task_version",3);
     cJSON_AddStringToObject(o,"water_task_sha256",WATER_TASK_SHA256);
     const water_plan_t *plan=&trial.pending;
@@ -149,6 +158,13 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
         cJSON_AddNumberToObject(v,"amplitude_a_deg",water->task.enabled?water->task.a_deg:water_amplitude(water->wrist,water->id));
         cJSON_AddNumberToObject(v,"plan_id",water->plan_id);
         if(water->task.enabled)report_task(v,&water->task);
+        if(water->task.enabled && water->task.wrist_assist){
+            const char *phase=water->wrist_phase;
+            cJSON_AddStringToObject(v,"wrist_phase",phase && *phase?phase:"ready");
+            cJSON_AddNumberToObject(v,"wrist_strokes",water->wrist_strokes);
+            cJSON_AddNumberToObject(v,"wrist_pwm_us",water->wrist_pwm_us);
+            cJSON_AddNumberToObject(v,"wrist_trim_mn",water->wrist_trim_mn);
+        }
         cJSON_AddNumberToObject(v,"amplitude_b_deg",water->task.enabled?water->task.b_deg:40);
         cJSON_AddBoolToObject(v,"prior_only",!water->plan_id);
         cJSON_AddNumberToObject(v,"weight_mn",water->weight_mn);

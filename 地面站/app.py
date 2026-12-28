@@ -821,7 +821,7 @@ class Handler(OpticalHandler):
                          '.json':'application/json; charset=utf-8', '.bin':'application/octet-stream',
                          '.ico':'image/x-icon', '.svg':'image/svg+xml', '.png':'image/png',
                          '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.webp':'image/webp',
-                         '.woff':'font/woff', '.woff2':'font/woff2'}
+                         '.woff':'font/woff', '.woff2':'font/woff2', '.wasm':'application/wasm'}
                 webroot = (ROOT/'web').resolve()
                 if not relative or '\\' in relative or any(p in ('', '.', '..') or ':' in p for p in parts):
                     return self.respond({'error':'资源路径无效'},status=404)
@@ -1041,7 +1041,7 @@ class Handler(OpticalHandler):
                 raise ValueError('请求必须为 JSON 对象')
             if self.path == '/gcs/api/view':
                 page = body.get('page')
-                if page not in ('optical', 'navigation', 'motion', 'servos', 'installation', 'logs', 'force', 'mapping'):
+                if page not in ('optical', 'navigation', 'motion', 'servos', 'installation', 'logs', 'force', 'mapping', 'wrist'):
                     raise ValueError('未知页面')
                 with app.lock:
                     app.view_page = page
@@ -1229,13 +1229,17 @@ def main():
     parser.add_argument('--data', type=Path)
     parser.add_argument('--no-browser', action='store_true')
     parser.add_argument('--restart', action='store_true')
-    parser.add_argument('--page', choices=('installation','parameters','overview','motion','mapping','servos','optical','navigation','force','logs','monitor','diagnostics','calibrate','beacons','fusion','layout','sensors','mission','simulation','records','settings','engineering'), default='overview')
+    parser.add_argument('--page', choices=('installation','parameters','overview','motion','mapping','servos','optical','navigation','force','logs','monitor','diagnostics','calibrate','beacons','fusion','layout','sensors','mission','simulation','records','settings','engineering','wrist'), default='overview')
     parser.add_argument('--fusion-config', type=Path)
     parser.add_argument('--no-discovery', action='store_true',help='本地预览不自动搜索或连接硬件')
     args = parser.parse_args()
+    if args.page == 'wrist':
+        args.no_discovery = True
     try:
         server = create_server(args.port, args.data)
     except OSError:
+        if args.page == 'wrist':
+            raise SystemExit(f'腕部预览端口 {args.port} 已占用，不替换现有服务')
         try:
             existing = request_json(f'http://127.0.0.1:{args.port}', '/api/health')
         except (OSError, ValueError, RuntimeError):
@@ -1271,7 +1275,8 @@ def main():
         from legacy_redirects import start_redirects
         redirects=start_redirects(server.server_port)
     url = f'http://127.0.0.1:{server.server_port}/#{args.page}'
-    print(f'Dumbo Ground Station {VERSION} | {url} | automatic controller discovery', flush=True)
+    discovery = 'no automatic discovery' if args.no_discovery else 'automatic controller discovery'
+    print(f'Dumbo Ground Station {VERSION} | {url} | {discovery}', flush=True)
     if not args.no_browser:
         webbrowser.open(url)
     try:

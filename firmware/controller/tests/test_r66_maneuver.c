@@ -90,26 +90,37 @@ static void anchors(void)
         q[U_F]=r66_grid_hz[i];
         for(int dir=-1;dir<=1;dir++){
             q[U_EQ]=dir*5;q[U_DW]=-.1f*dir;q[U_W]=0;
-            assert(r66_mnv_predict(q,b,false));
+            assert(r66_mnv_predict(q,b,0));
             for(unsigned j=0;j<6;j++)assert(fabsf(1000*b[j]-r66_predict(0,q[U_F],dir,j))<.0001f);
         }
         q[U_EQ]=q[U_DW]=0;q[U_W]=-.2f;
-        assert(r66_mnv_predict(q,b,false));
+        assert(r66_mnv_predict(q,b,0));
         assert(fabsf(1000*b[2]-r66_predict(1,q[U_F],0,2))<.0001f);
         assert(fabsf(1000*b[0]-r66_predict(1,q[U_F],0,0))<.0001f);
     }
     q[U_F]=1.1f;q[U_A]=35;
-    assert(r66_mnv_predict(q,b,false) && fabsf(1000*b[2]-70.393f)<.001f);
+    assert(r66_mnv_predict(q,b,0) && fabsf(1000*b[2]-70.393f)<.001f);
     q[U_F]=1.5f;q[U_B]=35;
     for(int dir=-1;dir<=1;dir++){
         q[U_EQ]=dir*6;q[U_DW]=-.12f*dir;
-        assert(r66_mnv_predict(q,b,false) && r66_mnv_predict(q,b,true));
+        assert(r66_mnv_predict(q,b,0));
         assert(fabsf(1000*b[0]-(dir?35.68045f:29.72039f))<.0001f);
         assert(fabsf(1000*b[2]-(dir?98.13919f:98.84339f))<.0001f);
         assert(fabsf(1000*b[5]-dir*3.75543f)<.0001f);
+        float timed[6];
+        assert(r66_mnv_predict(q,timed,2));
+        for(unsigned n=0;n<6;n++){
+            float expected=b[n];
+#if R66_TIMING_AVAILABLE
+            float sign=(n==1 || n==3 || n==5) && dir<0?-1.f:1.f;
+            expected+=sign*r66_timing_delta[dir?R66_RK:R66_R][2][4][n];
+#endif
+            assert(fabsf(timed[n]-expected)<1.e-7f);
+        }
     }
+    assert(!r66_mnv_predict(q,b,NAN) && !r66_mnv_predict(q,b,2.01f));
     q[U_DW]=.1f;
-    assert(!r66_mnv_predict(q,b,false));
+    assert(!r66_mnv_predict(q,b,0));
     puts("PASS Z/K+/K-/R anchors and family rejection");
 }
 
@@ -166,7 +177,7 @@ static void sweep(void)
                 assert(2*MOTION_PI*peak*q[U_F]<=water_stroke_dps(t)+.003f);
             }
             assert(q[U_A]+fabsf(q[U_EQ])<=limit+.0001f);
-            assert(r66_mnv_predict(q,body,t->fast_stroke) && body[2]>0 && q[U_EQ]*body[5]>=0);
+            assert(r66_mnv_predict(q,body,t->stroke_ratio) && body[2]>0 && q[U_EQ]*body[5]>=0);
             ++count;
         }
     }

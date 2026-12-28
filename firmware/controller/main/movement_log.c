@@ -316,10 +316,19 @@ static void logger_task(void *arg) {
                         trial.sequence.manual_stop_only?" end=manual":"",t->maneuver?1u:0u,
                         t->fast_stroke?" strategy=" WATER_FAST_ID:t->maneuver?" strategy=" WATER_MANEUVER_ID:"");
                     movement_log_event("water_setup",detail,0);
+                    if(t->wrist_assist){
+                        snprintf(detail,sizeof detail,"session=%lu target_m=%.2f hz=%.2f close=%.0f hold=%.0f amp=%.0f reverse=%u",
+                            (unsigned long)m.session_id,trial.sequence.surface_target_m,t->wrist_hz,
+                            t->wrist_close_pct,t->wrist_hold_pct,t->wrist_amp_pct,t->wrist_reverse?1u:0u);
+                        movement_log_event("water_wrist",detail,0);
+                    }
                     if(t->fast_stroke){
                         snprintf(detail,sizeof detail,"session=%lu stroke_ratio=%.8g lift_ratio=%.8g us_per_60=66000 timing=phase-v1",
                             (unsigned long)m.session_id,t->stroke_ratio,t->lift_ratio);
                         movement_log_event("water_timing",detail,0);
+                        snprintf(detail,sizeof detail,"session=%lu delta_sha=%s",
+                            (unsigned long)m.session_id,R66_TIMING_SHA);
+                        movement_log_event("timing_cfd",detail,0);
                     }
                 }
                 movement_log_event("motion_envelope",envelope,0);

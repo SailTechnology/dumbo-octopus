@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {readWaterLog,forwardTrial} from './web/water-review.js';
 
 const cases={
+  WRIST16:{trial:16,wrist:2,forward:0},
   MNV15:  {trial:15,wrist:2,forward:100},
   MNV16:  {trial:16,wrist:1,forward:0},
   MNV16F: {trial:16,wrist:2,forward:80},
@@ -26,6 +27,16 @@ function checkReview(name,input){
   assert.equal(run.task.forward_pct,forward);
   assert.equal(forwardTrial(run),cruise);
   assert.equal(run.plan_id,17);
+  if(name==='WRIST16'){
+    assert.equal(run.task.wrist_assist,true);
+    assert.equal(run.task.wrist_hz,1);
+    assert.deepEqual(run.wrist_range_us,[500,2200]);
+    assert.equal(run.wrist_entry_s,null);
+    assert.equal(run.manual_stop,true);
+    assert.ok(readWaterLog(input.replace('water_wrist','missing')).report.runs[0].error);
+    console.log('PASS',name,run.frames,'wrist frames');
+    return;
+  }
   assert.equal(run.task.maneuver,true);
   assert.equal(run.task.strategy,strategy);
   assert.equal(run.task.fast_stroke,fast?true:undefined);

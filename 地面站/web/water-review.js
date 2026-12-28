@@ -63,7 +63,7 @@ const scalar=a=>Array.isArray(a)&&a.length===1?a[0]:null;
 function event(run,action){
   const matches=run.events.filter(e=>e.action===action);
   check(matches.length===1&&matches[0].result===0,'事件缺失或冲突：'+action);
-  if(['motion_envelope','water_setup','water_task','water_timing','coord_model','coord_data','coord_reference','coord_assets','maneuver_cfd'].includes(action)){
+  if(['motion_envelope','water_setup','water_task','water_timing','water_wrist','coord_model','coord_data','coord_reference','coord_assets','maneuver_cfd'].includes(action)){
     // readExport maps pairs to an object, so check the original text for shadowed values.
     const pairs=matches[0].detail.split(' ').filter(Boolean).map(k=>k.split('='));
     check(pairs.every(p=>p.length===2&&p[0]&&p[1])&&new Set(pairs.map(p=>p[0])).size===pairs.length,
@@ -128,13 +128,24 @@ function taskSettings(run,envelope,trial,wrist,version){
   const [min_hz,start_hz,max_hz]=vector(data.hz,3),[a_deg,b_deg]=vector(data.ab,2);
   const [depth_kp,depth_ki,depth_kd]=vector(data.z,3),[yaw_kp,yaw_kd,yaw_pct]=vector(data.yaw,3);
   const wait_ms=Number(data.wait),run_s=Number(data.run),forward_pct=Number(data.fwd);
+  let assist;
+  if(run.events.some(e=>e.action==='water_wrist')){
+    const w=event(run,'water_wrist');
+    const hz=Number(w.hz),close=Number(w.close),hold=Number(w.hold),amp=Number(w.amp);
+    check(coord&&online&&!maneuver&&wrist===2&&forward_pct===0&&Number(w.target_m)===.20&&
+      w.session===String(run.id)&&inRange(hz,.2,1.5)&&[close,hold,amp].every(Number.isInteger)&&
+      inRange(close,10,70)&&inRange(hold,0,30)&&close+hold<=90&&inRange(amp,1,100)&&
+      ['0','1'].includes(w.reverse),'腕部步态、会话或定深目标不符');
+    assist={wrist_assist:true,wrist_hz:hz,wrist_close_pct:close,wrist_hold_pct:hold,
+      wrist_amp_pct:amp,wrist_reverse:w.reverse==='1'};
+  }
   check(Number.isInteger(wait_ms)&&inRange(wait_ms,1000,60000)&&Number.isInteger(run_s)&&inRange(run_s,3,120)&&
     inRange(min_hz,.8,1.5)&&inRange(start_hz,min_hz,max_hz)&&max_hz<=1.5&&
     inRange(a_deg,trial===11?25:30,waterAmplitude(wrist,trial,online))&&inRange(b_deg,trial===11?20:coord&&forward_pct>0?30:40,40)&&
     depth_kp>0&&depth_kp<=3&&depth_ki<=1&&depth_kd<=4&&yaw_kp<=.2&&yaw_kd<=.15&&
     (![15,16].includes(trial)||yaw_kp>0)&&inRange(yaw_pct,1,100)&&
     (inRange(forward_pct,1,100)||(coord&&forward_pct===0)),'任务参数越界');
-  return {online,...(model?{model}:{}),...(maneuver?{maneuver,strategy:setup.strategy}:{}),
+  return {online,...assist,...(model?{model}:{}),...(maneuver?{maneuver,strategy:setup.strategy}:{}),
     ...(fast?{fast_stroke:true,stroke_ratio:Number(timing.stroke_ratio),lift_ratio:Number(timing.lift_ratio)}:{}),
     min_hz,start_hz,max_hz,a_deg,b_deg,depth_kp,depth_ki,depth_kd,yaw_kp,yaw_kd,yaw_pct,forward_pct,wait_ms,run_s};
 }
@@ -196,7 +207,7 @@ function checkEnvelope(rows,run,trial,wrist,version,task){
   const map=event(run,'motion_mapping'),center=map.center?.split('/').map(Number);
   check(map.ch==='1/0/4/3'&&map.dir==='-1/-1/-1/-1'&&map.span==='1000/1000/1000/1000'&&
     Number(map.flap)===120&&center?.length===5&&[0,1,3,4].every(i=>center[i]===1500),'通道标定不符');
-  const limit=wrist===1?47.5:task?.online&&trial!==11?46:37.5,s2=rows[0].pwm_us?.[2];
+  const limit=task?.wrist_assist?42:wrist===1?47.5:task?.online&&trial!==11?46:37.5,s2=rows[0].pwm_us?.[2];
   check(s2===null||Number.isInteger(s2)&&inRange(s2,500,2500),'S2 脉宽无效');
   for(const [i,r] of rows.entries()){
     const u=r.pwm_us,q=r.gait_parameters,prev=rows[i-1];
@@ -205,7 +216,12 @@ function checkEnvelope(rows,run,trial,wrist,version,task){
     check(Number.isInteger(r.flags)&&(r.flags&119)===103,'传感器、运动或保护状态异常');
     check(!prev||(r.seq===prev.seq+1&&inRange(r.uptime_ms-prev.uptime_ms,1,35)&&r.control_ticks>prev.control_ticks),
       '采样间断或控制时钟停滞');
-    check(u?.length===5&&u[2]===s2&&[1,0,4,3].every((j,k)=>Number.isInteger(u[j])&&
+    if(task?.wrist_assist){
+      const stroke=task.wrist_reverse?2500-u?.[2]:u?.[2]-500;
+      check(Number.isInteger(u?.[2])&&inRange(stroke,0,20*task.wrist_amp_pct)&&near(scalar(r.depth_target_m),.20),
+        '腕部定位脉宽或目标深度不符');
+    }
+    check(u?.length===5&&(task?.wrist_assist||u[2]===s2)&&[1,0,4,3].every((j,k)=>Number.isInteger(u[j])&&
       Math.abs(1500-u[j])*(k%2?.06:.09)<=(k%2?40:limit)+.05),'PWM 超出腕态范围或 S2 变化');
     check(q?.length===12&&q.every(Number.isFinite)&&Number.isInteger(r.control_ticks),'步态记录不完整');
     if(!i&&r.control_ticks===0){
@@ -557,6 +573,12 @@ function analyze(run,poolTrials,version,confirmedStops){
     clipped_frames:rows.filter(r=>r.allocation_flags&128).length,
     isolated_frames:rows.filter(r=>r.flags&128).length,force_limited_pct:100*mean(rows.map(r=>Number(!!(r.allocation_flags&1024)))),
     tail_trim_mn:scalar(rows.at(-1).depth_integral_force_n)*1000,depth_trace:trace};
+  if(task?.wrist_assist){
+    const s2=rows.map(r=>r.pwm_us[2]);
+    out.wrist_range_us=[Math.min(...s2),Math.max(...s2)];
+    const entry=rows.find(r=>Math.abs(d(r))<=2);
+    out.wrist_entry_s=entry?(entry.uptime_ms-start)/1000:null;
+  }
   const setup=run.events.find(e=>e.action==='water_setup')?.fields;
   if(setup){
     check(setup.log==='1'&&Number(setup.prior_mN)===weight&&Number.isInteger(Number(setup.ballast_g))&&

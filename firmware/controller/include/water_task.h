@@ -5,6 +5,7 @@
 
 #define WATER_MANEUVER_ID "r66-maneuver-v1"
 #define WATER_FAST_ID "r66-fast-v1"
+#define WATER_WRIST_ASSIST_ID "r66-wrist-v1"
 
 /* One immutable RAM snapshot per run. Angles are requested half-strokes,
  * before differential yaw. Hard geometric and electrical limits stay local. */
@@ -25,6 +26,8 @@ typedef struct {
     bool maneuver; /* Optional, off unless explicitly requested for #15 or #16. */
     bool fast_stroke; /* Per-upload opt-in; no persistence or automatic upgrade. */
     float stroke_ratio, lift_ratio;
+    bool wrist_assist, wrist_reverse; /* V1 S2: normally 500 us open, 2500 us closed. */
+    float wrist_hz, wrist_close_pct, wrist_hold_pct, wrist_amp_pct;
 } water_task_t;
 
 typedef struct {
@@ -38,11 +41,27 @@ static inline bool water_log_samples(const water_task_t *task,uint32_t owner,uin
     return !task->enabled || task->log_enabled || !owner || owner!=session;
 }
 
+/* Keep wire values at 0.01 Hz precision for exact station readback. */
+static inline double water_wrist_hz_rounded(double hz)
+{ return round(100*hz)/100; }
+
+static inline bool water_wrist_pct_valid(float pct,float lo,float hi)
+{ return pct>=lo && pct<=hi && pct==floorf(pct); }
+
 static inline bool water_task_valid(const water_task_t *t)
 {
 #define CHECK_TASK_FIELD(k,lo,hi) if(!isfinite(t->k) || t->k<(lo) || t->k>(hi))return false;
     WATER_TASK_FIELDS(CHECK_TASK_FIELD)
 #undef CHECK_TASK_FIELD
+    if(t->wrist_assist){
+        if(t->maneuver || t->fast_stroke || !(t->wrist_hz>=.2f && t->wrist_hz<=1.5f) ||
+           t->wrist_hz!=roundf(100*t->wrist_hz)/100 ||
+           !water_wrist_pct_valid(t->wrist_close_pct,10,70) ||
+           !water_wrist_pct_valid(t->wrist_hold_pct,0,30) ||
+           !water_wrist_pct_valid(t->wrist_amp_pct,1,100) ||
+           t->wrist_close_pct+t->wrist_hold_pct>90)return false;
+    }else if(t->wrist_reverse || t->wrist_hz!=0 || t->wrist_close_pct!=0 ||
+             t->wrist_hold_pct!=0 || t->wrist_amp_pct!=0)return false;
     bool timing=t->fast_stroke?(t->maneuver && t->log_enabled &&
             t->stroke_ratio>=1 && t->stroke_ratio<=2 && t->lift_ratio>=1 && t->lift_ratio<=1.8f):
             t->stroke_ratio==0 && t->lift_ratio==0;

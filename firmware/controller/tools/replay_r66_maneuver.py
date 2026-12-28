@@ -137,10 +137,14 @@ def load(path, session, trial, contract):
     return meta, samples, config + '\n' + '\n'.join(lines) + '\n'
 
 
-def replay(exe, env, out, trial, maneuver, payload, samples, *, fast_stroke=False, pool=False):
-    mode = 'fast_stroke' if fast_stroke else 'maneuver' if maneuver else 'ordinary'
+def replay(exe, env, out, trial, maneuver, payload, samples, *, fast_stroke=False, pool=False, wrist_assist=False):
+    if wrist_assist and (fast_stroke or not maneuver or trial != 16):
+        raise ValueError('wrist replay needs normal-stroke #16 maneuver')
+    mode = 'wrist_assist' if wrist_assist else 'fast_stroke' if fast_stroke else 'maneuver' if maneuver else 'ordinary'
     args = [exe]
-    if pool or fast_stroke:
+    if wrist_assist:
+        args.append('--wrist-assist')
+    elif pool or fast_stroke:
         args.append('--fast-stroke' if fast_stroke else '--pool-160')
     result = subprocess.run(args, input=f'{trial} {int(maneuver)} {payload}', env=env,
                             stdout=subprocess.PIPE, text=True, check=True)

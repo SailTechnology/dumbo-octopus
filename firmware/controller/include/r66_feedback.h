@@ -86,6 +86,11 @@ static inline void water_depth_demand(water_work_t *w,water_result_t *r,motion_s
     float early=m->depth_rejected?0:unified_clip((4.f-b->elapsed)*.5f,0,1);
     float z=b->dz+early*(m->depth_error_m-b->dz);
     float v=b->vz+early*(m->depth_rate_mps-b->vz);
+    if(r->task.wrist_assist){
+        /* Same 150-450 ms regression horizon at 10, 20 and 50 Hz. */
+        v=m->depth_rate_mps;
+        z=m->depth_error_m;
+    }
     float prior=c->unified_net_weight_n;
     bool maneuver=water_maneuver_depth_active(r);
     if(maneuver && b->count>=5 && z>.06f){
@@ -110,6 +115,8 @@ static inline void water_depth_demand(water_work_t *w,water_result_t *r,motion_s
     bool online=r->task.enabled && r->plan_id;
     if(online)s->depth_integral_force=water_balance_limit(r,s->depth_integral_force);
     float target=net+s->depth_integral_force;
+    if(r->task.wrist_assist)
+        target=wrist_fin_demand(&w->front,&r->task,target,prior+s->depth_integral_force);
     if(maneuver && z>.06f){
         /* Under large downward displacements the balance estimate can be
          * much too low. Use remaining travel to request available lift while
@@ -132,12 +139,15 @@ static inline void water_depth_demand(water_work_t *w,water_result_t *r,motion_s
     float lo=online?water_effort(min_hz):.001f*water_lift_mn(forward,min_hz,b->demand);
     float hi=online?water_effort(max_hz):.001f*water_lift_mn(forward,max_hz,b->demand);
     bool integrate=fresh_pressure && pressure_dt>0 && pressure_dt<=.2005f;
+    if(r->task.wrist_assist && (fabsf(z)>.065f || fabsf(z)<.024f || fabsf(v)>.035f ||
+        (v*z<0 && fabsf(v)>.004f)))integrate=false;
     if(!water_trial(r->id))
         target=water_probe_trim(w,m,r->id,net,lo,hi,pressure_dt,fresh_pressure);
     if(r->id==WATER_COORD){
         /* A frequency-only ceiling is not the reachable lift of a variable
          * gait. Block integration into the previous constrained residual. */
-        if(fabsf(w->capacity_error)>.003f && b->dz*w->capacity_error>0)integrate=false;
+        if((w->wrist_assist && w->transient) ||
+           (fabsf(w->capacity_error)>.003f && b->dz*w->capacity_error>0))integrate=false;
     }else if(target<lo || target>hi)s->flags|=U_FORCE_LIMITED|U_DEPTH_RESIDUAL;
     if(maneuver){
         bool hold=w->maneuver_turn || w->transient ||

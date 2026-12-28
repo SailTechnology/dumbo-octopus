@@ -1,6 +1,6 @@
 /* Host-only companion to replay_r66_maneuver.py and replay_r66_160.py. No device IO. */
 #include <stdio.h>
-#include "r66_water.h"
+#include "r66_wrist_assist.h"
 
 #define REPLAY_FAST_RATIO 2.f
 #define REPLAY_LIFT_RATIO 1.5f
@@ -38,7 +38,8 @@ int main(int argc,char **argv)
         return 0;
     }
     bool fast=argc==2 && !strcmp(argv[1],"--fast-stroke");
-    bool pool=fast || (argc==2 && !strcmp(argv[1],"--pool-160"));
+    bool assist=argc==2 && !strcmp(argv[1],"--wrist-assist");
+    bool pool=fast || assist || (argc==2 && !strcmp(argv[1],"--pool-160"));
     if(argc!=1 && !pool)return 2;
     water_result_t r={0};
     water_task_t *t=&r.task;
@@ -66,12 +67,19 @@ int main(int argc,char **argv)
     motion_snapshot_t m;
     motion_begin(&m,&c,origin-5,r.session);
     water_work_t w={.session=r.session,.wrist=r.wrist,.w4_extra_um=r.w4_extra_um};
-    const float limit=water_a_limit(r.wrist,r.id!=WATER_FORWARD);
+    /* Synthetic empty actuator only. The archive has no wrist telemetry. */
+    const r66_wrist_profile_t fixture=r66_wrist_preview_profile(300,1600);
+    r66_wrist_assist_t wrist={0};
+    float position=0;
+    if(assist && (!t->maneuver || r.id!=WATER_COORD ||
+       !r66_wrist_assist_begin(&wrist,&w,&fixture,m.updated_ms)))return 3;
     printf("ms,seq,hz,depth_goal_hz,yaw_cmd,eq_deg,dw,warp,a_deg,b_deg,da_deg,rb_deg,fb_deg,"
          "a_peak_deg,b_peak_deg,a_limit_deg,pwm0_us,pwm1_us,pwm2_us,pwm3_us,pwm4_us,"
          "saturated,flags,trim_mn,yaw_bias_dps,forward_fraction,forward_target_n,"
-         "turn,floor_hz,trim_updates,lift_updates,yaw_updates,yaw_lost%s\n",
-         pool?",phase_rad,ar,br,ap_deg,stroke_ratio,lift_ratio,ratio_plus,ratio_minus,pwm_clip_mask":"");
+         "turn,floor_hz,trim_updates,lift_updates,yaw_updates,yaw_lost%s%s\n",
+         pool?",phase_rad,ar,br,ap_deg,stroke_ratio,lift_ratio,ratio_plus,ratio_minus,pwm_clip_mask":"",
+         assist?",depth_error_m,v_down_mps,up_eq_mn,gap_eq_mn,assist_phase,assist_blocks,confirm_frames,"
+                "wrist_cmd,virtual_position,last_endpoint,transient,pulses":"");
     for(;;){
         unsigned seq,n,flags,alloc,imu_age,pressure_ms,rejections;
         double deg[3],dps[3],q[4],gyro[3];
@@ -107,8 +115,15 @@ int main(int argc,char **argv)
             }
             unified_state_t *s=&m.unified;
             s->yaw_cycle.sensor_rejected=!fresh || w.gyro_clip_ms!=0;
-            const char *err=water_advance(&w,&r,&m,now,fresh,q,gyro);
+            const char *err;
+            if(assist){
+                position+=.125f*(wrist.wrist.command-position);
+                r66_wrist_feedback_t feedback={now,position,true};
+                r66_wrist_permit_t permit={.empty_confirmed=true,.power_ok=true};
+                err=r66_wrist_assist_advance(&wrist,permit,feedback,&w,&r,&m,now,fresh,q,gyro);
+            }else err=water_advance(&w,&r,&m,now,fresh,q,gyro);
             if(err){fprintf(stderr,"seq=%u ms=%u: %s\n",seq,ms,err);return 5;}
+            float limit=assist?w.coord_limit_deg:water_a_limit(r.wrist,r.id!=WATER_FORWARD);
             if(((s->flags&WATER_M_ACTIVE)!=0)!=t->maneuver){
                 fprintf(stderr,"seq=%u ms=%u: maneuver flag mismatch\n",seq,ms);return 5;
             }
@@ -139,8 +154,8 @@ int main(int argc,char **argv)
                    s->target[4],w.maneuver_turn,w.maneuver_floor,r.trim_updates,r.lift_updates,r.updates,
                    s->yaw_cycle.lost);
             if(pool){
-                float plus=unified_stroke_ratio(g,g[U_W]+g[U_DW],t->stroke_ratio);
-                float minus=unified_stroke_ratio(g,g[U_W]-g[U_DW],t->stroke_ratio);
+                float plus=unified_side_timing(g,0,t->stroke_ratio).ratio;
+                float minus=unified_side_timing(g,1,t->stroke_ratio).ratio;
                 if(fabsf(g[U_DW]-r66_mnv_dw(g[U_F],g[U_EQ],g[U_W]))>.00001f){
                     fprintf(stderr,"seq=%u ms=%u: DW mismatch\n",seq,ms);return 7;
                 }
@@ -162,6 +177,10 @@ int main(int argc,char **argv)
                 printf(",%.9g,%.17g,%.17g,%.9g,%g,%g,%.17g,%.17g,%u",s->phase,g[U_AR],g[U_BR],g[U_AP],
                        t->stroke_ratio,t->lift_ratio,plus,minus,clipped);
             }
+            if(assist)printf(",%.8g,%.8g,%.8g,%.8g,%u,%u,%u,%.8g,%.8g,%u,%d,%u",
+                m.depth_error_m,m.depth_rate_mps,1000*s->target[2],1000*w.capacity_error,
+                (unsigned)wrist.phase,wrist.blocks,wrist.samples,wrist.wrist.command,position,
+                wrist.wrist.view.endpoint,w.transient,wrist.pulses);
             putchar('\n');
         }
     }

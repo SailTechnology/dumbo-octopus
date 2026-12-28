@@ -198,6 +198,11 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(mk['yaw_feedback_enabled'])
         coord=[16,2,0,0,0,16.1,16.1,12,60.5,.63,.6,.001,True,2]
         self.assertTrue(normalize_compact1(dict(row,water_progress=coord))['motion']['yaw_feedback_enabled'])
+        wrist=['close',4,2200,78.52]
+        report=normalize_compact1(dict(row,water_progress=coord,wrist_progress=wrist))['motion']['water_progress']
+        self.assertEqual([report[k] for k in ('wrist_phase','wrist_strokes','wrist_pwm_us','wrist_trim_mn')],wrist)
+        for bad in [wrist[:-1],['open',3,2501,74.5],['hold',4,500,float('nan')]]:
+            with self.assertRaises(ValueError):normalize_compact1(dict(row,water_progress=coord,wrist_progress=bad))
         coord[7]=181
         self.assertEqual(normalize_compact1(dict(row,water_progress=coord))['motion']['water_progress']['updates'],181)
         for i,value in ((6,30),(8,140),(2,1),(7,-1)):

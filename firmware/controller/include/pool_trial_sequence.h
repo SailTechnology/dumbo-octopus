@@ -39,6 +39,7 @@ typedef struct {
     float velocity_mps;
     float hold_s;
     bool manual_stop_only;
+    float surface_target_m; /* Zero keeps the existing placement-depth hold. */
     uint32_t placement_ms;
     float travel_m;
     float speed_mps;
@@ -214,8 +215,9 @@ static inline pool_trial_state_t pool_trial_update(pool_trial_sequence_t *s,
         s->reason = "running";
         pool_trial_set_stage(s, (s->trial_id == 1 || pool_trial_probe(s->trial_id)) ? POOL_TRIAL_STAGE_HOLD_HIGH :
                                  (s->trial_id == 2 || s->trial_id == 4) ? POOL_TRIAL_STAGE_HOLD_INITIAL :
-                                 POOL_TRIAL_STAGE_FORWARD, now_us, s->reference_m);
-        *target_out = s->reference_m;
+                                 POOL_TRIAL_STAGE_FORWARD, now_us,
+                             s->surface_target_m>0 ? s->surface_target_m : s->reference_m);
+        *target_out = s->target_m;
         return s->state;
     }
     if (!depth_valid || !isfinite(depth_m)) {

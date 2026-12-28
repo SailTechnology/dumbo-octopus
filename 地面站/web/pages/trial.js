@@ -1,6 +1,6 @@
 import {api,bind} from '../api.js';
 import {store,subscribe,fresh} from '../store.js';
-import {fields,fastRatios,schema,checkPackage,matchesTask} from '../water-package.js';
+import {fields,fastRatios,wristFields,wristAssistId,checkWrist,schema,checkPackage,matchesTask} from '../water-package.js';
 import {waterAmplitude,wrists,protocol,taskProof,coordMap,maneuverId,maneuverTrial,fastStrokeId} from '../water-review.js';
 import {mountWaterReview} from '../components/water-review.js';
 import {downloadBoardLog} from './logs.js';
@@ -17,7 +17,9 @@ function ratioText(n){
   if(!Number.isFinite(n))return '未确认';
   return (Number(n.toFixed(2))===n?n.toFixed(2):String(n))+'×';
 }
-const boardTaskName=w=>taskName(w.id,w.task?.forward_pct)+
+const boardTaskName=w=>w.task?.wrist_assist===true?
+  `#16 池底起浮 · 水面下 0.20 m · 扑腕单拍 ${number(w.task.wrist_hz)} Hz · 幅度上限 ${w.task.wrist_amp_pct}%`:
+  taskName(w.id,w.task?.forward_pct)+
   (w.task?.maneuver===true?' · 机动优先（试验）':'')+(w.task?.fast_stroke===true?
     ' · 快拍慢回（试验） · 相位最高 '+ratioText(w.task.stroke_ratio)+' · 上浮双程 '+ratioText(w.task.lift_ratio):'');
 const stages={idle:'待机',waiting_placement:'放置倒计时',running:'运行中',centering:'回中保持',
@@ -30,7 +32,7 @@ const failures={water_imu:'陀螺持续超量程或失效',water_pressure:'压�
   water_allocator:'协同分配或模型输出无效',water_session:'控制会话异常',water_timing:'控制周期超时',water_output_busy:'输出被占用或保护未就绪',
   water_config_changed:'安装参数发生变化',motion_start_rejected:'起拍被拒绝',motion_driver_error:'PWM 驱动写入失败'};
 const number=(x,n=2)=>Number.isFinite(x)?x.toFixed(n):'--';
-const inputs=Object.fromEntries(Object.entries(fields).map(([key,[name,min,max,step]])=>
+const inputs=Object.fromEntries(Object.entries({...fields,...wristFields}).map(([key,[name,min,max,step]])=>
   [key,`<label>${name}<input id="${key}" type="number" required min="${min}" max="${max}" step="${step}"></label>`]));
 const ratioInputs=Object.entries(fastRatios).map(([key,[name,min,max,step]])=>
   `<div><label for="${key}">${name}</label><output id="${key}-value" for="${key}"></output>
@@ -39,6 +41,10 @@ const advanced=['min_hz','max_hz','a_deg','b_deg','depth_kp','depth_ki','depth_k
 const segment=(key,values,labels)=>`<div class="trial-switch trial-${key}">${values.map((v,i)=>
   `<label><input type="radio" name="${key}" value="${v}" ${i?'':'checked'}><span>${labels[v]}</span></label>`).join('')}</div>`;
 const metrics=[['depth','深度 / m'],['yaw','航向 / °'],['hz','拍频 / Hz'],['elapsed','运行 / s']];
+const wristMetrics=[['phase','腕部阶段'],['strokes','已完成 / 拍'],['pwm','S2 指令 / µs'],['trim','配平 / mN']];
+const wristDefaults={run_s:60,a_deg:42,depth_kp:1,depth_ki:.05,depth_kd:3.8};
+const phases={ready:'就绪',prepare:'准备',close:'收拢',hold:'停留',open:'复展',recover:'恢复'};
+const timingLabels={close:'收拢',hold:'停留',open:'复展'};
 const activeStages=['waiting_placement','running','centering'];
 const liveMotion=m=>fresh()&&m.fresh===true&&m.device_id&&
   [m.boot_id,m.parameter_revision,m.session_id].every(Number.isInteger);
@@ -46,18 +52,50 @@ const sameContext=(b,m)=>['device_id','boot_id','session_id','parameter_revision
 const maneuverCapable=(b,id,fast)=>b?.water_maneuver===maneuverId && b.water_task_version===3 &&
   b.water_task_sha256===taskProof && (id!==16||b.water_allocator===coordMap) &&
   (!fast||b.water_fast_stroke===fastStrokeId);
+const wristCapability={water_wrist_assist:wristAssistId,water_task_version:3,water_task_sha256:taskProof,water_allocator:coordMap};
+const wristCapable=b=>Object.entries(wristCapability).every(([k,v])=>b?.[k]===v);
+const wristReady=(b,m)=>wristCapable(b)&&sameContext(b,m)&&
+  Object.entries(wristCapability).every(([k,v])=>m[k]===undefined||m[k]===v);
+const optionName=t=>t?.wrist_assist?'扑腕':t?.maneuver?'机动':'';
 const idleReadback=b=>['idle','complete','cancelled','failed'].includes(b?.pool_trial_state);
 const currentPlan=(p,b)=>p?.parameter_revision===b.parameter_revision && p.prior_session===b.session_id;
 
 export function mount(root){
   root.className='trial';
-  root.innerHTML=`<div class="trial-title"><h1>池试控制</h1><span id="device-info"></span><button id="trial-zero">水面归零</button></div>
+  root.innerHTML=`<div class="trial-title"><h1>池试控制</h1><span id="device-info"></span><a class="button" href="#wrist">腕部预演</a><button id="trial-zero">水面归零</button></div>
     <div class="trial-columns">
     <section><div class="trial-heading"><h2>下轮任务</h2><div class="trial-actions"><button id="import-task">导入</button><button id="export-task">导出</button><button id="defaults">重置</button></div></div>
     <input type="file" id="package-file" hidden accept=".json,application/json">
     <div id="trial-fields">
-      ${segment('kind',[15,16,10,11],modes)}
-      ${segment('wrist',[2,1],wrists)}
+      <label class="trial-log wrist-preset">
+        <input type="checkbox" id="wrist-assist" autocomplete="off" aria-controls="wrist-gait">
+        <strong>V1 池底起浮 · 鳍腕定深</strong><span>水面下 0.20 m</span>
+      </label>
+      <div id="trial-modes">
+        ${segment('kind',[15,16,10,11],modes)}
+        ${segment('wrist',[2,1],wrists)}
+      </div>
+      <div id="wrist-gait" hidden>
+        <div class="trial-actions"><small id="wrist-status" role="status"></small>
+          <a href="#servos" title="S2 端点须预先写入舵机 EEPROM，池试只输出 PWM">舵机与保护 › S2 腕部端点</a></div>
+        <small class="wrist-note">频率只定义单拍时长，拍间有恢复间隔。收展为半余弦，额定幅度是上限。</small>
+        <div class="trial-inputs">${Object.keys(wristFields).map(k=>inputs[k]).join('')}</div>
+        <div class="trial-actions">
+          <label class="trial-log"><input type="checkbox" id="wrist_reverse" autocomplete="off">S2 反向</label>
+          <span id="wrist-direction"></span>
+        </div>
+        <div id="wrist-preview">
+          <table class="wrist-timing" aria-label="幅度上限时的单拍 PWM 指令">
+            <thead><tr><th>半余弦</th>${Object.entries(timingLabels).map(([k,label])=>
+              `<th scope="col">${label} <output id="wrist-${k}-pct"></output></th>`).join('')}</tr></thead>
+            <tbody>${[['ms','时长 / ms'],['slope','峰值斜率 / µs/ms']].map(([id,label])=>
+              `<tr><th scope="row">${label}</th>${Object.keys(timingLabels).map(k=>
+                `<td><output id="wrist-${k}-${id}"></output></td>`).join('')}</tr>`).join('')}</tbody>
+          </table>
+          <small id="wrist-limit"></small>
+        </div>
+        <div id="wrist-error" class="bad" role="alert"></div>
+      </div>
       <div id="forward-row" class="trial-inputs" hidden>
         ${inputs.forward_pct}
         <label class="forward-range"><span id="forward-zero" hidden>零推进对照</span>
@@ -98,9 +136,11 @@ export function mount(root){
     <section><div class="trial-heading"><h2>主板实况</h2><strong id="stage"></strong></div>
       <div id="running-task"></div><div id="fault" class="bad" role="alert"></div>
       <div class="trial-metrics">${metrics.map(([k,label])=>`<div>${label}<output id="live-${k}">--</output></div>`).join('')}</div>
+      <div id="wrist-live" class="trial-metrics" hidden>${wristMetrics.map(([k,label])=>
+        `<div>${label}<output id="live-wrist-${k}">--</output></div>`).join('')}</div>
       <div class="trial-heading"><h2>舵机输出</h2><strong id="pwm-state"></strong></div>
       <table><thead><tr><th>通道</th><th>PWM 指令 / µs</th><th>电流 / A</th><th>母线 / V</th></tr></thead>
-      <tbody>${['B1','A1','中位','B2','A2'].map((label,i)=>`<tr><td>S${i} · ${label}</td><td id="pulse-${i}"></td><td id="amp-${i}"></td><td id="volt-${i}"></td></tr>`).join('')}</tbody></table>
+      <tbody>${['B1','A1','腕部','B2','A2'].map((label,i)=>`<tr><td>S${i} · ${label}</td><td id="pulse-${i}"></td><td id="amp-${i}"></td><td id="volt-${i}"></td></tr>`).join('')}</tbody></table>
       </section>
     </div>
     <section id="results"><div class="trial-actions"><h2>试验数据</h2>
@@ -110,18 +150,21 @@ export function mount(root){
   const el=id=>root.querySelector('#'+id);
   const start=el('trial-start'),upload=el('trial-upload'),maneuver=el('maneuver');
   const fast=el('fast-stroke'),logging=el('log_enabled');
+  const assist=el('wrist-assist'),reverse=el('wrist_reverse');
   const ratios={};
   const forward=el('forward_pct'),slider=el('forward-slider'),confirmForward=el('confirm-forward');
   let cachedFull=false;
-  let staged=null,pendingManeuver=null;
+  let staged=null,pendingOption=null;
   let kind=15,wrist=2,busy=false,epoch=0,boardKey='',readKey='',last=null,readIndex=0;
-  let acceptedFrom=null,reportedStage='',nextRead=0;
+  let acceptedFrom=null,reportedStage='',nextRead=0,nextWristRead=0;
   const inform=(text,error=false)=>{
     el('command-status').textContent=text;
     el('command-status').classList.toggle('bad',error);
   };
-  const key=()=>`r66.task.v3.${kind}.${wrist}`;
+  const key=()=>`r66.task.v3.${kind}.${wrist}${assist.checked?'.wrist':''}`;
   const values=()=>Object.fromEntries(Object.keys(fields).map(k=>[k,el(k).valueAsNumber]));
+  const wristValues=()=>({wrist_assist:true,wrist_reverse:reverse.checked,
+    ...Object.fromEntries(Object.keys(wristFields).map(k=>[k,el(k).valueAsNumber]))});
   function setRatio(k,value){
     // A range input snaps to its step. Preserve an imported value until that slider moves.
     ratios[k]=value;
@@ -137,7 +180,31 @@ export function mount(root){
     water_task.ballast_g=el('ballast_g').value===''?null:el('ballast_g').valueAsNumber;
     if(maneuver.checked)water_task.maneuver=true;
     if(fast.checked)Object.assign(water_task,{fast_stroke:true},ratios);
+    if(assist.checked)Object.assign(water_task,wristValues());
     return checkPackage({schema,trial_id:kind,wrist,weight_mn,water_task});
+  }
+  function previewWrist(){
+    const t=wristValues(),open=t.wrist_reverse?2500:500,close=3000-open;
+    el('wrist-direction').textContent=`展开 ${open} · 收拢 ${close} µs`;
+    try{checkWrist(t);}
+    catch(e){
+      el('wrist-error').textContent=e.message;
+      el('wrist-preview').hidden=true;
+      return;
+    }
+    el('wrist-error').textContent='';
+    el('wrist-preview').hidden=false;
+    const span=(close-open)*t.wrist_amp_pct/100;
+    const pct={close:t.wrist_close_pct,hold:t.wrist_hold_pct,open:100-t.wrist_close_pct-t.wrist_hold_pct};
+    for(const [k,p] of Object.entries(pct)){
+      const ms=10*p/t.wrist_hz;
+      // Peak derivative of the half-cosine PWM command, at the amplitude ceiling.
+      const slope=k==='hold'?0:(k==='close'?span:-span)*Math.PI/(2*ms);
+      el('wrist-'+k+'-pct').value=p+'%';
+      el('wrist-'+k+'-ms').value=String(+ms.toFixed(1));
+      el('wrist-'+k+'-slope').value=(slope>0?'+':'')+slope.toFixed(3);
+    }
+    el('wrist-limit').textContent=`幅度上限时 ${open} → ${open+span} → ${open} µs · 实际扑腕由主板自适应调节`;
   }
   function plan(){
     const v=values();
@@ -147,6 +214,11 @@ export function mount(root){
     if(kind===16){
       el('b_deg').readOnly=v.forward_pct===0;
       if(v.forward_pct===0)el('b_deg').value=v.b_deg=40;
+      if(assist.checked){
+        previewWrist();
+        el('plan').textContent=`#16 展腕 · 零推进 · A ≤ ${Math.min(v.a_deg,42)}°（含偏置 ≤ 42°） / B 固定 40° · 到时仅提醒，按急停结束`;
+        return;
+      }
       const b=v.forward_pct===0?'B 固定 40°':'B ≤ '+v.b_deg+'°';
       el('plan').textContent=`${wrists[wrist]} · ${taskName(kind,v.forward_pct)} · A ≤ ${v.a_deg}° / ${b} · 模型外推`;
       return;
@@ -158,10 +230,14 @@ export function mount(root){
       (wrist===2&&kind!==11?' · W4 净空目标 10 mm':'')+(kind===11&&v.b_deg!==40?' · 模型外推':'');
   }
   function load(reset=false,pkg=null){
-    kind=Number(root.querySelector('[name=kind]:checked').value);
-    wrist=Number(root.querySelector('[name=wrist]:checked').value);
-    el('maneuver-row').hidden=!maneuverTrial(kind);
-    el('fast-stroke-row').hidden=!maneuverTrial(kind)||wrist!==2;
+    if(pkg)assist.checked=pkg.water_task.wrist_assist===true;
+    const aided=assist.checked;
+    kind=aided?16:Number(root.querySelector('[name=kind]:checked').value);
+    wrist=aided?2:Number(root.querySelector('[name=wrist]:checked').value);
+    el('trial-modes').hidden=aided;
+    el('wrist-gait').hidden=!aided;
+    el('maneuver-row').hidden=aided||!maneuverTrial(kind);
+    el('fast-stroke-row').hidden=aided||!maneuverTrial(kind)||wrist!==2;
     maneuver.checked=pkg?.water_task.maneuver===true;
     fast.checked=pkg?.water_task.fast_stroke===true;
     loadRatios(pkg?.water_task);
@@ -174,16 +250,21 @@ export function mount(root){
     el('b_deg').min=kind===16?30:20;
     el('b_deg').readOnly=kind!==11&&kind!==16;
     forward.min=slider.min=kind===16?0:1;
-    el('forward-row').hidden=kind!==11&&kind!==16;
+    el('forward-row').hidden=aided||(kind!==11&&kind!==16);
     for(const k of ['yaw_kp','yaw_kd','yaw_pct'])el(k).parentElement.hidden=kind!==15&&kind!==16;
-    const base={a_deg:max,run_s:{15:60,10:16,11:8,16:8}[kind],forward_pct:kind===16?50:100};
+    const base=aided?wristDefaults:{a_deg:max,run_s:{15:60,10:16,11:8,16:8}[kind],forward_pct:kind===16?50:100};
     let saved;
     if(pkg)saved={...pkg.water_task,weight_mn:pkg.weight_mn};
     else try{if(reset)localStorage.removeItem(key());else saved=JSON.parse(localStorage.getItem(key()));}catch{}
     // Older drafts may contain full thrust even when the operator never edited this field.
-    cachedFull=!pkg&&kind===16&&saved?.forward_pct===100;
+    cachedFull=!aided&&!pkg&&kind===16&&saved?.forward_pct===100;
     confirmForward.checked=false;
     for(const [k,def] of Object.entries(fields))el(k).value=Number.isFinite(saved?.[k])?saved[k]:base[k]??def[4];
+    if(aided){
+      forward.value=0;
+      for(const [k,def] of Object.entries(wristFields))el(k).value=saved?.[k]??def[4];
+      reverse.checked=saved?.wrist_reverse===true;
+    }
     if(kind!==11&&kind!==16)el('b_deg').value=40;
     plan();
   }
@@ -198,7 +279,10 @@ export function mount(root){
     load(true);changed();inform('已恢复本项目默认值');
   };
   el('trial-fields').oninput=e=>{
-    if(e.target.type==='radio'){load();changed();return;}
+    if(e.target.type==='radio'||e.target===assist){
+      if(e.target.type==='radio')assist.checked=false;
+      load();changed();return;
+    }
     if(Object.hasOwn(fastRatios,e.target.id)){
       setRatio(e.target.id,e.target.valueAsNumber);
       changed();return;
@@ -210,8 +294,9 @@ export function mount(root){
     plan();
     changed();
     if(e.target===maneuver||e.target===fast||e.target===confirmForward)return;
-    if(Object.keys(fields).every(k=>el(k).validity.valid)){
-      try{localStorage.setItem(key(),JSON.stringify(values()));}catch{}
+    if(Object.keys(fields).every(k=>el(k).validity.valid)&&(!assist.checked||!el('wrist-preview').hidden)){
+      const saved=assist.checked?{...values(),...wristValues()}:values();
+      try{localStorage.setItem(key(),JSON.stringify(saved));}catch{}
     }
   };
   el('import-task').onclick=()=>el('package-file').click();
@@ -230,7 +315,7 @@ export function mount(root){
     try{
       const a=document.createElement('a');
       a.href=URL.createObjectURL(new Blob([JSON.stringify(draft(),null,2)],{type:'application/json'}));
-      a.download='R66-'+kind+'-W'+wrist+'-'+el('run_s').value+'s'+(maneuver.checked?'-maneuver':'')+(fast.checked?'-fast':'')+'.json';
+      a.download='R66-'+kind+'-W'+wrist+'-'+el('run_s').value+'s'+(assist.checked?'-wrist':'')+(maneuver.checked?'-maneuver':'')+(fast.checked?'-fast':'')+'.json';
       a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1500);
     }catch(e){inform(e.message,true);}
   };
@@ -250,6 +335,9 @@ export function mount(root){
     const live=liveMotion(m);
     const on=live&&m.pwm_enabled===true;
     const state=live?stage:'offline';
+    const progress=m.water_progress||m.water;
+    const wristRunning=state==='running'&&m.pool_trial_id===16&&last?.water?.task?.wrist_assist===true&&sameContext(last,m);
+    const compactWrist=progress?.wrist_phase!==undefined;
     const due=state==='running' && [m.pool_trial_reason,m.reason].includes('duration_reached_manual_stop');
     const lock=live&&(s.protection?.latched||s.mode==='locked');
     const reasons=[m.servo_reason,m.pool_trial_reason,m.reason];
@@ -297,11 +385,16 @@ export function mount(root){
       const stamp=id+':'+m.session_id+':'+m.parameter_revision+':'+stage;
       // The POST owns its readback until it finishes. A simultaneous SSE
       // stage change must not invalidate that request or resend the task.
-      if(!busy&&stamp!==readKey&&Date.now()>=nextRead){readKey=stamp;void readTask();}
+      // Some compact streams carry only the fixed wrist ID. Refresh the full
+      // water snapshot only for an active assist task, one read at a time.
+      const refreshWrist=wristRunning&&!compactWrist&&Date.now()>=nextWristRead;
+      if(!busy&&(stamp!==readKey||refreshWrist)&&Date.now()>=nextRead){
+        readKey=stamp;nextWristRead=Infinity;void readTask();
+      }
     }else{
       readKey='';last=null;
-      if(pendingManeuver===epoch){
-        ++epoch;++readIndex;inform('连接中断，机动任务未确认，未重发',true);
+      if(pendingOption?.n===epoch){
+        ++epoch;++readIndex;inform('连接中断，'+pendingOption.name+'任务未确认，未重发',true);
       }
       if(staged){staged=null;inform('连接中断，启动确认已失效',true);}
     }
@@ -311,7 +404,7 @@ export function mount(root){
     // upload. Wait for a fresh idle readback that advertises the allocator.
     const compatible=!!last && (kind!==16 || last.water_allocator===coordMap);
     const ready=live&&maneuverReady(last,m);
-    maneuver.disabled=!maneuverTrial(kind)||(live&&!ready&&!maneuver.checked);
+    maneuver.disabled=assist.checked||!maneuverTrial(kind)||(live&&!ready&&!maneuver.checked);
     el('maneuver-status').textContent=!live?'离线草稿':!ready?'未确认主板机动能力':
       maneuver.checked?'机动优先已选':'主板支持';
     el('maneuver-status').classList.toggle('bad',!!(live&&maneuver.checked&&!ready));
@@ -319,25 +412,37 @@ export function mount(root){
     const fastReady=eligible&&live&&maneuverReady(last,m,true);
     fast.disabled=!eligible||(live&&!fastReady&&!fast.checked);
     el('fast-ratios').hidden=!fast.checked;
-    const ratioLocked=!fast.checked||busy||acceptedFrom!==null||activeStages.includes(stage)||
+    const tuningLocked=busy||acceptedFrom!==null||activeStages.includes(stage)||
       activeStages.includes(last?.pool_trial_state)||m.active||m.pwm_enabled;
-    for(const k of Object.keys(fastRatios))el(k).disabled=!!ratioLocked;
+    for(const k of Object.keys(fastRatios))el(k).disabled=!fast.checked||!!tuningLocked;
+    for(const k of [...Object.keys(wristFields),'wrist_reverse'])el(k).disabled=!assist.checked||!!tuningLocked;
     el('fast-stroke-status').textContent=!maneuver.checked?'需机动优先':!logging.checked?'需运动日志':
       live&&!fastReady?'未确认主板快拍能力':fast.checked?'同频 · 最高倍率，非整拍倍速':live?'主板支持 · 默认关闭':'离线草稿';
     el('fast-stroke-status').classList.toggle('bad',!!(live&&fast.checked&&!fastReady));
-    const selectedReady=fast.checked?fastReady:ready;
-    if(staged?.pkg.water_task.maneuver && (!selectedReady || !idleReadback(last) || last.water_plan?.plan_id!==staged.plan_id ||
+    const assistedReady=live&&wristReady(last,m);
+    el('wrist-status').textContent=!live?'离线草稿 · 适配 1.7.0-n8r8':!assistedReady?'未确认 V1 扑腕能力 · 适配 1.7.0-n8r8':'V1 主板支持扑腕';
+    el('wrist-status').classList.toggle('bad',live&&!assistedReady);
+    const selectedReady=assist.checked?assistedReady:fast.checked?fastReady:ready;
+    const stagedOption=optionName(staged?.pkg.water_task);
+    if(stagedOption && (!selectedReady || !idleReadback(last) || last.water_plan?.plan_id!==staged.plan_id ||
         !currentPlan(last.water_plan,last)||!matchesTask(last.water_plan,staged.pkg))){
-      staged=null;inform('机动任务确认已失效，请重新上传',true);
+      staged=null;inform(stagedOption+'任务确认已失效，请重新上传',true);
     }
     const unconfirmed=cachedFull&&forward.valueAsNumber===100&&!confirmForward.checked;
-    upload.disabled=blocked || !compatible || unconfirmed || (maneuver.checked&&(!selectedReady||!idleReadback(last)));
+    upload.disabled=blocked || !compatible || unconfirmed || (assist.checked&&el('wrist-preview').hidden) ||
+      ((maneuver.checked||assist.checked)&&(!selectedReady||!idleReadback(last)));
     start.disabled=upload.disabled || !staged;
     el('trial-zero').disabled=blocked;
     const w=last?.water;
-    const actual=w&&w.id===m.pool_trial_id&&w.wrist===(m.water_progress||m.water)?.wrist?
+    el('wrist-live').hidden=!wristRunning;
+    const feedback=wristRunning?(compactWrist?progress:w):null;
+    el('live-wrist-phase').value=phases[feedback?.wrist_phase]||'--';
+    el('live-wrist-strokes').value=number(feedback?.wrist_strokes,0);
+    el('live-wrist-pwm').value=number(feedback?.wrist_pwm_us,0);
+    el('live-wrist-trim').value=number(feedback?.wrist_trim_mn);
+    const actual=w&&w.id===m.pool_trial_id&&(w.wrist===progress?.wrist||wristRunning)?
       `${wrists[w.wrist]} · ${boardTaskName(w)} · ${w.weight_mn} mN`+(w.task?
-        ` · ${w.task.run_s} s · ${w.task.log_enabled?'日志开':'日志关'} · 配重 ${w.task.ballast_g??'未记录'}${w.task.ballast_g==null?'':' g'}`:''):'';
+        ` · ${w.task.wrist_assist?'按急停结束 · 提醒 ':''}${w.task.run_s} s · ${w.task.log_enabled?'日志开':'日志关'} · 配重 ${w.task.ballast_g??'未记录'}${w.task.ballast_g==null?'':' g'}`:''):'';
     const warning=kind===16&&!compatible?'未确认协同分配器':'';
     el('running-task').textContent=live?[actual,warning].filter(Boolean).join(' · '):'';
   }
@@ -350,7 +455,7 @@ export function mount(root){
         last=null;readKey='';nextRead=Date.now()+500;return;
       }
       if(!activeStages.includes(b.pool_trial_state))acceptedFrom=null;
-      last=b;status();return b;
+      last=b;nextWristRead=Date.now()+400;status();return b;
     }catch{
       if(token===readIndex){last=null;nextRead=Date.now()+2000;readKey='';}
       return null;
@@ -373,21 +478,22 @@ export function mount(root){
       device_id:m.device_id,boot_id:m.boot_id,prior_session:m.session_id,parameter_revision:m.parameter_revision,
       confirm_water:protocol,clearance_sha256:taskProof};
     if(launch)body.plan_id=staged.plan_id;
-    const n=++epoch;
-    if(pkg.water_task.maneuver)pendingManeuver=n;
+    const n=++epoch,task=pkg.water_task,name=optionName(task);
+    const ready=(b,m)=>task.wrist_assist?wristReady(b,m):maneuverReady(b,m,task.fast_stroke);
+    if(name)pendingOption={n,name};
     ++readIndex;busy=true;staged=null;status();inform(launch?'正在启动':'正在上传任务');
     try{
       let previousPlan;
-      if(pkg.water_task.maneuver){
+      if(name){
         const b=await readTask();
         if(n!==epoch)return;
         const current=store.state.motion||{};
-        if(!available(current)||!maneuverReady(b,current,pkg.water_task.fast_stroke)||!sameContext(b,m)||!idleReadback(b))
-          throw Error('未确认当前主板机动能力或状态，未发送命令');
+        if(!available(current)||!ready(b,current)||!sameContext(b,m)||!idleReadback(b))
+          throw Error('未确认当前主板'+name+'能力或状态，未发送命令');
         const p=b.water_plan;
         previousPlan=p?.plan_id;
         if(launch&&(p?.plan_id!==body.plan_id||!currentPlan(p,b)||!matchesTask(p,pkg)))
-          throw Error('机动任务回读已变化，请重新上传');
+          throw Error(name+'任务回读已变化，请重新上传');
       }
       const result=await api('/gcs/api/motion',body);
       if(n!==epoch)return;
@@ -400,19 +506,19 @@ export function mount(root){
         const p=b.water_plan;
         if(!p||!Number.isInteger(p.plan_id)||p.plan_id<=0||p.plan_id>0xffffffff)
           throw Error('板端没有返回任务编号，未启用启动');
-        if(pkg.water_task.maneuver&&(!maneuverReady(b,m,pkg.water_task.fast_stroke)||!idleReadback(b)||!currentPlan(p,b)||p.plan_id===previousPlan))
-          throw Error('主板机动能力或任务上下文不一致，请重新上传');
+        if(name&&(!ready(b,m)||!idleReadback(b)||!currentPlan(p,b)||p.plan_id===previousPlan))
+          throw Error('主板'+name+'能力或任务上下文不一致，请重新上传');
         if(!matchesTask(p,pkg))throw Error('板端任务与草稿不一致，请重新上传');
         staged={plan_id:p.plan_id,pkg};
-        inform('任务 #'+p.plan_id+' 已回读 · '+boardTaskName(p)+' '+p.task.run_s+' s · 未启动');
+        inform('任务 #'+p.plan_id+' 已回读 · '+boardTaskName(p)+(task.wrist_assist?' · 提醒 ':' ')+p.task.run_s+' s · 未启动');
       }else if(b.pool_trial_state==='failed')inform('起拍失败：'+(failures[b.pool_trial_reason]||b.pool_trial_reason),true);
-      else if(pkg.water_task.maneuver&&(!maneuverCapable(b,kind,pkg.water_task.fast_stroke)||!matchesTask(b.water,pkg)))
-        inform('启动已受理，机动任务回读不一致，请核实主板状态，未重发',true);
+      else if(name&&(!(task.wrist_assist?wristCapable(b):maneuverCapable(b,kind,task.fast_stroke))||!matchesTask(b.water,pkg)))
+        inform('启动已受理，'+name+'任务回读不一致，请核实主板状态，未重发',true);
       else if(b.water?.plan_id===body.plan_id&&activeStages.includes(b.pool_trial_state))
         inform('任务 #'+body.plan_id+' 已启动 · '+boardTaskName(b.water));
       else inform('启动已受理，运行状态未确认，未重发',true);
     }catch(e){if(n===epoch)inform(e.message,true);}
-    finally{pendingManeuver=null;busy=false;status();}
+    finally{pendingOption=null;busy=false;status();}
   }
   upload.onclick=()=>submit(false);
   start.onclick=()=>submit(true);
