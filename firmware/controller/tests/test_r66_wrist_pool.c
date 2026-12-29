@@ -199,9 +199,9 @@ static void check_variable(void)
         wrist_front_t a={0};
         r.wrist_strokes=r.wrist_close_ms=r.wrist_cycle_ms=0;
         r.wrist_stroke_pct=0;
-        wrist_front_step(&a,&r,&m,.005f);
+        wrist_front_step(&a,&r,&m,m.updated_ms,.005f);
         assert(a.stage==WR_PREPARE && !wrist_transient(&a,t) && !r.wrist_close_ms);
-        for(int j=0;j<42 && a.stage==WR_PREPARE;j++)wrist_front_step(&a,&r,&m,.005f);
+        for(int j=0;j<42 && a.stage==WR_PREPARE;j++)wrist_front_step(&a,&r,&m,m.updated_ms,.005f);
         assert(a.stage==WR_CLOSE && wrist_transient(&a,t));
         unsigned ms=r.wrist_close_ms, hold=0, open=0;
         float pct=r.wrist_stroke_pct;
@@ -209,7 +209,7 @@ static void check_variable(void)
         /* A new observation cannot resize or interrupt a stroke in flight. */
         m.depth_error_m=i?0:.85f;
         for(unsigned j=0;j<250 && a.stage!=WR_RECOVER;j++){
-            wrist_front_step(&a,&r,&m,.005f);
+            wrist_front_step(&a,&r,&m,m.updated_ms,.005f);
             assert(r.wrist_close_ms==ms && r.wrist_cycle_ms==ms+800 && r.wrist_stroke_pct==pct);
             if(a.stage==WR_HOLD)hold+=5;
             if(a.stage==WR_OPEN)open+=5;

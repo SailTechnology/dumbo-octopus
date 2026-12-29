@@ -155,9 +155,9 @@ class ValidationTests(unittest.TestCase):
         cfg = wfd.validate_config({})
         self.assertEqual(cfg.servo, 0)
         self.assertEqual((cfg.endpoint_a_us, cfg.endpoint_b_us), (1500, 2200))
-        self.assertAlmostEqual(cfg.release_fraction, 0.5)
+        self.assertAlmostEqual(cfg.release_fraction, 0.67)
         self.assertEqual(wfd.pulse_at(0.0, cfg), cfg.endpoint_a_us)
-        self.assertEqual(wfd.pulse_at(0.5, cfg), cfg.endpoint_b_us)
+        self.assertEqual(wfd.pulse_at(0.4, cfg), cfg.endpoint_b_us)
 
     def test_rejects_bad_values(self):
         bad = [
@@ -186,14 +186,14 @@ class ValidationTests(unittest.TestCase):
         self.assertAlmostEqual(cfg.release_fraction, 0.75)
 
     def test_timing_and_speed_summary(self):
-        data = wfd.validate_config({"frequency_hz": 1, "release_fraction": 0.75}).as_dict()
+        data = wfd.validate_config({"frequency_hz": 1, "hold_ms": 0, "hold_a_ms": 0, "release_fraction": 0.75}).as_dict()
         self.assertAlmostEqual(data["period_ms"], 1000)
         self.assertAlmostEqual(data["drive_ms"], 250)
         self.assertAlmostEqual(data["release_ms"], 750)
         self.assertAlmostEqual(data["release_speed_ratio"], 1 / 3)
 
     def test_hold_validation_and_timing(self):
-        cfg = wfd.validate_config({"frequency_hz": 1, "hold_ms": 200, "release_fraction": 0.5})
+        cfg = wfd.validate_config({"frequency_hz": 1, "hold_ms": 200, "hold_a_ms": 0, "release_fraction": 0.5})
         self.assertAlmostEqual(cfg.hold_s, 0.2)
         data = cfg.as_dict()
         self.assertAlmostEqual(data["hold_ms"], 200)
@@ -203,7 +203,7 @@ class ValidationTests(unittest.TestCase):
             wfd.validate_config({"frequency_hz": 1, "hold_ms": 900})
 
     def test_known_wrist_cycle_preset(self):
-        cfg = wfd.validate_config({"frequency_hz": 0.526, "hold_ms": 150, "release_fraction": 0.8})
+        cfg = wfd.validate_config({"frequency_hz": 0.526, "hold_ms": 150, "hold_a_ms": 0, "release_fraction": 0.8})
         data = cfg.as_dict()
         self.assertAlmostEqual(data["drive_ms"], 350, delta=2)
         self.assertAlmostEqual(data["hold_ms"], 150, delta=1)
@@ -235,7 +235,7 @@ class WaveformTests(unittest.TestCase):
                 last = value
 
     def test_pulse_direction(self):
-        cfg = wfd.FlapConfig(endpoint_a_us=1800, endpoint_b_us=1200)
+        cfg = wfd.FlapConfig(endpoint_a_us=1800, endpoint_b_us=1200, release_fraction=.5, hold_a_s=0, hold_s=0)
         self.assertEqual(wfd.pulse_at(0.0, cfg), 1800)
         self.assertEqual(wfd.pulse_at(0.5, cfg), 1200)
 
@@ -330,6 +330,19 @@ class AppTests(unittest.TestCase):
         self.board.state["servo_test"]["enabled"] = True
         with self.assertRaises(RuntimeError):
             self.app.start({"auto_stop_s": 2})
+
+    def test_monitor_only_never_reenables_or_stops(self):
+        g = self.board.state["servo_group"]
+        g["protection"].update(enabled=False, overcurrent_stop_supported=False)
+        g.update(power_mode="battery", battery_valid=True, cell1_v=3.4, cell2_v=3.8)
+        g["channels"][0]["current_a"] = 8
+        self.app.manual_set({"action": "enable", "servo": 0, "pulse_us": 1500})
+        self.app.manual_stop()
+        self.app.start({"servo": 0, "auto_stop_s": 2})
+        time.sleep(.75)
+        self.assertTrue(self.app.is_running())
+        self.assertFalse(g["protection"]["enabled"])
+        self.assertFalse(any(c[2].get("action") == "current_protection" for c in self.board.commands if c[2]))
 
     def test_refuses_low_battery(self):
         self.board.state["servo_group"].update(

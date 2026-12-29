@@ -47,12 +47,12 @@ static const char *test_busy_reason(void)
     servo_test_get(&servo);
     servo_group_snapshot_t group;
     servo_group_get(&group);
-    if (group.low_battery || group.protection.latched || group.shutdown_requested) return "power_protection";
+    if ((group.protection.enabled && group.low_battery) || group.protection.latched || group.shutdown_requested) return "power_protection";
     if (servo.enabled) return "servo_busy";
     if (movement_fault_reason(servo.reason)) return "motion_fault";
     peripheral_probe_result_t peripherals; peripheral_probe_get(&peripherals);
     if(peripherals.complete && (!identity_ok(&peripherals.imu) ||
-       !identity_ok(&peripherals.ina[0]) || !identity_ok(&peripherals.ina[1])))return "peripheral_fault";
+       (group.protection.enabled && (!identity_ok(&peripherals.ina[0]) || !identity_ok(&peripherals.ina[1])))))return "peripheral_fault";
     navigation_snapshot_t nav;
     navigation_get(&nav);
     if (nav.recording || nav.calibrating || nav.accel_calibrating) return "imu_busy";
@@ -252,7 +252,7 @@ static void status_task(void *argument)
         status_indicator_t battery=battery_indicator(group.battery_valid,connected,group.cell_v[0],group.cell_v[1],now,BOARD_STATUS_LED_MAX_BRIGHTNESS);
         bool fault=group.protection.latched || group.shutdown_requested ||
             pool_trial.sequence.state==POOL_TRIAL_FAILED ||
-            (peripherals.complete && (!identity_ok(&peripherals.imu) || !identity_ok(&peripherals.ina[0]) || !identity_ok(&peripherals.ina[1]))) ||
+            (peripherals.complete && (!identity_ok(&peripherals.imu) || (group.protection.enabled && (!identity_ok(&peripherals.ina[0]) || !identity_ok(&peripherals.ina[1]))))) ||
             movement_fault_reason(servo.reason);
         const movement_status_t movement_status={.fault=fault,.ota=ota_update_is_busy(),.enabled=group.enabled,
             .generator=motion.active,.stabilize=motion.config.stabilize,.autonomous=motion.config.autonomous,
@@ -263,7 +263,7 @@ static void status_task(void *argument)
             movement=(status_indicator_t){{0,BOARD_STATUS_LED_MAX_BRIGHTNESS,BOARD_STATUS_LED_MAX_BRIGHTNESS},"pool_trial_wait_placement"};
         }
         uint64_t remaining=0;
-        const char *capture_stop=group.low_battery?"battery_low":group.shutdown_requested?"power_shutdown":
+        const char *capture_stop=(group.protection.enabled && group.low_battery)?"battery_low":group.shutdown_requested?"power_shutdown":
             group.protection.latched?"protection_latched":fault?"hardware_fault":movement_status.ota?"ota_busy":
             group.enabled||servo.enabled?"pwm_active":test.active?"led_test":!s_pixels[1].ready?"led_unavailable":NULL;
         ps_phase_t phase=pool_sample_tick(now_us,capture_stop,&remaining);

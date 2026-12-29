@@ -121,7 +121,9 @@ static void b_fail(const char *why){
     b_state(B_FAILED);strlcpy(bj.reason,why,sizeof bj.reason);b.dirty=true;
 }
 static bool b_power_ok(const power_snapshot_t *p,uint64_t now,const servo_group_snapshot_t *g){
-    if(!g->external_supply_mode||!g->protection.enabled||g->protection.latched||
+    if(g->protection.latched)return false;
+    if(!g->protection.enabled)return true;
+    if(!g->external_supply_mode||
        !p->samples||!p->adc_valid[0]||!p->battery_input_present||now<p->updated_ms||
        now-p->updated_ms>500||!isfinite(p->pack_v)||p->pack_v<b.lo||p->pack_v>b.hi)return false;
     for(unsigned j=0;j<5;j++){

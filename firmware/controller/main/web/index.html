@@ -51,7 +51,7 @@ input,select{color:#e7edf4;background:#152535;border:1px solid #54738b;border-ra
   <button id="servo-stop" type="button">停止全部 PWM</button>
 </div>
 <p id="servo-state" role="status">正在读取五号舵机状态…</p>
-<p id="servo-message" role="status">电流保护默认每路 5 A，达到门限即停止全部 PWM 并锁定；实际设置以主板读回为准。</p>
+<p id="servo-message" role="status">五路电流仅监测和记录，过流不会自动停机。堵转时请立即手动停止并断电。</p>
 <h2>惯性姿态与位移实验</h2>
 <p class="notice">当前为陀螺捷联积分，VQF 辅助估计零偏；位置与速度没有外部观测，尚未达到或验证“连续 30 秒误差 ≤10 厘米”。航向为相对值；运动时不会自动清零速度。</p>
 <div class="grid">

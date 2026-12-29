@@ -86,14 +86,6 @@ static esp_err_t write_channel(unsigned int index, unsigned int pulse_us)
 
 static esp_err_t write_pulse(unsigned int pulse_us) { return write_channel(4, pulse_us); }
 
-static void guard_samples(const power_snapshot_t *power, servo_guard_sample_t samples[5])
-{
-    for (unsigned i = 0; i < 5; ++i) samples[i] = (servo_guard_sample_t){
-        .valid = power->samples && power->channels[i].error == ESP_OK,
-        .updated_ms = power->channels[i].updated_ms,
-        .current_a = power->channels[i].current_a, .bus_v = power->channels[i].bus_v};
-}
-
 static bool battery_fresh(const power_snapshot_t *power, uint64_t now)
 {
     return power->samples && power->adc_valid[0] && power->adc_valid[1] &&
@@ -331,10 +323,10 @@ static bool manual_active_locked(void)
 }
 
 /* 2026-11-15: low cell voltage stops PWM but keeps Wi-Fi/debugging alive.
- * Independent of the optional current-protection switch. No auto restart. */
+ * Voltage recovery never restarts PWM. */
 static bool battery_stop_required(const power_snapshot_t *power,uint64_t now)
 {
-    return !s_group.external_supply_mode && battery_fresh(power,now) &&
+    return s_group.protection.enabled && !s_group.external_supply_mode && battery_fresh(power,now) &&
         servo_battery_level(power->midpoint_v,power->upper_cell_v)==2;
 }
 
@@ -348,7 +340,8 @@ static bool battery_guard_locked(const power_snapshot_t *power,uint64_t now)
 {
     if (!battery_stop_required(power,now)) return false;
     if (!battery_fault_latched()) {
-        servo_current_guard_trip(&s_group.protection,5,"battery_low_pwm_stop");
+        ++s_group.protection.trips;
+        s_group.protection.latched=true;
         s_group.protection.reason="battery_low_pwm_stop";
         s_group.protection.fault_channel=5;
         stop_locked("battery_low_pwm_stop");
@@ -438,7 +431,6 @@ static esp_err_t channel_command(unsigned int index, bool enable, unsigned int p
         return ESP_ERR_INVALID_ARG;
     navigation_snapshot_t nav; navigation_get(&nav);
     power_snapshot_t power; power_monitor_get(&power);
-    servo_guard_sample_t samples[5]; guard_samples(&power, samples);
     const uint64_t now = esp_timer_get_time() / 1000;
     xSemaphoreTakeRecursive(s_mutex, portMAX_DELAY);
     esp_err_t err = ESP_OK;
@@ -451,13 +443,6 @@ static esp_err_t channel_command(unsigned int index, bool enable, unsigned int p
         err = ESP_ERR_INVALID_STATE;
     if (err == ESP_OK) {
         if (battery_guard_locked(&power,now)) err=ESP_ERR_INVALID_STATE;
-    }
-    if (err == ESP_OK) {
-        if (enable && !servo_current_guard_ready(&s_group.protection, samples, now, 1U << index)) {
-            s_state.locked_out = true;
-            s_state.reason = s_group.protection.reason;
-            err = ESP_ERR_INVALID_STATE;
-        }
     }
     if(err==ESP_OK && !enable && s_probe!=probe)err=ESP_ERR_INVALID_STATE;
     if (err == ESP_OK) {
@@ -472,7 +457,6 @@ static esp_err_t channel_command(unsigned int index, bool enable, unsigned int p
             s_state.session_deadline_ms = 0;
             s_state.reason = "active";
             s_group.pulse_us[index] = pulse_us;
-            if (enable) servo_current_guard_begin(&s_group.protection, now, 1U << index);
             ++s_state.accepted_commands;
         } else stop_locked("driver_error");
     }
@@ -510,7 +494,6 @@ esp_err_t servo_group_command(bool enable, const uint16_t pulses[5], unsigned in
         if (pulses[i] > SERVO_GROUP_MAX_US) return ESP_ERR_INVALID_ARG;
     navigation_snapshot_t nav; navigation_get(&nav);
     power_snapshot_t power; power_monitor_get(&power);
-    servo_guard_sample_t samples[5]; guard_samples(&power, samples);
     const uint64_t now = esp_timer_get_time() / 1000;
     xSemaphoreTakeRecursive(s_mutex, portMAX_DELAY);
     esp_err_t err = ESP_OK;
@@ -519,11 +502,6 @@ esp_err_t servo_group_command(bool enable, const uint16_t pulses[5], unsigned in
         s_program.active || s_group.test_active || nav.recording || nav.calibrating || nav.accel_calibrating ||
         (enable && s_state.enabled) || (!enable && !s_group.group_active))
         err = ESP_ERR_INVALID_STATE;
-    if (err == ESP_OK && enable && !servo_current_guard_ready(&s_group.protection, samples, now, 31)) {
-        s_state.locked_out = true;
-        s_state.reason = s_group.protection.reason;
-        err = ESP_ERR_INVALID_STATE;
-    }
     if (err == ESP_OK && battery_guard_locked(&power,now)) err=ESP_ERR_INVALID_STATE;
     if (err == ESP_OK) {
         for (unsigned i = 0; i < 5 && err == ESP_OK; ++i) err = write_channel(i, pulses[i]);
@@ -533,7 +511,6 @@ esp_err_t servo_group_command(bool enable, const uint16_t pulses[5], unsigned in
             s_state.deadline_ms = 0;
             s_state.reason = "group_active";
             for (unsigned i = 0; i < 5; ++i) s_group.pulse_us[i] = pulses[i];
-            if (enable) servo_current_guard_begin(&s_group.protection, now, 31);
             ++s_group.accepted_commands;
             ++s_state.accepted_commands;
         } else stop_locked("group_driver_error");
@@ -620,11 +597,14 @@ esp_err_t servo_group_set_current_protection(bool enabled)
     xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
     esp_err_t err=ESP_ERR_INVALID_STATE;
     if(!s_state.enabled && !s_ota_locked && !s_gpio8_claimed && !yaw_experiment_locked()) {
+        /* The legacy switch now controls voltage and supply checks only. */
         s_group.protection.enabled=enabled;
-        if(!enabled && !battery_fault_latched()) {
+        if(!enabled && battery_fault_latched()){
             s_group.protection.latched=false;
-            s_group.protection.reason="disabled";
+            s_group.protection.reason="none";
+            s_group.protection.fault_channel=5;
             s_state.locked_out=false;
+            s_state.reason="power_monitor_only";
         }
         err=ESP_OK;
     }
@@ -635,21 +615,16 @@ esp_err_t servo_group_reset_fault(void)
 {
     if (!s_mutex) return ESP_ERR_INVALID_STATE;
     power_snapshot_t power; power_monitor_get(&power);
-    servo_guard_sample_t samples[5]; guard_samples(&power, samples);
     uint64_t now = esp_timer_get_time() / 1000;
     xSemaphoreTakeRecursive(s_mutex, portMAX_DELAY);
     esp_err_t err = ESP_ERR_INVALID_STATE;
-    servo_current_guard_t candidate = s_group.protection;
-    candidate.latched = false;
-    unsigned mask = candidate.active_mask ? candidate.active_mask : 31;
     bool voltage_reset_ok=!battery_fault_latched() || (s_group.external_supply_mode?
         supply_fresh(&power,now):(battery_fresh(&power,now) && !battery_stop_required(&power,now)));
     if (!s_state.enabled && !s_gpio8_claimed && !s_ota_locked &&
-        voltage_reset_ok && !battery_stop_required(&power,now) &&
-        servo_current_guard_ready(&candidate, samples, now, mask)) {
-        candidate.reason = "none";
-        candidate.fault_channel = 5;
-        s_group.protection = candidate;
+        voltage_reset_ok && !battery_stop_required(&power,now)) {
+        s_group.protection.latched = false;
+        s_group.protection.reason = "none";
+        s_group.protection.fault_channel = 5;
         s_state.locked_out = false;
         s_state.reason = "fault_reset";
         err = ESP_OK;
@@ -706,12 +681,12 @@ static esp_err_t motion_output_begin_locked(const motion_config_t *config,const 
         s_state.reason="motion_running";
         if(assist){
             s_motion.output_us[2]=initial[2];
+            if(s_pool_trial.water.task.wrist_delay_s)s_pool_trial.water.wrist_phase="delay";
             s_pool_trial.water.wrist_pwm_us=initial[2];
             s_pool_trial.water.wrist_trim_mn=s_pool_trial.water.weight_mn;
         }
         for(unsigned i=0;i<5;i++)s_group.pulse_us[i]=initial[i];
         s_state.pulse_us=s_state.target_us=s_group.pulse_us[4];
-        servo_current_guard_begin(&s_group.protection,now,31);
         ++s_group.accepted_commands;
     } else {
         /* The placement caller fails the sequence and stops all channels
@@ -733,8 +708,8 @@ static const char *water_capture_locked(const power_snapshot_t *power,const navi
     if(!motion_imu_fresh(nav,now))return "imu_invalid";
     if(s_gpio8_claimed)return "servo_uart_busy";
     if(!s_state.ready || s_state.enabled || s_state.locked_out || s_ota_locked ||
-       s_motion.active || s_program.active || s_group.test_active || s_group.external_supply_mode ||
-       !s_group.battery_valid || !s_group.protection.enabled || s_group.protection.latched ||
+       s_motion.active || s_program.active || s_group.test_active ||
+       (s_group.protection.enabled && (s_group.external_supply_mode || !s_group.battery_valid)) || s_group.protection.latched ||
        s_state.pwm_frequency_hz!=200 || fin_bench_live() || fin_bench_replay_enabled_locked())
         return "water_output_busy";
     float mount[3],rpy[3],rate[3];
@@ -744,11 +719,6 @@ static const char *water_capture_locked(const power_snapshot_t *power,const navi
        s_pool_trial.water.wrist!=s_water_work.wrist)return "water_config_changed";
     if(!motion_body(&s_probe_input,nav->attitude_quaternion,nav->gyro_rps,rpy,rate))return "imu_invalid";
     if(!water_trial(s_pool_trial.water.id) && fabsf(rpy[1])>=20)return "water_pitch";
-    servo_guard_sample_t samples[5];guard_samples(power,samples);
-    if(!servo_current_guard_ready(&s_group.protection,samples,now,31)){
-        s_state.locked_out=true;
-        return s_group.protection.reason;
-    }
     return motion_output_begin_locked(&s_probe_input,power,nav,depth,now)==ESP_OK?NULL:"motion_driver_error";
 }
 
@@ -764,7 +734,6 @@ esp_err_t servo_motion_start(const motion_config_t *config)
     navigation_snapshot_t nav; navigation_get(&nav);
     depth_snapshot_t depth; depth_snapshot(&depth);
     bool depth_ready=depth.valid && depth.zeroed && isfinite(depth.depth_m) && depth.age_ms<=MOTION_DEPTH_MAX_MS;
-    servo_guard_sample_t samples[5]; guard_samples(&power,samples);
     uint64_t now=esp_timer_get_time()/1000;
     xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
     esp_err_t err=ESP_ERR_INVALID_STATE;
@@ -785,7 +754,7 @@ esp_err_t servo_motion_start(const motion_config_t *config)
         xSemaphoreGiveRecursive(s_mutex);return ESP_ERR_INVALID_STATE;
     }
     if(!motion_config_valid(&internal) || (config->unified_bench_frame &&
-       (!s_group.protection.enabled || !motion_imu_fresh(&nav,now) ||
+       (!motion_imu_fresh(&nav,now) ||
         (config->unified_identification_mode==U_IDENTIFICATION_FIXED &&
          (now<s_identification_ready_ms || s_pool_trial.sequence.state==POOL_TRIAL_WAIT_PLACEMENT))))) {
         xSemaphoreGiveRecursive(s_mutex);return ESP_ERR_INVALID_STATE;
@@ -797,14 +766,7 @@ esp_err_t servo_motion_start(const motion_config_t *config)
         !nav.recording && !nav.calibrating && !nav.accel_calibrating &&
         (!config->inertial_assist || !config->stabilize || motion_imu_fresh(&nav,now)) &&
         (!config->depth_hold || depth_ready)) {
-        if (servo_current_guard_ready(&s_group.protection,samples,now,31)) {
-            err=motion_output_begin_locked(config,&power,&nav,&depth,now);
-        } else if(s_state.ready && !s_state.enabled && config->depth_hold && !depth_ready) {
-            s_state.reason="motion_depth_invalid";
-        } else {
-            s_state.locked_out=true;
-            s_state.reason=s_group.protection.reason;
-        }
+        err=motion_output_begin_locked(config,&power,&nav,&depth,now);
     }
     s_state.last_error=err; publish(); xSemaphoreGiveRecursive(s_mutex); return err;
 }
@@ -885,16 +847,14 @@ static esp_err_t water_start_checked(unsigned id,unsigned wrist,unsigned weight_
        s_motion.active || s_program.active || s_group.test_active || yaw_experiment_locked() ||
        fin_bench_live() || fin_bench_replay_enabled_locked() ||
        (!water_trial(id) && now<s_identification_ready_ms) ||
-       !s_group.protection.enabled || s_group.protection.latched || s_group.external_supply_mode ||
-       !s_group.battery_valid || s_state.pwm_frequency_hz!=200 ||
+       s_group.protection.latched ||
+       (s_group.protection.enabled && (s_group.external_supply_mode || !s_group.battery_valid)) || s_state.pwm_frequency_hz!=200 ||
        seq->state==POOL_TRIAL_WAIT_PLACEMENT || seq->state==POOL_TRIAL_RUNNING ||
        seq->state==POOL_TRIAL_CENTERING)goto done;
     if(water_trial(id)){
         revision=s_motion.parameter_revision;
         session=s_motion.session_id;
     }else if(revision!=s_motion.parameter_revision || session!=s_motion.session_id)goto done;
-    for(unsigned i=0;i<5;++i)
-        if(!motion_range(s_group.protection.limit_a[i],.1f,5))goto done;
     motion_config_t input=motion_defaults();
     input.autonomous=input.stabilize=input.depth_hold=input.unified_bench_frame=true;
     input.inertial_assist=false;input.unified_net_weight_n=weight_mn/1000.f;
@@ -975,7 +935,7 @@ esp_err_t servo_pool_trial_start(uint8_t trial_id, const motion_config_t *config
          (pool_trial_probe(trial_id) || config->unified_yaw_recheck || s_motion.config.unified_yaw_recheck))) {
         motion_config_t internal=*config;
         installation_motion_preserve(&internal,&s_motion.config);
-        if(!motion_config_valid(&internal) || (internal.unified_bench_frame && !s_group.protection.enabled)) {
+        if(!motion_config_valid(&internal)) {
             xSemaphoreGiveRecursive(s_mutex);return ESP_ERR_INVALID_STATE;
         }
         config=&internal;
@@ -1067,7 +1027,7 @@ esp_err_t servo_pool_frequency(uint32_t session_id,uint32_t revision,uint64_t sa
 {
     if(!s_mutex)return ESP_ERR_INVALID_STATE;
     xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
-    bool ok=s_state.enabled && !s_state.locked_out && !s_yaw_probe_owner && !s_water_owner && s_group.protection.enabled &&
+    bool ok=s_state.enabled && !s_state.locked_out && !s_yaw_probe_owner && !s_water_owner &&
         motion_pool_request(&s_motion,session_id,revision,sample_ms,esp_timer_get_time()/1000,hz);
     publish();xSemaphoreGiveRecursive(s_mutex);
     return ok?ESP_OK:ESP_ERR_INVALID_STATE;
@@ -1106,13 +1066,16 @@ static void servo_task(void *argument)
             pool_trial_fail(&s_pool_trial.sequence,"water_clearance");
             stop_locked("water_clearance");
         }
-        if((s_yaw_probe_owner || s_water_owner) && (!s_group.protection.enabled ||
-           !(s_group.external_supply_mode?s_group.supply_valid:s_group.battery_valid))){
-            if(s_yaw_probe_owner)yaw_probe_abort(&s_pool_trial.yaw_probe,YP_SENSOR);
-            pool_trial_fail(&s_pool_trial.sequence,"yaw_probe_power");
-            stop_locked("yaw_probe_power");
-            /* Preserve the rejected conversion, not the logger's next poll.
-             * PWM is already off. Formatting belongs to the logger task. */
+        /* Preserve the first bad conversion per outage even in monitor-only mode. */
+        static bool supply_missing;
+        bool missing=(s_yaw_probe_owner || s_water_owner) &&
+            !(s_group.external_supply_mode?s_group.supply_valid:s_group.battery_valid);
+        if(missing && (!supply_missing || s_group.protection.enabled)){
+            if(s_group.protection.enabled){
+                if(s_yaw_probe_owner)yaw_probe_abort(&s_pool_trial.yaw_probe,YP_SENSOR);
+                pool_trial_fail(&s_pool_trial.sequence,"yaw_probe_power");
+                stop_locked("yaw_probe_power");
+            }
             s_pool_trial.power_fault=(servo_water_power_fault_t){
                 .ms=now,.sample_ms=power.updated_ms,.session=s_motion.session_id,.samples=power.samples,
                 .raw={power.adc_raw[0],power.adc_raw[1]},.valid={power.adc_valid[0],power.adc_valid[1]},
@@ -1120,6 +1083,7 @@ static void servo_task(void *argument)
                 .external=s_group.external_supply_mode,.guard=s_group.protection.enabled,
                 .cell_v={power.midpoint_v,power.upper_cell_v}};
         }
+        supply_missing=missing;
         s_state.bus_v = power.channels[s_state.servo].bus_v;
         s_state.current_a = power.channels[s_state.servo].current_a;
         if(s_state.enabled && s_probe) {
@@ -1137,13 +1101,6 @@ static void servo_task(void *argument)
                 s_probe_sample_ms=sample->updated_ms;
                 s_probe_hits=fabsf(sample->current_a)>=s_probe_contact_a?s_probe_hits+1:0;
                 if(s_probe_hits>=2)stop_locked("servo_probe_contact");
-            }
-        }
-        if (s_state.enabled) {
-            servo_guard_sample_t samples[5]; guard_samples(&power, samples);
-            if (!servo_current_guard_step(&s_group.protection, samples, now)) {
-                stop_locked(s_group.protection.reason);
-                s_state.locked_out = true;
             }
         }
         if(s_motion.active && s_motion.end_ms && s_motion.config.unified_bench_frame &&
@@ -1180,8 +1137,6 @@ static void servo_task(void *argument)
                ((!hold && !water_pressure_ready(&trial_depth,ordinary)) ||
                trial_depth.config.rate_hz!=s_pool_trial.water_pressure_hz))
                 pool_trial_fail(&s_pool_trial.sequence,"water_pressure");
-            if(yaw_experiment_locked() && !s_group.protection.enabled)
-                pool_trial_fail(&s_pool_trial.sequence,"yaw_check_guard");
             if(s_pool_trial.sequence.state==POOL_TRIAL_RUNNING && !motion_imu_fresh(&nav,now))
                 pool_trial_fail(&s_pool_trial.sequence,"imu_invalid");
             float target=s_pool_trial.sequence.target_m;
@@ -1258,8 +1213,8 @@ static void servo_task(void *argument)
             s_program_next_ms+=(missed+1)*period_ms;
             s_program.missed_deadlines+=(uint32_t)missed;
             if(now-s_program.updated_ms>100)stop_locked("servo_program_timing_fault");
-            else if(s_program.air_end_ms && (!s_group.protection.enabled ||
-                    !(s_group.external_supply_mode?s_group.supply_valid:s_group.battery_valid)))
+            else if(s_program.air_end_ms && s_group.protection.enabled &&
+                    !(s_group.external_supply_mode?s_group.supply_valid:s_group.battery_valid))
                 stop_locked("air_guard_invalid");
             else if(s_program.air_end_ms && now>=s_program.air_end_ms)
                 stop_locked("air_complete");
@@ -1398,7 +1353,6 @@ esp_err_t servo_program_start(unsigned int index, const servo_program_config_t *
     if(!s_mutex)return ESP_ERR_INVALID_STATE;
     power_snapshot_t power;power_monitor_get(&power);
     navigation_snapshot_t nav;navigation_get(&nav);
-    servo_guard_sample_t samples[5];guard_samples(&power,samples);
     uint64_t now=esp_timer_get_time()/1000;
     xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
     esp_err_t err=ESP_ERR_INVALID_STATE;
@@ -1410,7 +1364,7 @@ esp_err_t servo_program_start(unsigned int index, const servo_program_config_t *
     if(s_state.ready && !s_state.enabled && !s_state.locked_out && !s_gpio8_claimed &&
        !yaw_experiment_locked() && !s_program.active &&
        !nav.recording && !nav.calibrating && !nav.accel_calibrating &&
-       expected_revision==s_program.revision && servo_current_guard_ready(&s_group.protection,samples,now,1U<<index)) {
+       expected_revision==s_program.revision) {
         uint32_t revision=s_program.revision+1;
         s_program=(servo_program_snapshot_t){.active=true,.servo=index,.session_id=++s_program_sequence,
             .revision=revision,.config=*config,.position=config->neutral,.direction=1,
@@ -1426,7 +1380,6 @@ esp_err_t servo_program_start(unsigned int index, const servo_program_config_t *
             s_state.pulse_us=s_state.target_us=s_program.pulse_us;
             s_group.pulse_us[index]=s_program.pulse_us;
             s_state.deadline_ms=s_state.session_deadline_ms=0;s_probe=false;
-            servo_current_guard_begin(&s_group.protection,now,1U<<index);
             ++s_state.accepted_commands;
         }else stop_locked("servo_program_driver_error");
     }
@@ -1448,8 +1401,8 @@ esp_err_t servo_air_direction(unsigned int index, uint32_t revision, uint32_t pa
        s_pool_trial.sequence.state!=POOL_TRIAL_WAIT_PLACEMENT &&
        s_pool_trial.sequence.state!=POOL_TRIAL_RUNNING &&
        s_pool_trial.sequence.state!=POOL_TRIAL_CENTERING &&
-       s_motion.parameter_revision==parameter_revision && s_group.protection.enabled &&
-       (s_group.external_supply_mode?supply_fresh(&power,now):battery_fresh(&power,now)) &&
+       s_motion.parameter_revision==parameter_revision &&
+       (!s_group.protection.enabled || (s_group.external_supply_mode?supply_fresh(&power,now):battery_fresh(&power,now))) &&
        isfinite(neutral) && neutral>=1400 && neutral<=1600-AIR_DELTA_US &&
        neutral>=c->min_us[index] && neutral+AIR_DELTA_US<=c->max_us[index]){
         uint16_t center=(uint16_t)lroundf(neutral);

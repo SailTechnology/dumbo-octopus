@@ -8,8 +8,21 @@
 #define WATER_FAST_ID "r66-fast-v1"
 #define WATER_WRIST_ASSIST_ID "r66-wrist-v1"
 #define WATER_WRIST_AGGRESSION_ID "r66-wrist-aggression-v1"
+#define WATER_WRIST_DELAY_ID "r66-wrist-delay-v1"
 #define WATER_WRIST_VARIABLE_ID "r66-wrist-variable-v1"
-#define WATER_WRIST_GRASP_ID "r66-wrist-grasp-v1"
+#define WATER_WRIST_GRASP_ID "r66-wrist-grasp-v3"
+
+/* Grasp v3: field, minimum, maximum, default. All wire fields are integers. */
+#define GRASP_CONTACT_FIELDS(X) \
+    X(grasp_min_cm,1,30,3) \
+    X(grasp_recent_ms,300,5000,1500) \
+    X(grasp_down_mm_s,3,100,16) \
+    X(grasp_stop_mm_s,1,30,14) \
+    X(grasp_dwell_ms,100,3000,100) \
+    X(grasp_band_mm,1,20,5) \
+    X(grasp_drift_mm,1,15,4) \
+    X(grasp_break_mm_s,3,80,20) \
+    X(grasp_margin_cm,1,30,3)
 
 /* One immutable RAM snapshot per run. Angles are requested half-strokes,
  * before differential yaw. Hard geometric and electrical limits stay local. */
@@ -35,10 +48,21 @@ typedef struct {
     bool wrist_assist, wrist_reverse; /* S2: true = 2500 us open, 500 us closed; false swaps them. */
     bool wrist_aggression_set;
     uint8_t wrist_aggression;
+    uint8_t wrist_delay_s; /* Initial fin-only interval. Zero denotes a legacy task. */
     float wrist_hz, wrist_close_pct, wrist_hold_pct, wrist_amp_pct;
     bool grasp_auto_release;
     unsigned grasp_release_cm, grasp_close_ms, grasp_travel_cm;
+#define CONTACT_MEMBER(k,lo,hi,def) uint16_t k;
+    GRASP_CONTACT_FIELDS(CONTACT_MEMBER)
+#undef CONTACT_MEMBER
 } water_task_t;
+
+static inline void grasp_contact_defaults(water_task_t *t)
+{
+#define CONTACT_DEFAULT(k,lo,hi,def) t->k=def;
+    GRASP_CONTACT_FIELDS(CONTACT_DEFAULT)
+#undef CONTACT_DEFAULT
+}
 
 static inline bool water_wrist_active(const water_task_t *t)
 { return t->wrist_assist || t->wrist_grasp; }
@@ -70,9 +94,15 @@ static inline bool water_task_valid(const water_task_t *t)
 #define CHECK_TASK_FIELD(k,lo,hi) if(!isfinite(t->k) || t->k<(lo) || t->k>(hi))return false;
     WATER_TASK_FIELDS(CHECK_TASK_FIELD)
 #undef CHECK_TASK_FIELD
+    if(t->wrist_delay_s && (!t->wrist_assist || t->wrist_delay_s>15))return false;
     if(t->wrist_aggression_set?(!t->wrist_assist || t->wrist_aggression>100):t->wrist_aggression!=0)return false;
+#define CONTACT_VALID(k,lo,hi,def) if(t->wrist_grasp ? (t->k<lo || t->k>hi) : t->k!=0)return false;
+    GRASP_CONTACT_FIELDS(CONTACT_VALID)
+#undef CONTACT_VALID
     if(t->wrist_grasp){
-        if(t->wrist_assist || !t->wrist_reverse || t->maneuver || t->fast_stroke ||
+        if(t->grasp_min_cm>=t->grasp_travel_cm || t->grasp_stop_mm_s>=t->grasp_down_mm_s ||
+           t->grasp_stop_mm_s>t->grasp_break_mm_s || t->grasp_drift_mm>t->grasp_band_mm)return false;
+        if(t->wrist_assist || t->wrist_reverse || t->maneuver || t->fast_stroke ||
            t->forward_pct!=0 || t->b_deg!=40 ||
            t->grasp_release_cm<10 || t->grasp_release_cm>100 ||
            t->grasp_close_ms<1000 || t->grasp_close_ms>6000 ||

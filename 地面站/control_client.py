@@ -30,13 +30,13 @@ class ControlClient:
             self.fast_state=copy.deepcopy(state)
 
     def arguments(self, payload, current):
-        # A plan ID is local to one boot. Never retarget it after the motion GET.
-        task=payload.get('water_task',{})
-        if payload.get('action')=='water_launch' or (payload.get('action')=='water_upload' and
-                (task.get('maneuver') is True or task.get('wrist_assist') is True)):
+        # Plan IDs and the controller capability were verified on this boot only.
+        action=payload.get('action')
+        if action in ('water_upload','water_launch') or (
+                action=='pool_trial_start' and payload.get('trial_id') in (10,11,15,16)):
             if (payload.get('boot_id')!=current.get('boot_id') or
                     payload.get('device_id')!=current.get('device_id',self.device_id)):
-                raise BoardSessionChanged('核对任务后主板已切换或重启，请重新上传')
+                raise BoardSessionChanged('核对任务后主板已切换或重启，请重新确认任务')
         result=copy.deepcopy(payload)
         for key in ('device_id','boot_id'):
             if key in result and current.get(key) is not None:

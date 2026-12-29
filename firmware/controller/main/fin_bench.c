@@ -139,26 +139,29 @@ void fin_bench_stopped_locked(const char *reason,bool ok){
     }
     terminal(FAILED,ok?reason:"stop_driver_error");
 }
-static bool battery(const power_snapshot_t *p,uint64_t now){
+static bool battery_sample(const power_snapshot_t *p,uint64_t now){
     return p->samples && p->adc_valid[0] && p->adc_valid[1] && p->battery_input_present &&
         p->midpoint_connected && now>=p->updated_ms && now-p->updated_ms<=500 &&
         isfinite(p->pack_v) && isfinite(p->midpoint_v) && isfinite(p->upper_cell_v) &&
-        p->midpoint_v>3.6f && p->upper_cell_v>3.6f;
+        p->pack_v>=0 && p->pack_v<65;
+}
+static bool battery(const power_snapshot_t *p,uint64_t now){
+    return battery_sample(p,now) && p->midpoint_v>3.6f && p->upper_cell_v>3.6f;
 }
 const char *fin_bench_guard_locked(uint64_t now,const power_snapshot_t *p,
         const servo_group_snapshot_t *g,const motion_snapshot_t *m){
     if(fin_batch_live())return fin_batch_guard(now,p,g,m);
     if(!fin_bench_live())return NULL;
-    if(!battery(p,now)||g->external_supply_mode||!g->protection.enabled||g->protection.latched)
+    if(g->protection.latched || (g->protection.enabled && (!battery(p,now)||g->external_supply_mode)))
         return "bench_power_or_protection";
-    if(fabsf(p->midpoint_v-p->upper_cell_v)>t.imbalance)return "bench_cell_imbalance";
+    if(g->protection.enabled && fabsf(p->midpoint_v-p->upper_cell_v)>t.imbalance)return "bench_cell_imbalance";
     if(t.state!=RUN)return g->enabled||m->active?"bench_foreign_output":NULL;
     if(!g->enabled||!m->active||m->session_id!=t.session||m->parameter_revision!=t.revision||
         m->saturated||m->pool_sample_ms)return "bench_motion_changed";
     if(last_tick && now-last_tick>200)return "bench_timing_gap";
     last_tick=now;
-    if(p->pack_v<t.load_lo||t.pre-p->pack_v>t.sag)return "bench_voltage_drop";
-    if(t.last_sample!=p->updated_ms && p->updated_ms>=t.ack){
+    if(g->protection.enabled && (p->pack_v<t.load_lo||t.pre-p->pack_v>t.sag))return "bench_voltage_drop";
+    if(battery_sample(p,now) && t.last_sample!=p->updated_ms && p->updated_ms>=t.ack){
         t.last_sample=p->updated_ms;t.end_load=p->pack_v;t.sum+=p->pack_v;t.n++;
         t.min_v=fminf(t.min_v,p->pack_v);
         t.min_cell[0]=fminf(t.min_cell[0],p->midpoint_v);
@@ -172,7 +175,7 @@ const char *fin_bench_guard_locked(uint64_t now,const power_snapshot_t *p,
     }
     for(unsigned i=0;i<5;i++){
         const power_channel_t *ch=&p->channels[i];
-        if(now>=t.ack+800 && (ch->error!=ESP_OK||now<ch->updated_ms||now-ch->updated_ms>800||
+        if(g->protection.enabled && now>=t.ack+800 && (ch->error!=ESP_OK||now<ch->updated_ms||now-ch->updated_ms>800||
             !isfinite(ch->bus_v)||ch->bus_v<=0))return "bench_bus_invalid";
         if(ch->error==ESP_OK && isfinite(ch->bus_v) && ch->bus_v>0 && ch->updated_ms>=t.ack &&
             ch->updated_ms<=now && ch->updated_ms!=t.rail_last[i]){
@@ -221,9 +224,10 @@ static void bench_step(void){
             motion_snapshot_t m;servo_motion_get(&m);
             power_snapshot_t p;power_monitor_get(&p);
             status_led_test_snapshot_t led;status_led_test_get(&led);
-            if(!servo_installation_idle() || !battery(&p,now)||g.external_supply_mode||
-               !g.protection.enabled||g.protection.latched||p.pack_v<t.rest_lo||p.pack_v>t.rest_hi||
-               fabsf(p.midpoint_v-p.upper_cell_v)>t.imbalance || m.parameter_revision!=t.revision ||
+            if(!servo_installation_idle() || g.protection.latched ||
+               (g.protection.enabled && (!battery(&p,now)||g.external_supply_mode||
+                p.pack_v<t.rest_lo||p.pack_v>t.rest_hi||fabsf(p.midpoint_v-p.upper_cell_v)>t.imbalance)) ||
+               m.parameter_revision!=t.revision ||
                !t.marks[0]||!t.marks[1]||pool_sample_live()||led.active||ota_update_is_busy()||
                now>t.armed+1000ULL*t.delay_s+250){
                 terminal(FAILED,"prestart_gate");
@@ -243,7 +247,7 @@ static void bench_step(void){
         }else if(t.state==POSTZERO && now>=t.stopped+8000){
             power_snapshot_t p;power_monitor_get(&p);
             servo_group_snapshot_t g;servo_group_get(&g);
-            if(g.enabled||!battery(&p,now)||!t.marks[2]||!t.n)
+            if(g.enabled||!t.marks[2]||(g.protection.enabled && (!battery(&p,now)||!t.n)))
                 terminal(FAILED,"postzero_or_marker_missing");
             else{t.post=p.pack_v;t.post_cell[0]=p.midpoint_v;t.post_cell[1]=p.upper_cell_v;
                  terminal(COMPLETE,"local_stop_confirmed");}
@@ -365,7 +369,7 @@ static bool handle(cJSON *o){
        !servo_installation_idle()||!ctrl.ready||ctrl.locked_out||control_service_pending()||
        pool_sample_live()||ota_update_is_busy())return false;
     servo_group_snapshot_t g;servo_group_get(&g);
-    if(g.external_supply_mode||!g.protection.enabled||g.protection.latched)return false;
+    if((g.protection.enabled && g.external_supply_mode)||g.protection.latched)return false;
     motion_snapshot_t m;servo_motion_get(&m);
     if(number(o,"parameter_revision")!=m.parameter_revision)return false;
     double delay=number(o,"delay_s"),dwell=number(o,"dwell_s"),lo=number(o,"rest_lo_v"),hi=number(o,"rest_hi_v"),
@@ -373,8 +377,8 @@ static bool handle(cJSON *o){
     if(!in(delay,20,300)||delay!=floor(delay)||!in(dwell,40,180)||dwell!=floor(dwell)||
        !in(lo,7.2,9)||!in(hi,lo,9)||!in(floor_v,7.2,lo)||!in(sag,0.001,2)||!in(imb,0.001,0.5))return false;
     power_snapshot_t p;power_monitor_get(&p);
-    if(!battery(&p,esp_timer_get_time()/1000)||p.pack_v<lo||p.pack_v>hi||
-       fabsf(p.midpoint_v-p.upper_cell_v)>imb)return false;
+    if(g.protection.enabled && (!battery(&p,esp_timer_get_time()/1000)||p.pack_v<lo||p.pack_v>hi||
+       fabsf(p.midpoint_v-p.upper_cell_v)>imb))return false;
     cJSON *cfg=cJSON_GetObjectItemCaseSensitive(o,"config");motion_config_t c;
     if(!parameter_decode(cfg,&c)||c.stabilize||c.inertial_assist||c.autonomous||
        !in(c.frequency_hz,0.2,2)||c.amplitude_us<0||c.twist_us<0||(!wave_field&&!span_ok(&c))||
@@ -429,12 +433,12 @@ static esp_err_t http_handler(httpd_req_t *r){
     NUM("trial_boot",snap.boot);NUM("session",snap.session);NUM("revision",snap.revision);
     NUM("armed_ms",snap.armed);NUM("start_ms",snap.started);NUM("start_ack_ms",snap.ack);NUM("stop_ack_ms",snap.stopped);
     NUM("dwell_s",snap.dwell_s);NUM("delay_s",snap.delay_s);NUM("load_samples",snap.n);
-    NUM("pre_v",snap.pre);NUM("post_v",snap.post);NUM("load_min_v",snap.min_v);
-    NUM("load_mean_v",snap.n?snap.sum/snap.n:0);NUM("load_end_v",snap.end_load);
+    NUM("pre_v",snap.pre);NUM("post_v",snap.post);NUM("load_min_v",snap.n?snap.min_v:NAN);
+    NUM("load_mean_v",snap.n?snap.sum/snap.n:NAN);NUM("load_end_v",snap.end_load);
     cJSON *marks=cJSON_AddArrayToObject(o,"marker_us");
     for(int i=0;i<3;i++)cJSON_AddItemToArray(marks,cJSON_CreateNumber((double)snap.marks[i]));
     cJSON_AddItemToObject(o,"pre_cell_v",cJSON_CreateFloatArray(snap.pre_cell,2));
-    cJSON_AddItemToObject(o,"load_min_cell_v",cJSON_CreateFloatArray(snap.min_cell,2));
+    cJSON_AddItemToObject(o,"load_min_cell_v",snap.n?cJSON_CreateFloatArray(snap.min_cell,2):cJSON_CreateNull());
     cJSON_AddItemToObject(o,"post_cell_v",cJSON_CreateFloatArray(snap.post_cell,2));
     cJSON_AddItemToObject(o,"bus_min_v",cJSON_CreateFloatArray(snap.rail_min,5));
     cJSON *bus=cJSON_AddArrayToObject(o,"bus_mean_v");

@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
 import {readWaterLog,reviewWindow,noteEvidence,verdict,probeReason,worldAcceleration,waterWarning} from './web/water-review.js';
 import {directFixture,onlineFixture} from './test_water_fixture.mjs';
 import {stopReason} from './web/components/water.js';
-import {checkPackage,matchesTask} from './web/water-package.js';
+import {checkPackage,matchesTask,fields} from './web/water-package.js';
 
 test('ground station rotates synchronized IMU samples, but not invalid or stale INS values',()=>{
   const row={imu_calibrated:true,gravity_mps2:[9.8],accel_mps2:[1.25,0,9.8],
@@ -113,6 +114,178 @@ test('only the tagged V1 lift task accepts the logged S2 travel and absolute dep
     lines.splice(lines.findIndex(e=>e.action==='water_wrist'),1);
     assert.match(read().error,/S2/);
   }
+});
+
+const networkMap='r66-pilot9-adaptive-v1';
+const networkDetail='session=1 model=sq35-nine-v1 sha=016f844238b2fe0c7b393323f39b26a0d0545ba19c63527aeda175a86af11a9d';
+const graspDetail='session=1 release_cm=20 close_ms=2000 travel_cm=80 auto=0 reverse=1';
+const assistDetail='session=1 target_m=0.20 hz=1 close=20 hold=9 amp=85 reverse=1 aggression=75';
+
+function networkFixture(id=16,wrist=2,forward=0){
+  const lines=onlineFixture(id,forward,false,wrist).jsonl().split('\n').map(s=>JSON.parse(s))
+    .filter(e=>e.action!=='coord_model');
+  const rows=lines.filter(e=>e.type==='sample');
+  const event=action=>lines.find(e=>e.action===action);
+  const add=(action,detail)=>{
+    const e={type:'event',action,detail,result:0,uptime_ms:20000};
+    lines.splice(lines.indexOf(rows[0]),0,e);
+    return e;
+  };
+  const env=event('motion_envelope'),task=event('water_task'),setup=event('water_setup');
+  env.detail=env.detail.replace(/map=\S+/,'map='+networkMap);
+  task.detail=task.detail.replace('hz=0.8','hz=0.2').replace(/ab=\S+/,'ab='+(id===11?35:42)+'/40');
+  setup.detail=setup.detail.replace('plan=8','plan=17')+' maneuver=0';
+  const network=add('water_network',networkDetail);
+  for(const r of rows)Object.assign(r,{
+    gait_parameters:[1,1.31,.71,1.18,.82,5,-3,0,-22,-30,12,0],allocation_flags:1,allocation_evaluations:1,
+    target_wrench:[0,0,-.06,.004,.02],predicted_wrench:[.015,0,-.05,0,0,-.003],
+    allocation_residual:[0,0,-.01,.007,.005],adaptive_parameters:[0,0,0,0,0],depth_integral_force_n:[-.12],
+  });
+  const jsonl=()=>lines.map(JSON.stringify).join('\n');
+  const read=()=>readWaterLog(jsonl()).report.runs[0];
+  return {rows,env,config:event('motion_config'),task,setup,network,add,jsonl,read};
+}
+
+test('network #10/11/15/16 lower only min_hz; legacy logs retain the 0.8 Hz floor',()=>{
+  assert.deepEqual([fields.min_hz[1],fields.min_hz[4],fields.start_hz[1],fields.max_hz[1]],[.2,.2,.8,.8]);
+  for(const id of [10,11,15,16])for(const wrist of [1,2]){
+    const {task,rows,config,read}=networkFixture(id,wrist,id===16?80:0);
+    const r=rows[12],q=r.gait_parameters,limit=wrist===1?47.5:id===11?37.5:46;
+    r.frequency_hz=q[0]=.2;
+    q[8]=-30;q[5]=2;q[6]=32-limit;
+    const run=read();
+    assert.equal(run.error,undefined,id+'/'+wrist);
+    assert.equal(run.task.network.controller,networkMap);
+    assert.equal(run.task.min_hz,.2);
+    assert.equal(run.online.balance_hz,null);
+    assert.equal(run.support,undefined);
+    assert.equal(run.coord,undefined);
+    assert.deepEqual(run.network.predicted_forward_mn,[15,15]);
+    assert.ok(Math.abs(run.network.tail_z_residual_mn-10)<1e-9);
+    q[6]-=.01;assert.match(read().error,/包络/);q[6]=0;
+    r.frequency_hz=q[0]=.19;assert.match(read().error,/拍频/);
+    r.frequency_hz=q[0]=1;
+    const detail=task.detail;
+    for(const hz of ['0.19/1/1.5','0.2/0.79/1.5','0.2/0.79/0.79','0.9/0.8/1','0.2/1/1.51']){
+      task.detail=detail.replace('0.2/1/1.5',hz);assert.match(read().error,/参数越界/);
+    }
+    task.detail=detail.replace('0.2/1/1.5','0.8/0.8/1.5');assert.equal(read().error,undefined);
+    task.detail=detail.replace('0.2/1/1.5','0.2/0.8/0.8');
+    config.detail=config.detail.replace('fmax=1.5','fmax=0.8');
+    for(const row of rows)row.frequency_hz=row.gait_parameters[0]=.8;
+    assert.equal(read().error,undefined);
+  }
+  const old=onlineFixture(16,0,false);
+  const task=old.events.find(e=>e.action==='water_task');
+  task.detail=task.detail.replace('hz=0.8','hz=0.2');
+  assert.match(old.read().error,/参数越界/);
+});
+
+test('network model provenance and signed V1 wrench layout are mandatory, even with a strategy',()=>{
+  const {add,env,network,setup,read,rows}=networkFixture();
+  const r=rows[40],q=r.gait_parameters;
+  for(const strategy of ['r66-maneuver-v1','r66-fast-v1']){
+    setup.detail=setup.detail.split(' maneuver=')[0]+' maneuver=1 strategy='+strategy;
+    if(strategy==='r66-fast-v1'){
+      assert.ok(read().error);
+      add('water_timing',network.detail.split(' model=')[0]+' stroke_ratio=1.5 lift_ratio=1 timing=pilot9-rate-v1');
+    }
+    const run=read();
+    assert.equal(run.error,undefined);
+    assert.equal(run.task.strategy,strategy);
+    assert.equal(!!run.task.fast_stroke,strategy==='r66-fast-v1');
+    assert.equal(run.maneuver,undefined);
+  }
+  q[8]=q[10]=0;assert.equal(read().error,undefined);
+  for(const [k,v] of [[0,1.01],[1,0],[2,-1],[3,0],[4,0],[7,1],[8,-42.01],[9,-29],[10,-.001],[10,40.01],[11,1]]){
+    const before=q[k];q[k]=v;assert.match(read().error,/步态/);q[k]=before;
+  }
+  for(const [obj,k,v] of [[r,'allocation_flags',16384],[r,'allocation_evaluations',2],
+    [r.target_wrench,0,.1],[r.predicted_wrench,3,.001],[r.predicted_wrench,5,.003],
+    ...r.allocation_residual.map((v,i)=>[r.allocation_residual,i,v+.001])]){
+    const before=obj[k];obj[k]=v;assert.match(read().error,/九参数网络/);obj[k]=before;
+  }
+  for(const detail of [networkDetail.replace('session=1','session=2'),networkDetail.replace('nine','other'),
+    networkDetail.replace('sha=0','sha=1'),networkDetail+' model=sq35-nine-v1',networkDetail+' extra=1']){
+    network.detail=detail;assert.ok(read().error,detail);
+  }
+  network.detail=networkDetail;
+  network.result=-1;assert.match(read().error,/冲突/);network.result=0;
+  env.detail=env.detail.replace(networkMap,'r66-fast-v1');assert.match(read().error,/控制器/);
+  env.detail=env.detail.replace('r66-fast-v1',networkMap);
+  const extra=add('water_network',networkDetail);assert.match(read().error,/冲突/);
+  for(const action of ['coord_model','coord_data','coord_reference','coord_assets','maneuver_cfd']){
+    extra.action=action;assert.match(read().error,/旧模型/);
+  }
+});
+
+test('network hold and both wrist assists keep fixed depth, direction and sweep limits',()=>{
+  for(const variable of [0,1]){
+    const {add,rows,read}=networkFixture();
+    assert.equal(read().error,undefined);
+    const w=add('water_wrist',assistDetail+' variable='+variable);
+    for(const reverse of [0,1]){
+      w.detail=w.detail.replace(/reverse=\d/,'reverse='+reverse);
+      for(const r of rows)r.pwm_us[2]=reverse?2500:500;
+      rows[9].pwm_us[2]=reverse?800:2200;
+      const run=read();
+      assert.equal(run.error,undefined);
+      assert.equal(run.task.wrist_reverse,!!reverse);
+      assert.equal(run.task.wrist_variable,!!variable);
+      rows[9].gait_parameters[8]=-35;assert.match(read().error,/包络/);rows[9].gait_parameters[8]=-22;
+      rows[9].depth_target_m=[.3];assert.match(read().error,/目标深度/);rows[9].depth_target_m=[.2];
+    }
+  }
+});
+
+test('GRASP16 tracks changing targets and closed S2 commands, not measured contact or capture',()=>{
+  const {add,rows,read,jsonl}=networkFixture();
+  const g=add('water_grasp',graspDetail);
+  for(const [i,r] of rows.entries()){
+    r.pwm_us[2]=2500-20*Math.min(100,Math.max(0,i-10));
+    r.depth_target_m=[i<10?1.1:i<120?.45:.2];
+    r.depth_m=[i<10?.30+.015*i:i<120?.45:Math.max(.2,.45-.01*(i-120))];
+    r.depth_error_m=[r.depth_m[0]-r.depth_target_m[0]];
+  }
+  const run=read();
+  assert.equal(run.error,undefined);
+  assert.equal(run.grasp.last_s2_us,500);
+  assert.equal(run.grasp.last_target_cm,20);
+  assert.ok(Number.isFinite(run.depth_trace.last_second_error_cm));
+  assert.match(verdict(run),/闭合指令.*不能确认/);
+  assert.throws(()=>noteEvidence(run,rows,{video:'clip',contact_free:true}),/抓取/);
+  const output=execFileSync(process.execPath,['test_water_maneuver_pipeline.mjs','--board-pages','GRASP16'],
+    {cwd:new URL('.',import.meta.url),input:jsonl(),encoding:'utf8'});
+  assert.match(output,/PASS GRASP16/);
+  for(const us of [499,2501,1500.5,null]){
+    rows[1].pwm_us[2]=us;assert.match(read().error,/S2/);
+  }
+  rows[1].pwm_us[2]=2500;
+  rows[5].gait_parameters[8]=35;assert.match(read().error,/包络/);rows[5].gait_parameters[8]=-22;
+  rows[9].depth_error_m=[0];assert.match(read().error,/深差/);rows[9].depth_error_m=[rows[9].depth_m[0]-1.1];
+  g.detail=graspDetail.replace('reverse=1','reverse=0');
+  for(const r of rows)r.pwm_us[2]=3000-r.pwm_us[2];
+  assert.equal(read().task.wrist_reverse,false);
+  assert.match(verdict(read()),/闭合指令/);
+  const detail='session=1 min_cm=3 recent_ms=1500 down_mm_s=12 stop_mm_s=6 dwell_ms=800 band_mm=5 drift_mm=3 break_mm_s=20 margin_cm=3';
+  const contact=add('water_contact',detail);
+  assert.equal(read().task.grasp_dwell_ms,800);
+  assert.equal(read().task.grasp_break_mm_s,20);
+  assert.match(execFileSync(process.execPath,['test_water_maneuver_pipeline.mjs','--board-pages','GRASP16'],
+    {cwd:new URL('.',import.meta.url),input:jsonl(),encoding:'utf8'}),/PASS GRASP16/);
+  contact.detail=detail.replace('dwell_ms=800','dwell_ms=0');
+  assert.match(read().error,/接触判定/);
+  contact.detail=detail;
+  for(const r of rows)r.pwm_us[2]=3000-r.pwm_us[2];
+  g.detail=graspDetail.replace('auto=0','auto=1');
+  assert.equal(read().task.grasp_auto_release,true);
+  for(const [from,to] of [['auto=0',''],['auto=0','auto=2'],['reverse=1','reverse=2'],['cm=20','cm=9'],
+    ['cm=20','cm=101'],['ms=2000','ms=999'],['ms=2000','ms=6001'],['cm=80','cm=80.5'],['cm=80','cm=201'],
+    ['auto=0','auto=1 auto=0'],['session=1','session=2']]){
+    g.detail=graspDetail.replace(from,to);assert.ok(read().error,to);
+  }
+  g.detail=graspDetail;
+  add('water_wrist',assistDetail);assert.match(read().error,/抓取/);
 });
 
 test('historical stop records remain readable',()=>{

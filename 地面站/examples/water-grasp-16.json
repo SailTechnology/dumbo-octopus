@@ -21,10 +21,19 @@
     "yaw_pct": 100,
     "forward_pct": 0,
     "wrist_grasp": true,
-    "wrist_reverse": true,
+    "wrist_reverse": false,
     "grasp_release_cm": 20,
-    "grasp_close_ms": 2000,
+    "grasp_close_ms": 1200,
     "grasp_travel_cm": 80,
+    "grasp_min_cm": 3,
+    "grasp_recent_ms": 1500,
+    "grasp_down_mm_s": 16,
+    "grasp_stop_mm_s": 14,
+    "grasp_dwell_ms": 100,
+    "grasp_band_mm": 5,
+    "grasp_drift_mm": 4,
+    "grasp_break_mm_s": 20,
+    "grasp_margin_cm": 3,
     "grasp_auto_release": false
   }
 }

@@ -125,7 +125,7 @@ static esp_err_t telemetry_get(httpd_req_t *req)
         ",\"parameter_revision\":%"PRIu32",\"parameters_saved\":%s,"
         "\"z\":[%u,%.0f,%u],"
         "\"power\":[%s,%s,%s,%.3f,%.3f,%.3f,%u,[%.3f,%.3f,%.3f,%.3f,%.3f],[%.2f,%.2f,%.2f,%.2f,%.2f]],"
-        "\"protection\":[%s,%s,\"%s\",%u,[%.1f,%.1f,%.1f,%.1f,%.1f]],"
+        "\"ocp\":0,\"protection\":[%s,%s,\"%s\",%u,[%g,%g,%g,%g,%g]],"
         "\"imu\":[%s,%s,%"PRIu64",[%.2f,%.2f,%.2f],[%.2f,%.2f,%.2f],%.2f,\"%s\"],"
         "\"actuators\":[%s,%u,%u,[%u,%u,%u,%u,%u],\"%s\"],"
         "\"motion\":[%s,%"PRIu32",%"PRIu64",%.3f,%.3f,%.3f,%s,\"%s\",%"PRIu32"],"

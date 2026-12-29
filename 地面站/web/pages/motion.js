@@ -257,7 +257,12 @@ root.querySelector('#forward-allocation').textContent=Number.isFinite(targetWren
 root.querySelector('#heading-lock').textContent=m.heading_valid===true&&Number.isFinite(m.target_yaw_deg)?`目标 ${m.target_yaw_deg.toFixed(1)}° · 误差 ${Number(m.yaw_error_deg||0).toFixed(1)}°`:'等待有效 IMU 航向';
 if((m.water_progress||m.water) && m.fresh && trialState!=='idle'){
   root.querySelector('#pool-trial-status').textContent=root.querySelector('#water-live').textContent;
-  if(trialState==='running'&&m.pool_trial_id===16){
+  const pilot=[10,11,15,16].includes(m.pool_trial_id)&&
+    (m.water?.map||m.water_controller||view?.board?.water_controller)==='r66-pilot9-adaptive-v1';
+  if(trialState==='running'&&pilot){
+    root.querySelector('#depth-hold-status').textContent='R66 · 自适应前级 · 九参数网络';
+    if(![15,16].includes(m.pool_trial_id))root.querySelector('#heading-lock').textContent='仅观测，无回正';
+  }else if(trialState==='running'&&m.pool_trial_id===16){
     root.querySelector('#depth-hold-status').textContent='R66 · 协同定深锁航';
     root.querySelector('#vertical-force').textContent=Number.isFinite(targetWrench[2])&&Number.isFinite(residual[2])?
       `${targetWrench[2].toFixed(4)} / ${(targetWrench[2]-residual[2]).toFixed(4)} N 等效`:'待模型回读';

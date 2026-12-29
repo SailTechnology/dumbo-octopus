@@ -98,7 +98,7 @@ static uint32_t check_water_report(const char *key,unsigned id,const water_task_
     assert(!strcmp(cJSON_GetObjectItemCaseSensitive(status,"water_wrist_assist")->valuestring,"r66-wrist-v1"));
     assert(!strcmp(cJSON_GetObjectItemCaseSensitive(status,"water_wrist_aggression")->valuestring,"r66-wrist-aggression-v1"));
     assert(!strcmp(cJSON_GetObjectItemCaseSensitive(status,"water_wrist_variable")->valuestring,"r66-wrist-variable-v1"));
-    assert(!strcmp(cJSON_GetObjectItemCaseSensitive(status,"water_wrist_grasp")->valuestring,"r66-wrist-grasp-v1"));
+    assert(!strcmp(cJSON_GetObjectItemCaseSensitive(status,"water_wrist_grasp")->valuestring,"r66-wrist-grasp-v3"));
     const cJSON *controller=cJSON_GetObjectItemCaseSensitive(status,"water_controller");
     assert(cJSON_IsString(controller) && !strcmp(controller->valuestring,"r66-pilot9-adaptive-v1"));
     assert(!strcmp(cJSON_GetObjectItemCaseSensitive(status,"water_allocator")->valuestring,"r66-coord-v1"));
@@ -132,9 +132,13 @@ static uint32_t check_water_report(const char *key,unsigned id,const water_task_
     assert(readback.fast_stroke==expected->fast_stroke);
     assert(readback.stroke_ratio==expected->stroke_ratio && readback.lift_ratio==expected->lift_ratio);
     assert(has_wrist_options(task)==water_wrist_active(expected));
+#define CHECK_CONTACT(k,lo,hi,def) assert(readback.k==expected->k);
+    GRASP_CONTACT_FIELDS(CHECK_CONTACT)
+#undef CHECK_CONTACT
     assert(readback.wrist_grasp==expected->wrist_grasp && readback.grasp_auto_release==expected->grasp_auto_release &&
            readback.grasp_release_cm==expected->grasp_release_cm && readback.grasp_close_ms==expected->grasp_close_ms &&
            readback.grasp_travel_cm==expected->grasp_travel_cm);
+    assert(readback.wrist_delay_s==expected->wrist_delay_s);
     assert(readback.wrist_variable==expected->wrist_variable);
     assert(readback.wrist_aggression_set==expected->wrist_aggression_set &&
            readback.wrist_aggression==expected->wrist_aggression);
@@ -345,6 +349,13 @@ static void test_wrist_readback(const cJSON *legacy)
     cJSON_AddNumberToObject(task,"wrist_amp_pct",85);
     cJSON_AddBoolToObject(task,"wrist_reverse",false);
     test_wrist_options(water);
+    const double seconds[]={0,-1,1.5,16,1,15};
+    for(unsigned j=0;j<sizeof seconds/sizeof *seconds;j++){
+        cJSON_AddNumberToObject(task,"wrist_delay_s",seconds[j]);
+        assert(decode_water_task(task,&expected,true)==(j>=4));
+        if(j>=4)assert(expected.wrist_delay_s==seconds[j]);
+        cJSON_DeleteItemFromObjectCaseSensitive(task,"wrist_delay_s");
+    }
     const double levels[]={-1,100.01,101,12.5,0,50,100};
     for(unsigned j=0;j<sizeof levels/sizeof *levels;j++){
         cJSON_AddNumberToObject(task,"wrist_aggression",levels[j]);
@@ -366,6 +377,7 @@ static void test_wrist_readback(const cJSON *legacy)
             cJSON_ReplaceItemInObjectCaseSensitive(task,"wrist_hold_pct",cJSON_CreateNumber(20));
             cJSON_ReplaceItemInObjectCaseSensitive(task,"wrist_amp_pct",cJSON_CreateNumber(100));
             cJSON_AddNumberToObject(task,"wrist_aggression",0);
+            cJSON_AddNumberToObject(task,"wrist_delay_s",15);
         }
         assert(decode_water_task(task,&expected,true));
         assert(expected.wrist_assist && expected.wrist_reverse==tuned && expected.log_enabled==tuned);
@@ -375,7 +387,7 @@ static void test_wrist_readback(const cJSON *legacy)
         if(variable)assert(!s_pool_trial.water.wrist_close_ms && !s_pool_trial.water.wrist_cycle_ms &&
                            s_pool_trial.water.wrist_stroke_pct==0);
         /* Inject published controller snapshots, not a simulated actuator trajectory. */
-        const char *phases[]={NULL,"","ready","prepare","close","hold","open","recover"};
+        const char *phases[]={NULL,"","ready","delay","prepare","close","hold","open","recover"};
         for(unsigned j=0;j<sizeof phases/sizeof *phases;j++){
             s_pool_trial.water.wrist_phase=phases[j];
             s_pool_trial.water.wrist_strokes=100+j;
@@ -404,7 +416,10 @@ static void test_grasp_options(cJSON *water)
     check_required_wrist_keys(water,keys,sizeof keys/sizeof *keys);
     const struct {const char *key,*json;} bad[]={
         {"wrist_grasp","false"},{"wrist_grasp","1"},{"wrist_grasp","null"},
-        {"wrist_reverse","false"},{"wrist_reverse","1"},{"grasp_auto_release","0"},{"grasp_auto_release","\"false\""},
+        {"wrist_reverse","true"},{"wrist_reverse","1"},{"grasp_auto_release","0"},{"grasp_auto_release","\"false\""},
+        {"grasp_stop_mm_s","16"},{"grasp_break_mm_s","4"},{"grasp_drift_mm","6"},
+        {"grasp_dwell_ms","99"},{"grasp_dwell_ms","600.5"},{"grasp_band_mm","0"},
+        {"grasp_recent_ms","5001"},{"grasp_min_cm","31"},{"grasp_margin_cm","0"},
         {"grasp_release_cm","9"},{"grasp_release_cm","101"},{"grasp_release_cm","20.5"},
         {"grasp_close_ms","999"},{"grasp_close_ms","6001"},{"grasp_close_ms","2000.001"},
         {"grasp_travel_cm","9"},{"grasp_travel_cm","201"},{"grasp_travel_cm","80.5"},
@@ -430,12 +445,12 @@ static void test_grasp_options(cJSON *water)
 static void test_grasp_readback(const cJSON *legacy)
 {
     const struct {unsigned release_cm,close_ms,travel_cm;bool automatic;} cases[]={
-        {20,2000,80,false},{10,1000,10,true},{100,6000,200,true}
+        {20,1200,80,false},{10,1000,10,true},{100,6000,200,true}
     };
     /* Published snapshots only: these are commands, not proof of contact or capture. */
     const struct {const char *phase;unsigned strokes,pwm;} reports[]={
-        {"seek",0,2500},{"touch",0,2500},{"grasp",0,1500},{"secure",1,500},{"lift",1,500},
-        {"arrived",1,500},{"release",1,1500},{"done",1,2500},{"missed",0,2500}
+        {"seek",0,500},{"touch",0,500},{"grasp",0,1500},{"secure",1,2500},{"lift",1,2500},
+        {"arrived",1,2500},{"release",1,1500},{"done",1,500},{"missed",0,500}
     };
     for(unsigned i=0;i<sizeof cases/sizeof *cases;i++){
         cJSON *water=cJSON_Duplicate(legacy,true);
@@ -446,7 +461,11 @@ static void test_grasp_readback(const cJSON *legacy)
         cJSON_ReplaceItemInObjectCaseSensitive(task,"min_hz",cJSON_CreateNumber(.2));
         cJSON_ReplaceItemInObjectCaseSensitive(task,"a_deg",cJSON_CreateNumber(42));
         cJSON_AddBoolToObject(task,"wrist_grasp",true);
-        cJSON_AddBoolToObject(task,"wrist_reverse",true);
+#define ADD_CONTACT(k,lo,hi,def) cJSON_AddNumberToObject(task,#k,def);
+        GRASP_CONTACT_FIELDS(ADD_CONTACT)
+#undef ADD_CONTACT
+        if(i==1)cJSON_ReplaceItemInObjectCaseSensitive(task,"grasp_dwell_ms",cJSON_CreateNumber(1250));
+        cJSON_AddBoolToObject(task,"wrist_reverse",false);
         cJSON_AddNumberToObject(task,"grasp_release_cm",cases[i].release_cm);
         cJSON_AddNumberToObject(task,"grasp_close_ms",cases[i].close_ms);
         cJSON_AddNumberToObject(task,"grasp_travel_cm",cases[i].travel_cm);
@@ -454,11 +473,11 @@ static void test_grasp_readback(const cJSON *legacy)
         if(!i)test_grasp_options(water);
         water_task_t expected;
         assert(decode_water_task(task,&expected,true));
-        assert(expected.wrist_grasp && expected.wrist_reverse && !expected.wrist_assist && !expected.wrist_variable &&
+        assert(expected.wrist_grasp && !expected.wrist_reverse && !expected.wrist_assist && !expected.wrist_variable &&
                !expected.wrist_aggression_set && expected.grasp_auto_release==cases[i].automatic &&
                expected.grasp_release_cm==cases[i].release_cm && expected.grasp_close_ms==cases[i].close_ms &&
                expected.grasp_travel_cm==cases[i].travel_cm);
-        assert(wrist_pulse_us(&expected,0)==2500 && wrist_pulse_us(&expected,1)==500);
+        assert(wrist_pulse_us(&expected,0)==500 && wrist_pulse_us(&expected,1)==2500);
         uint32_t token=upload_and_launch(water,WATER_COORD,&expected,130+2*i);
         for(unsigned j=0;j<sizeof reports/sizeof *reports;j++){
             if(!expected.grasp_auto_release && (!strcmp(reports[j].phase,"release") || !strcmp(reports[j].phase,"done")))continue;
@@ -564,7 +583,7 @@ static void test_water_readback(cJSON *water)
     printf("PASS V1 wrist upload/launch, 131 frequencies, live phases and legacy isolation; peak request/report %zu/%zu bytes\n",
            max_water_request,max_water_report);
     puts("PASS variable wrist opt-in with/without aggression, zero and latched command feedback, fixed-task isolation");
-    puts("PASS V3 #16 grasp: required fields, ranges, exclusivity, 2500/500 endpoints, hold/release and nine reported phases");
+    puts("PASS V3 #16 grasp: required fields, ranges, exclusivity, 500/2500 endpoints, hold/release and nine reported phases");
     puts("PASS #10/11/15/16 pilot9 map, sq35-nine-v1 source, 0.2/0.8 Hz floors, 0.8 Hz start/max and #12-14 probe isolation");
     puts("PASS water v3 task readback before/after launch: omitted, true, false and coordinated forward");
 }

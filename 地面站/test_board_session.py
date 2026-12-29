@@ -190,6 +190,32 @@ class SessionTests(unittest.TestCase):
                    sweep=[False,0,0,4,2048,2,'idle'], leds=['idle','ok',[0]*3,[0]*3],
                    eyes=[[True,False],[100,0]], pool_sample=['idle',0,0,[0]*3])
 
+    def test_compact1_grasp_progress_uses_four_wrist_fields(self):
+        row=self.compact_row()
+        row['motion'][0]=True
+        row['water_progress']=[16,2,0,0,0,16.1,16.1,12,60.5,.63,.2,.001,True,2]
+        fields=('wrist_phase','wrist_strokes','wrist_pwm_us','wrist_trim_mn')
+        for phase,count,pwm in [('seek',0,2500),('touch',0,2500),('grasp',0,1575),('secure',1,500),
+                                ('lift',1,500),('arrived',1,500),('release',1,1820),('done',1,2500),('missed',0,2500)]:
+            wrist=[phase,count,pwm,12.7]
+            with self.subTest(phase=phase):
+                report=normalize_compact1(dict(row,wrist_progress=wrist))['motion']['water_progress']
+                self.assertEqual({k:v for k,v in report.items() if k.startswith('wrist_')},dict(zip(fields,wrist)))
+                with self.assertRaises(ValueError):normalize_compact1(dict(row,wrist_progress=wrist,wrist_timing=[0,0,0]))
+
+    def test_compact1_grasp_progress_rejects_malformed_or_wrong_trial(self):
+        row=self.compact_row()
+        row['motion'][0]=True
+        wrist=['seek',0,2500,0]
+        coord=[16,2,0,0,0,16.1,16.1,12,60.5,.63,.2,.001,True,2]
+        with self.assertRaises(ValueError):normalize_compact1(dict(row,wrist_progress=wrist))
+        for progress in ([13]+coord[1:],coord[:-1]+[1]):
+            with self.assertRaises(ValueError):normalize_compact1(dict(row,water_progress=progress,wrist_progress=wrist))
+        for bad in (wrist[:-1],wrist+[0],['caught',1,500,0],['lift',2,500,0],['lift',True,500,0],
+                    ['lift',1.0,500,0],['seek',-1,2500,0],['grasp',0,499,0],['done',1,2501,0],['touch',0,2500,float('nan')]):
+            with self.subTest(wrist=bad),self.assertRaises(ValueError):
+                normalize_compact1(dict(row,water_progress=coord,wrist_progress=bad))
+
     def test_compact1_wrist_timing_is_optional_and_latched(self):
         row=self.compact_row()
         row['motion'][0]=True

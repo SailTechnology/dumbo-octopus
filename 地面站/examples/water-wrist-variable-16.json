@@ -8,7 +8,7 @@
     "run_s": 60,
     "log_enabled": true,
     "ballast_g": null,
-    "min_hz": 0.8,
+    "min_hz": 0.2,
     "start_hz": 1,
     "max_hz": 1.5,
     "a_deg": 42,

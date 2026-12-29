@@ -59,9 +59,16 @@ static inline wrist_pull_t wrist_request(const water_task_t *t,const motion_snap
 }
 
 static inline void wrist_front_step(wrist_front_t *a,water_result_t *r,
-        const motion_snapshot_t *m,float dt)
+        const motion_snapshot_t *m,uint64_t now,float dt)
 {
     const water_task_t *t=&r->task;
+    /* Start at first PWM, excluding placement. No pull or preparation is
+     * queued during this interval. The fin controller continues normally. */
+    if(t->wrist_delay_s && now < m->started_ms + 1000u*t->wrist_delay_s){
+        r->wrist_phase="delay";
+        r->wrist_pwm_us=wrist_pulse_us(t,0);
+        return;
+    }
     a->elapsed+=dt;
     if(a->stage==WR_RECOVER && a->elapsed>=a->recovery_s){
         a->stage=WR_READY;

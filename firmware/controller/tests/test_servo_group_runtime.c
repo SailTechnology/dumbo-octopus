@@ -147,14 +147,19 @@ static void test_pool_center(void)
         }else{
             fresh(5);
             if(mode==1)servo_test_stop("manual_stop");
-            if(mode==2)test_power.channels[0].current_a=6;
+            if(mode==2){
+                test_power.channels[0].current_a=6;tick();
+                assert(s_state.enabled && !s_state.locked_out);
+                fresh(1995);tick();all_stopped();
+                assert(s_pool_trial.sequence.state==POOL_TRIAL_COMPLETE);continue;
+            }
             if(mode==3)test_power.midpoint_v=3.5f;
             tick();all_stopped();assert(s_pool_trial.sequence.state==POOL_TRIAL_CANCELLED);
             fresh(2001);tick();all_stopped();reset();
         }
     }
     test_depth_override=false;memset(&test_nav,0,sizeof(test_nav));
-    puts("PASS pool neutral 2 s, blocked takeover, stop/overcurrent/low-cell/write failure");
+    puts("PASS pool neutral 2 s, blocked takeover, stop/current monitoring/low-cell/write failure");
 }
 static void start(void) {fresh(1);assert(servo_group_command(true,center,1500)==ESP_OK);}
 
@@ -468,7 +473,7 @@ static void test_pool_tasks(void)
             if(n==4 && i==300){
                 fresh(5);test_depth.sample_time_ms=test_nav.updated_ms=test_now;
                 test_power.channels[1].current_a=5.1f;tick();
-                assert(s_state.locked_out);all_stopped();reset();break;
+                assert(s_motion.active && !s_state.locked_out);servo_test_stop("manual_stop");break;
             }
             /* 20 cm at 20 cm/s, then hold 50 degrees off heading with
              * 120 degrees of roll for several beats, release and continue. */
@@ -548,7 +553,7 @@ static void test_pool_tasks(void)
     heading.unified.filtered_yaw_rate_dps=NAN;
     assert(!pilot9_demand(&work,&fixed,&heading,1,&gait));
     assert(motion_wrap_deg(179-(-179))==-2 && motion_wrap_deg(-179-179)==2);
-    puts("PASS Pilot9 #10/11/15/16: 12000 cycles, 20 cm heave, 50 deg yaw, roll 75/120, STOP, overcurrent, depth/gyro timeout, PWM faults");
+    puts("PASS Pilot9 #10/11/15/16: 12000 cycles, 20 cm heave, 50 deg yaw, roll 75/120, STOP, current monitoring, depth/gyro timeout, PWM faults");
 }
 
 static void test_wrist_launch(void)
@@ -556,7 +561,7 @@ static void test_wrist_launch(void)
     const motion_config_t original=s_motion.config;
     for(unsigned variant=0;variant<8;variant++){
         bool variable=variant>=4;
-        bool reverse=variant%4==1, at_target=variant%4==2, trip=variant%4==3;
+        bool reverse=variant%4==1, at_target=variant%4==2, delayed=variant%4==3;
         test_depth.valid=test_depth.zeroed=true;
         test_depth.config.rate_hz=10;
         test_depth.depth_m=at_target?.20:1.05;
@@ -567,7 +572,12 @@ static void test_wrist_launch(void)
                 .a_deg=45,.b_deg=40,.depth_kp=.68f,.depth_ki=.13f,.depth_kd=.95f,
                 .yaw_kp=.054f,.yaw_kd=.0233f,.yaw_pct=100,.wrist_assist=true,
                 .wrist_hz=1,.wrist_close_pct=20,.wrist_hold_pct=9,.wrist_amp_pct=85,.wrist_reverse=reverse,
-                .wrist_variable=variable}};
+                .wrist_variable=variable,.wrist_delay_s=delayed?(variable?15:1):0}};
+        if(delayed){
+            assert(servo_group_set_current_protection(false)==ESP_OK);
+            assert(servo_group_set_external_supply(true)==ESP_OK);
+            test_power.samples=0;tick();
+        }
         assert(servo_water_upload(&plan)==ESP_OK);
         all_stopped();
         assert(servo_water_launch(s_pool_trial.pending.plan_id,plan.revision,plan.session)==ESP_OK);
@@ -576,25 +586,29 @@ static void test_wrist_launch(void)
         assert(s_pool_trial.sequence.reference_m==(float)test_depth.depth_m);
         assert(s_pool_trial.sequence.target_m==.20f && s_motion.depth_target_m==.20f);
         unsigned peak=0;
-        for(unsigned i=1;i<=(variable?1000u:820u);i++){
+        unsigned delay_ticks=plan.task.wrist_delay_s*200u;
+        for(unsigned i=1;i<=delay_ticks+(variable?1000u:820u);i++){
             fresh(5);test_nav.updated_ms=test_now;
             if(i%20==0)test_depth.sample_time_ms=test_now;
             test_depth.age_ms=(i%20)*5;
             test_depth.valid=i!=70;
-            if(trip && i==60){
-                test_power.channels[2].current_a=5.1f;
-                tick();all_stopped();
-                assert(s_state.locked_out && !s_motion.active);
-                reset();break;
-            }
+            if(delayed){test_power.channels[2].current_a=5.1f;test_power.samples=0;}
             tick();
+            assert(!s_group.protection.latched && !s_state.locked_out);
+            if(i<delay_ticks){
+                assert(s_motion.active && s_state.enabled && s_group.pulse_us[2]==500);
+                assert(!strcmp(s_pool_trial.water.wrist_phase,"delay") && !s_pool_trial.water.wrist_strokes);
+                assert(s_motion.unified.allocations && s_water_work.front.stage==WR_READY);
+                continue;
+            }
+            if(i==delay_ticks)assert(s_water_work.front.stage==WR_PREPARE);
             assert(s_motion.active && s_motion.depth_target_m==.20f);
             assert(water_fin_pulses_within(42,s_group.pulse_us));
             assert(s_group.pulse_us[2]==s_pool_trial.water.wrist_pwm_us);
             unsigned travel=reverse?2500-s_group.pulse_us[2]:s_group.pulse_us[2]-500;
             assert(travel<=1700);
             if(travel>peak)peak=travel;
-            if(i==255 && !variable)assert(!travel);
+            if(i==delay_ticks+255 && !variable)assert(!travel);
             if(variable && travel){
                 const water_result_t *r=&s_pool_trial.water;
                 assert(r->wrist_close_ms>200 && r->wrist_close_ms<=400);
@@ -603,7 +617,8 @@ static void test_wrist_launch(void)
                 assert(travel<=20*r->wrist_stroke_pct+1);
             }
         }
-        if(!trip){
+        if(delayed)assert(peak>0 && s_pool_trial.water.wrist_strokes>0);
+        else {
             if(variable && !at_target){
                 assert(peak>0 && peak<1700 && s_pool_trial.water.wrist_strokes==2);
             }else{
@@ -611,19 +626,24 @@ static void test_wrist_launch(void)
                 assert(s_pool_trial.water.wrist_strokes==(at_target?0:1));
                 assert(!s_pool_trial.water.wrist_cycle_ms);
             }
-            assert(s_pool_trial.sequence.state==POOL_TRIAL_RUNNING);
-            servo_test_stop("manual_stop");all_stopped();
+        }
+        assert(s_pool_trial.sequence.state==POOL_TRIAL_RUNNING);
+        servo_test_stop("manual_stop");all_stopped();
+        if(delayed){
+            assert(s_pool_trial.power_fault.ms && !s_pool_trial.power_fault.guard);
+            assert(servo_group_set_external_supply(false)==ESP_OK);
+            assert(servo_group_set_current_protection(true)==ESP_OK);
         }
         test_depth.age_ms=0;
         assert(parameter_equal(&original,&s_motion.config));
     }
-    puts("PASS V1 S2 fixed and variable, absolute 20 cm, both directions, retained hold, manual stop and current trip");
+    puts("PASS V1 S2 fixed and variable, absolute 20 cm, both directions, retained hold, manual stop and high current without shutdown");
 }
 
 static void test_grasp_launch(void)
 {
     const motion_config_t original=s_motion.config;
-    for(unsigned trip=0;trip<2;trip++){
+    for(unsigned high_current=0;high_current<2;high_current++){
         test_depth.valid=test_depth.zeroed=true;
         test_depth.config.rate_hz=10;
         test_depth.depth_m=.25f;
@@ -632,12 +652,13 @@ static void test_grasp_launch(void)
             .revision=s_motion.parameter_revision,.session=s_motion.session_id,
             .task={.enabled=true,.wait_s=1,.run_s=60,.min_hz=.2f,.start_hz=1,.max_hz=1.5f,
                 .a_deg=42,.b_deg=40,.depth_kp=1,.depth_ki=.05f,.depth_kd=3.8f,
-                .yaw_kp=.054f,.yaw_kd=.0233f,.yaw_pct=100,.wrist_grasp=true,.wrist_reverse=true,
-                .grasp_release_cm=20,.grasp_close_ms=2000,.grasp_travel_cm=80}};
+                .yaw_kp=.054f,.yaw_kd=.0233f,.yaw_pct=100,.wrist_grasp=true,.wrist_reverse=false,
+                .grasp_release_cm=20,.grasp_close_ms=1200,.grasp_travel_cm=80}};
+        grasp_contact_defaults(&plan.task);
         assert(servo_water_upload(&plan)==ESP_OK);
         assert(servo_water_launch(s_pool_trial.pending.plan_id,plan.revision,plan.session)==ESP_OK);
         probe_tick(995);all_stopped();probe_tick(5);
-        assert(s_motion.active && s_group.pulse_us[2]==2500 && s_pool_trial.water.network);
+        assert(s_motion.active && s_group.pulse_us[2]==500 && s_pool_trial.water.network);
         bool down=false,close=false,up=false;
         for(unsigned i=1;i<=2600;i++){
             fresh(5);test_nav.updated_ms=test_now;
@@ -647,29 +668,24 @@ static void test_grasp_launch(void)
                 test_depth.depth_m=.25f+.05f*fminf(t,4)-.1f*unified_clip(t-8,0,2.5f);
             }
             test_depth.age_ms=(i%20)*5;
-            if(trip && close){
-                test_power.channels[2].current_a=5.1f;
-                tick();all_stopped();assert(s_state.locked_out && !s_motion.active);
-                reset();break;
-            }
+            if(high_current && close)test_power.channels[2].current_a=5.1f;
             tick();
+            assert(!s_state.locked_out);
             assert(s_motion.active && s_pool_trial.sequence.target_m==s_motion.depth_target_m);
             assert(s_group.pulse_us[2]==s_pool_trial.water.wrist_pwm_us);
             assert(water_fin_pulses_within(42,s_group.pulse_us));
-            down|=s_motion.unified.q[U_A]<-10 && s_motion.unified.target[2]<0 && s_group.pulse_us[2]==2500;
+            down|=s_motion.unified.q[U_A]<-10 && s_motion.unified.target[2]<0 && s_group.pulse_us[2]==500;
             close|=s_group.pulse_us[2]>500 && s_group.pulse_us[2]<2400;
-            up|=s_group.pulse_us[2]==500 && s_motion.unified.wrench[2]>.1f;
+            up|=s_group.pulse_us[2]==2500 && s_motion.unified.wrench[2]>.1f;
         }
         assert(down && close);
-        if(!trip){
-            assert(up && s_water_work.grasp.stage==GR_ARRIVED && s_group.pulse_us[2]==500);
-            assert(fabsf(s_motion.depth_target_m-.20f)<.001f);
-            servo_test_stop("manual_stop");all_stopped();
-        }
+        assert(up && s_water_work.grasp.stage==GR_ARRIVED && s_group.pulse_us[2]==2500);
+        assert(fabsf(s_motion.depth_target_m-.20f)<.001f);
+        servo_test_stop("manual_stop");all_stopped();
         test_depth.age_ms=0;
         assert(parameter_equal(&original,&s_motion.config));
     }
-    puts("PASS V1 Pilot9 GRASP16: active dive, changing target, S2 close, lift, hold, stop and current trip");
+    puts("PASS V1 Pilot9 GRASP16: active dive, changing target, S2 close, lift, hold, stop and high current without shutdown");
 }
 
 static void test_water_k(unsigned wrist)
@@ -802,6 +818,10 @@ static void test_water_k(unsigned wrist)
                 if(k==17)test_power.channels[0].current_a=5.5f;
                 else test_power.midpoint_v=3.5f;
                 tick();
+                if(k==17){
+                    assert(s_motion.active && !s_state.locked_out);
+                    continue;
+                }
                 assert(!s_motion.active && s_state.locked_out);
                 break;
             }
@@ -844,7 +864,7 @@ static void test_water_k(unsigned wrist)
             }
         }
         test_nav.raw_gyro_rps[0]=0;test_nav.attitude_quaternion[1]=0;test_depth.valid=true;
-        if(k<8 || k==15 || k>=19){
+        if(k<8 || k==15 || k==17 || k>=19){
             if(water_trial(id)){
                 assert(s_motion.active && s_state.enabled && !s_state.deadline_ms);
                 assert(s_pool_trial.sequence.state==POOL_TRIAL_RUNNING && !s_water_return_ms);
@@ -890,8 +910,8 @@ static void test_water_k(unsigned wrist)
         if(k==13)assert(!strcmp(s_pool_trial.sequence.reason,"water_sensor"));
         if(k==8)assert(!strcmp(s_pool_trial.sequence.reason,"manual_stop"));
         if(k==16)assert(!strcmp(s_pool_trial.sequence.reason,"water_pressure"));
-        if(k==17 || k==18){
-            assert(!strcmp(s_pool_trial.sequence.reason,k==17?"hard_overcurrent":"battery_low_pwm_stop"));
+        if(k==18){
+            assert(!strcmp(s_pool_trial.sequence.reason,"battery_low_pwm_stop"));
             reset();
         }
         if(!water_trial(id))assert(water_start(id,wrist)==ESP_ERR_INVALID_STATE);
@@ -980,12 +1000,9 @@ static void test_pool_forward(bool corrected)
             fresh(20000);test_depth.sample_time_ms=test_nav.updated_ms=test_now;tick();
             assert(s_motion.active && s_motion.config.unified_yaw_recheck);
             assert(!motion_set_frequency(&s_motion,1.1f));
-            if(trial==3){
-                s_group.protection.enabled=false;
-                fresh(5);test_depth.sample_time_ms=test_nav.updated_ms=test_now;tick();
-                assert(s_pool_trial.sequence.state==POOL_TRIAL_FAILED);
-                s_group.protection.enabled=true;
-            }else servo_test_stop("manual_stop");
+            fresh(5);test_depth.sample_time_ms=test_nav.updated_ms=test_now;
+            test_power.channels[2].current_a=8;tick();assert(s_motion.active);
+            servo_test_stop("manual_stop");
             all_stopped();assert(!s_motion.config.unified_yaw_recheck);
         }
         assert(servo_pool_trial_start(1,&c,NULL)==ESP_OK);
@@ -1121,7 +1138,9 @@ static void test_direction_check(void)
     assert(servo_air_direction(1,s_program.revision,param)==ESP_OK);
     servo_test_stop("manual");all_stopped();fresh(5);tick();all_stopped();
     assert(servo_group_set_current_protection(false)==ESP_OK);
-    assert(servo_air_direction(0,s_program.revision,param)==ESP_ERR_INVALID_STATE);
+    fresh(5);test_power.samples=0;assert(servo_air_direction(0,s_program.revision,param)==ESP_OK);
+    fresh(5);test_power.samples=0;tick();assert(s_state.enabled);
+    servo_test_stop("manual");all_stopped();
     assert(servo_group_set_current_protection(true)==ESP_OK);
     puts("PASS air direction single channel local deadline and rejection");
 }
@@ -1187,8 +1206,8 @@ static void test_onboard_program(void)
     fresh(1);assert(servo_program_start(0,&c,1,1,0,0,s_program.revision)==ESP_OK);
     fresh(101);tick();all_stopped();assert(!strcmp(s_state.reason,"servo_program_timing_fault"));
     fresh(1);assert(servo_program_start(1,&c,1,1,0,0,s_program.revision)==ESP_OK);
-    fresh(5);test_power.channels[1].current_a=5;tick();all_stopped();
-    assert(!s_program.active && s_state.locked_out);reset();
+    fresh(5);test_power.channels[1].current_a=5;tick();
+    assert(s_program.active && !s_state.locked_out);servo_test_stop("manual");all_stopped();
     fresh(1);assert(servo_program_start(2,&c,1,1,0,0,s_program.revision)==ESP_OK);
     fresh(5);test_power.upper_cell_v=3.65f;tick();all_stopped();
     assert(!s_program.active && battery_fault_latched() && !sleep_called);reset();
@@ -1202,7 +1221,7 @@ static void test_onboard_program(void)
     assert(servo_program_set_speed(1,1,INFINITY,INFINITY,0,0)==ESP_ERR_INVALID_ARG);
     c.max_angle=c.min_angle;assert(servo_program_start(0,&c,1,1,0,0,s_program.revision)==ESP_ERR_INVALID_ARG);
     all_stopped();assert(servo_group_set_pwm_frequency(200)==ESP_OK);
-    puts("PASS onboard sweep: five isolated channels, 60s without network each, endpoints/inversion, phase-continuous speed, fixed 200Hz and rejected 50/100Hz, stale command rejection, stop/OTA/overcurrent/low-voltage/task-delay/PTK interlocks");
+    puts("PASS onboard sweep: five isolated channels, 60s without network each, endpoints/inversion, phase-continuous speed, fixed 200Hz and rejected 50/100Hz, stale command rejection, stop/OTA/current monitoring/low-voltage/task-delay/PTK interlocks");
 }
 
 static control_command_t intent(control_op_t op)
@@ -1236,7 +1255,8 @@ static void test_control_service(void)
     assert(control_service_submit(&conflict,&r)==ESP_ERR_INVALID_ARG && !strcmp(r.result,"command_id_conflict"));
     control_command_t move=intent(CONTROL_SERVO_MOVE);move.args.servo.servo=2;move.args.servo.pulse_us=1510;
     assert(control_service_submit(&move,&r)==ESP_OK);
-    fresh(5);test_power.channels[2].current_a=5;tick();all_stopped();
+    fresh(5);test_power.channels[2].current_a=5;tick();assert(s_state.enabled);
+    fresh(5);test_power.midpoint_v=3.5f;tick();all_stopped();
     control_service_step();assert(control_service_lookup(move.id,&r) && !strcmp(r.result,"stale_control_revision"));
     all_stopped();reset();
     for(unsigned i=0;i<CONTROL_QUEUE_CAPACITY;i++){
@@ -1268,8 +1288,8 @@ int main(void)
     assert(servo_group_set_current_protection(true)==ESP_ERR_INVALID_STATE);
     servo_test_stop("test");all_stopped();
     assert(servo_group_set_current_protection(true)==ESP_OK);
-    start();fresh(10);test_power.channels[0].current_a=9;tick();all_stopped();
-    assert(s_group.protection.latched);
+    start();fresh(10);test_power.channels[0].current_a=9;tick();assert(s_state.enabled);
+    servo_test_stop("manual_stop");
     assert(servo_group_set_current_protection(false)==ESP_OK);
     assert(!s_group.protection.latched && !s_state.locked_out);all_stopped();
     assert(servo_group_set_current_protection(true)==ESP_OK);
@@ -1302,7 +1322,7 @@ int main(void)
     fresh(1);assert(servo_test_command_channel(0,true,1500,0)==ESP_OK);
     assert(duties[s_channels[0]]==(1500U*16384U+2500U)/5000U);
     servo_test_stop("manual_stop");all_stopped();
-    for(unsigned i=0;i<5;i++)assert(s_group.protection.limit_a[i]==5 && servo_current_guard_hard_limit(&s_group.protection,i)==5);
+    for(unsigned i=0;i<5;i++)assert(s_group.protection.limit_a[i]==5);
     for(unsigned i=0;i<5;i++){assert(servo_test_claim_channel(i)==ESP_OK);assert(servo_test_claim_channel((i+1)%5)==ESP_ERR_INVALID_STATE);assert(servo_test_release_channel(i)==ESP_OK);}
     test_power.adc_ready=test_power.adc_efuse_calibrated=true;
     test_power.errors=10;assert(power_monitor_currently_healthy(&test_power,test_now));
@@ -1313,10 +1333,15 @@ int main(void)
     assert(servo_test_command(false,1500,0)==ESP_ERR_INVALID_STATE);
     servo_test_stop("manual_stop");all_stopped();
     for(unsigned i=0;i<5;i++){
-        start();fresh(10);test_power.channels[i].current_a=4.99f;tick();assert(s_state.enabled);
-        fresh(10);test_power.channels[i].current_a=5.0f;tick();all_stopped();
-        assert(s_group.protection.latched && s_group.protection.fault_channel==i);
-        assert(!strcmp(s_group.protection.reason,"hard_overcurrent"));reset();
+        fresh(1);test_power.channels[i].current_a=8;
+        unsigned trips=s_group.protection.trips;
+        assert(servo_group_command(true,center,0)==ESP_OK);
+        for(unsigned j=0;j<50;j++){
+            fresh(10);test_power.channels[i].current_a=j?-8.0f:5.0f;tick();
+            assert(s_state.enabled && !s_state.locked_out && duties[s_channels[i]]);
+            assert(!s_group.protection.latched && s_group.protection.trips==trips);
+        }
+        servo_test_stop("manual_stop");all_stopped();
     }
     start();fresh(10);test_power.channels[4].error=ESP_FAIL;tick();assert(s_state.enabled);
     fresh(400);test_power.channels[3].updated_ms=test_now-351;tick();assert(s_state.enabled);
@@ -1324,15 +1349,15 @@ int main(void)
     failed_channel=LEDC_CHANNEL_2;assert(servo_group_command(true,center,0)==ESP_FAIL);all_stopped();failed_channel=-1;
     fresh(1);assert(servo_test_command(true,1500,0)==ESP_OK);
     fresh(5000);test_power.channels[0].error=ESP_FAIL;tick();assert(s_state.enabled);
-    fresh(10);test_power.channels[4].current_a=8;tick();all_stopped();reset();
+    fresh(10);test_power.channels[4].current_a=8;tick();assert(s_state.enabled);servo_test_stop("manual_stop");all_stopped();reset();
     for(unsigned i=0;i<5;i++){
         fresh(1);assert(servo_test_command_channel(i,true,1500,0)==ESP_OK);
-        assert(s_state.servo==i && s_group.protection.active_mask==(1u<<i));
+        assert(s_state.servo==i);
         for(unsigned j=0;j<5;j++)assert((duties[s_channels[j]]!=0)==(i==j));
         assert(servo_test_command_channel((i+1)%5,false,1510,0)==ESP_ERR_INVALID_STATE);
         assert(servo_test_command_channel(i,false,1510,0)==ESP_OK);
-        fresh(10);test_power.channels[i].current_a=8;tick();all_stopped();
-        assert(s_group.protection.fault_channel==i);reset();
+        fresh(10);test_power.channels[i].current_a=8;tick();assert(s_state.enabled && s_state.current_a==8);
+        servo_test_stop("manual_stop");all_stopped();
     }
     fresh(1);assert(servo_test_set_channel(0,1500)==ESP_OK);
     assert(servo_test_set_channel(1,1510)==ESP_OK);
@@ -1359,9 +1384,9 @@ int main(void)
     limits[2]=NAN;assert(servo_group_configure(limits,200)==ESP_ERR_INVALID_ARG);
     limits[2]=0;assert(servo_group_configure(limits,200)==ESP_ERR_INVALID_ARG);
     limits[2]=5;assert(servo_group_configure(limits,200)==ESP_OK);
-    start();fresh(10);test_power.channels[0].current_a=8;tick();all_stopped();
+    start();fresh(10);test_power.channels[0].current_a=8;tick();assert(s_state.enabled);servo_test_stop("manual_stop");all_stopped();
     limits[0]=9;assert(servo_group_configure(limits,200)==ESP_OK);
-    assert(s_group.protection.latched && s_state.locked_out);all_stopped();reset();
+    assert(!s_group.protection.latched && !s_state.locked_out);all_stopped();
     limits[0]=5;assert(servo_group_configure(limits,200)==ESP_OK);
     motion_config_t c=motion_defaults();c.channel[0]=1;assert(servo_motion_start(&c)==ESP_ERR_INVALID_ARG);
     c=motion_defaults();c.amplitude_us=NAN;assert(servo_motion_start(&c)==ESP_ERR_INVALID_ARG);
@@ -1391,7 +1416,7 @@ int main(void)
     servo_test_lock_out(true);all_stopped();assert(!s_motion.active);servo_test_lock_out(false);
     test_nav.attitude_quaternion[0]=1;test_nav.attitude_quaternion[1]=0;
     fresh(1);test_nav.updated_ms=test_now;assert(servo_motion_start(&c)==ESP_OK);
-    fresh(10);test_power.channels[0].current_a=8;tick();all_stopped();reset();
+    fresh(10);test_power.channels[0].current_a=8;tick();assert(s_state.enabled);servo_test_stop("manual_stop");all_stopped();reset();
     fresh(1);test_nav.updated_ms=test_now;assert(servo_motion_start(&c)==ESP_OK);fresh(10);
     test_power.midpoint_v=3.651f;test_power.upper_cell_v=4.11f;tick();
     assert(s_state.enabled && s_group.low_battery && !battery_fault_latched());
@@ -1400,7 +1425,10 @@ int main(void)
     assert(!s_group.shutdown_requested); /* Wi-Fi/CPU stay available. */
     assert(servo_group_reset_fault()==ESP_ERR_INVALID_STATE);
     assert(servo_group_set_current_protection(false)==ESP_OK);
-    assert(battery_fault_latched() && s_state.locked_out); /* Current toggle cannot bypass low cell. */
+    assert(!battery_fault_latched() && !s_state.locked_out);all_stopped();
+    assert(servo_motion_start(&c)==ESP_OK);tick();assert(s_state.enabled && s_group.low_battery);
+    servo_test_stop("manual_stop");all_stopped();
+    assert(servo_group_set_current_protection(true)==ESP_OK);
     assert(servo_motion_start(&c)==ESP_ERR_INVALID_STATE);
     fresh(1);test_power.adc_valid[1]=false;assert(servo_group_reset_fault()==ESP_ERR_INVALID_STATE);
     fresh(1);tick();all_stopped();assert(s_state.locked_out); /* Voltage recovery does not restart. */
@@ -1485,11 +1513,12 @@ int main(void)
     all_stopped();assert(!s_group.test_active&&!strcmp(s_state.reason,"group_test_complete"));
     fresh(1);assert(servo_group_test_start()==ESP_OK);fresh(120);tick();all_stopped();
     assert(!strcmp(s_state.reason,"group_test_timing_fault"));
-    fresh(1);assert(servo_group_test_start()==ESP_OK);fresh(20);test_power.channels[2].current_a=6;tick();all_stopped();reset();
+    fresh(1);assert(servo_group_test_start()==ESP_OK);fresh(20);test_power.channels[2].current_a=6;tick();
+    assert(s_group.test_active && !s_state.locked_out);servo_test_stop("manual_stop");all_stopped();
     test_onboard_program();
     test_direction_check();
     test_fixed_yaw_trial();
     test_control_service();
-    puts("PASS parameter CAS/persistence/no-auto-start/live phase; default-enabled 5 A on all channels; low-cell prestart/runtime PWM stop, latched reset and no sleep; OTA lock and inertial gating");
+    puts("PASS parameter CAS/persistence/no-auto-start/live phase; current monitoring without shutdown on all channels; low-cell prestart/runtime PWM stop, latched reset and no sleep; OTA lock and inertial gating");
     return 0;
 }

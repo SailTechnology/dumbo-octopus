@@ -40,14 +40,17 @@ export function mountWaterReview(section,names){
   const get=k=>root.querySelector('#wr-'+k),select=get('session');
   let token=0,data=null,run=null;
   const trialName=id=>id===12&&versions[data.report.protocol]==='K3'?'K 组合辨识 · 8 拍':names[id];
-  const option=r=>'#'+r.session+' · '+(wrists[r.wrist]||'未知')+' · '+(trialName(r.trial)||'异常会话');
+  const option=r=>'#'+r.session+' · '+(wrists[r.wrist]||'未知')+' · '+
+    (r.task?.wrist_grasp?'抓取演示':trialName(r.trial)||'异常会话')+(r.task?.network?' · 九参数网络':'');
   const display=(el,value)=>{el.textContent=value;};
   function results(){
     const r=run;
     const metrics=get('metrics');
     metrics.replaceChildren();
-    display(get('status'),r?verdict(r):'');
-    get('status').classList.toggle('review-alert',!!r&&(!!r.error||/超标|冲突|未持续|后退|不足|贴限|余量小|仍在/.test(verdict(r))));
+    const reversed=(r?.task?.wrist_assist||r?.task?.wrist_grasp)&&r.task.wrist_reverse===true;
+    const status=r?verdict(r):'';
+    display(get('status'),status+(reversed?' · 注意：本轮旧指令方向与实物相反，2500 µs 在本机实际为收拢端':''));
+    get('status').classList.toggle('review-alert',!!r&&(!!r.error||reversed||/超标|冲突|未持续|后退|不足|贴限|余量小|仍在/.test(status)));
     if(!r)return;
     function metric(name,value){
       const term=document.createElement('dt'),desc=document.createElement('dd'),group=document.createElement('div');
@@ -68,20 +71,44 @@ export function mountWaterReview(section,names){
     }
     if(r.task){
       const p=r.task;
-      metric('放置 / 运行',(p.wait_ms/1000)+' / '+p.run_s+' s');
+      if(p.network){
+        metric('控制器','V1 九参数自适应网络');
+        metric('网络模型',p.network.model);
+      }
+      metric(p.network?'放置 / 提醒':'放置 / 运行',(p.wait_ms/1000)+' / '+p.run_s+' s');
       metric('下限 / 起拍 / 上限',[p.min_hz,p.start_hz,p.max_hz].join(' / ')+' Hz');
-      metric('A / B 半幅',p.a_deg+'° / '+p.b_deg+'°');
+      metric(p.network?'A / B 半幅上限':'A / B 半幅',p.a_deg+'° / '+p.b_deg+'°');
       metric('深度 PID',[p.depth_kp,p.depth_ki,p.depth_kd].join(' / '));
       if([15,16].includes(r.trial))metric('航向 PD · 限幅',p.yaw_kp+' / '+p.yaw_kd+' · '+p.yaw_pct+'%');
       if([11,16].includes(r.trial))metric('推进比例',p.forward_pct+'%');
-      if(p.maneuver)metric('机动优先（试验）',p.strategy);
+      if(p.maneuver)metric('机动优先（试验）',p.network?(p.fast_stroke?'快拍':'开启'):p.strategy);
+      if(p.network&&p.fast_stroke)metric('快拍 / 上浮倍率',p.stroke_ratio+' / '+p.lift_ratio);
+      if(p.wrist_grasp){
+        metric('释放深度','水面下 '+p.grasp_release_cm+' cm');
+        metric('最大下沉行程',p.grasp_travel_cm+' cm');
+        metric('合拢时长',p.grasp_close_ms+' ms');
+        if(p.grasp_dwell_ms){
+          metric('最少下沉 / 释放余量',p.grasp_min_cm+' / '+p.grasp_margin_cm+' cm');
+          metric('回看 / 确认',p.grasp_recent_ms+' / '+p.grasp_dwell_ms+' ms');
+          metric('下沉 / 进入 / 期间速度',[p.grasp_down_mm_s,p.grasp_stop_mm_s,p.grasp_break_mm_s].join(' / ')+' mm/s');
+          metric('期间 / 结束偏移',p.grasp_band_mm+' / '+p.grasp_drift_mm+' mm');
+        }
+        metric('到位设置',p.grasp_auto_release?'稳定 1 s 后慢展':'保持闭合');
+        if(r.grasp){
+          metric('目标深度范围',r.grasp.target_range_cm.map(v=>v.toFixed(1)).join(' 至 ')+' cm');
+          metric('末帧深度 / 目标',r.grasp.last_depth_cm.toFixed(1)+' / '+r.grasp.last_target_cm.toFixed(1)+' cm');
+          metric('末帧 S2 指令',r.grasp.last_s2_us+' µs');
+        }
+      }
       if(p.wrist_assist){
-        metric('定深目标 / 首次进入 ±2 cm','20 cm / '+(r.wrist_entry_s==null?'未进入':r.wrist_entry_s.toFixed(2)+' s'));
+        if(r.wrist_range_us)metric('定深目标 / 首次进入 ±2 cm','20 cm / '+(r.wrist_entry_s==null?'未进入':r.wrist_entry_s.toFixed(2)+' s'));
         metric(p.wrist_variable?'无级收腕 · 频率 / 幅度上限':'腕部单拍频率 / 幅度上限',p.wrist_hz+' Hz / '+p.wrist_amp_pct+'%');
+        if(p.wrist_delay_s)metric('腕部启动不应期',p.wrist_delay_s+' s');
         metric('腕部介入激进度',String(p.wrist_aggression));
         metric((p.wrist_variable?'基准':'')+'收 / 停 / 展占比',[p.wrist_close_pct,p.wrist_hold_pct,100-p.wrist_close_pct-p.wrist_hold_pct].join(' / ')+' %');
-        metric('S2 指令'+(p.wrist_reverse?'（反向）':''),r.wrist_range_us.join(' 至 ')+' µs');
       }
+      if(p.wrist_assist||p.wrist_grasp)metric('S2 展 / 收',p.wrist_reverse?'2500 / 500 µs':'500 / 2500 µs');
+      if(r.wrist_range_us)metric('S2 指令',r.wrist_range_us.join(' 至 ')+' µs');
     }
     if(r.maneuver){
       const m=r.maneuver;
@@ -102,17 +129,23 @@ export function mountWaterReview(section,names){
       }
     }
     if(r.online){
-      metric('A 指令半幅范围',r.online.a_range_deg.map(v=>v.toFixed(2)).join(' 至 ')+'°');
+      metric(r.network?'有符号 A 指令范围':'A 指令半幅范围',r.online.a_range_deg.map(v=>v.toFixed(2)).join(' 至 ')+'°');
       if(r.online.balance_hz!==null)metric('末帧平衡拍频估计',r.online.balance_hz.toFixed(3)+' Hz');
     }
     if(r.coord){
       const prior=r.wrist===1?'拆腕台架':'历史 8 mm 展腕台架';
       metric('水动力模型',r.task?.maneuver?'裸鳍 Z/K/R 形态先验':r.coord.provider==='r66-cfd-first-v1'?'裸鳍 CFD + '+prior+'差量':prior+'先验');
-      metric('B 指令半幅范围',r.coord.b_range_deg.map(v=>v.toFixed(2)).join(' 至 ')+'°');
-      metric('模型预测水平推力',r.coord.predicted_forward_mn.map(v=>v.toFixed(1)).join(' 至 ')+' mN');
-      metric('末段垂向等效残差 RMS',r.coord.tail_z_residual_mn.toFixed(2)+' mN');
     }
-    if(r.lock?.online){
+    if(r.network)metric('负 A 指令',r.network.negative_a_frames+' 帧');
+    const model=r.network||r.coord;
+    if(model){
+      metric('B 指令半幅范围',model.b_range_deg.map(v=>v.toFixed(2)).join(' 至 ')+'°');
+      metric('模型预测水平推力',model.predicted_forward_mn.map(v=>v.toFixed(1)).join(' 至 ')+' mN');
+      metric(r.network?'末段 Fz 残差 RMS':'末段垂向等效残差 RMS',model.tail_z_residual_mn.toFixed(2)+' mN');
+    }
+    if(r.lock?.network){
+      metric('锁航方式','网络自适应');
+    }else if(r.lock?.online){
       metric('锁航方式','在线配平');
       metric('偏置更新',r.lock.trim_updates+' 次');
     }else if(r.lock?.fixed){
@@ -160,7 +193,7 @@ export function mountWaterReview(section,names){
     metric('峰值深差',r.depth_peak_cm.toFixed(2)+' cm');
     metric('峰值航向误差',r.yaw_peak_deg.toFixed(2)+'°');
     metric('末 3 s 均频',r.tail_hz.toFixed(2)+' Hz');
-    metric(r.online?'拍频需求限幅':'升力限幅',r.force_limited_pct.toFixed(1)+'%');
+    metric(r.network?'垂向力需求限幅':r.online?'拍频需求限幅':'升力限幅',r.force_limited_pct.toFixed(1)+'%');
     if(!r.online)metric('末帧配平',r.tail_trim_mn.toFixed(1)+' mN');
     const support=r.support;
     if(support){
@@ -188,7 +221,7 @@ export function mountWaterReview(section,names){
         if(p.previous_session)metric('反序预测 RMS',p.prediction_rms.toFixed(2)+' °/s');
       }
     }
-    if(r.lock&&!r.lock.fixed){
+    if(r.lock&&!r.lock.fixed&&!r.lock.network){
       metric(r.lock.online&&!r.lock.updates?'沿用响应初值':'结束增益',r.lock.gain_dps.toFixed(2)+' °/s');
       metric('增益更新',r.lock.updates+' 次');
       metric('偏置',r.lock.bias_dps.toFixed(2)+' °/s');
@@ -224,7 +257,7 @@ export function mountWaterReview(section,names){
     get('from').value=run?.interval?.from_s??'';
     get('to').value=run?.interval?.to_s??'';
     showWindow(run?.interval);
-    get('observation').hidden=!run||run.log_enabled===false||!!run.error||![10,11,13,15,16].includes(run.trial);
+    get('observation').hidden=!run||run.log_enabled===false||!!run.error||!!run.task?.wrist_grasp||![10,11,13,15,16].includes(run.trial);
     get('marker').hidden=forwardTrial(run);
     get('onset').hidden=forwardTrial(run)||![13,15,16].includes(run?.trial);
     get('distance').hidden=!forwardTrial(run);

@@ -21,6 +21,9 @@ wire,active,water,wrist,variable,grasp=run.stdout.strip().splitlines();data=json
 sys.path.insert(0,str(root.parents[1]/'地面站'))
 from board_session import normalize_compact1
 decoded=normalize_compact1(data)
+assert decoded['protection']['enabled'] is True and decoded['protection']['overcurrent_stop_supported'] is False
+delayed=normalize_compact1(dict(json.loads(wrist),wrist_progress=['delay',0,500,70]))
+assert delayed['motion']['water_progress']['wrist_phase']=='delay'
 recovery=normalize_compact1(json.loads(active))['motion']
 lock=normalize_compact1(json.loads(water))['motion']
 assert lock['pool_trial_id']==13 and lock['yaw_feedback_enabled'] and lock['depth_hold_active']

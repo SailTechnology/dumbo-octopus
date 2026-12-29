@@ -113,9 +113,10 @@ static void next_water_frame(void){
                 .yaw_kp=.054f,.yaw_kd=.0233f,.yaw_pct=90,.forward_pct=100};
             if(coord){r->task.a_deg=45;r->task.forward_pct=water_wrist==2?85:0;}
             if(grasp){
-                r->network=r->task.wrist_grasp=r->task.wrist_reverse=true;
+                r->network=r->task.wrist_grasp=true;
+                grasp_contact_defaults(&r->task);
                 r->task.min_hz=.2f;r->task.a_deg=42;r->task.forward_pct=0;
-                r->task.grasp_close_ms=2000;r->task.grasp_travel_cm=80;r->task.grasp_release_cm=20;
+                r->task.grasp_close_ms=1200;r->task.grasp_travel_cm=80;r->task.grasp_release_cm=20;
             }
             if(wrist_lift){
                 r->task.wrist_assist=true;

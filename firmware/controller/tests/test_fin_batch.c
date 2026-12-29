@@ -60,17 +60,21 @@ static void bload(const char *run,const char *manifest,const uint16_t *data,unsi
 }
 static void small_batch(unsigned sequence){
     assert(servo_group_set_pwm_frequency(200)==ESP_OK);fresh(5);tick();reset();
-    uint16_t data[262][5];for(unsigned i=0;i<262;i++)for(unsigned j=0;j<5;j++)data[i][j]=1500;
+    /* A 600 ms window needs another 2 s of trailing neutral frames. */
+    enum { rows=521 };
+    uint16_t data[2*rows][5];
+    for(unsigned i=0;i<2*rows;i++)for(unsigned j=0;j<5;j++)
+        data[i][j]=lroundf(s_motion.config.center_us[j]+s_motion.config.trim_us[j]);
     data[1][s_motion.config.channel[0]]=1510;
     cJSON *groups=cJSON_CreateArray();
     for(unsigned i=0;i<2;i++){
         cJSON *g=cJSON_CreateObject();cJSON_AddItemToArray(groups,g);
-        cJSON_AddNumberToObject(g,"index",i);cJSON_AddNumberToObject(g,"offset",i*131);cJSON_AddNumberToObject(g,"count",131);
+        cJSON_AddNumberToObject(g,"index",i);cJSON_AddNumberToObject(g,"offset",i*rows);cJSON_AddNumberToObject(g,"count",rows);
         cJSON_AddNumberToObject(g,"condition",1);cJSON_AddNumberToObject(g,"begin_us",100000);cJSON_AddNumberToObject(g,"end_us",600000);
         cJSON_AddNumberToObject(g,"period_us",100000);cJSON_AddNumberToObject(g,"activation_us",0);
     }
     char run[33],hash[65];snprintf(run,sizeof run,"%032x",sequence);snprintf(hash,sizeof hash,"%064x",sequence);
-    bload(run,hash,(uint16_t *)data,262,2,5,groups);cJSON_Delete(groups);
+    bload(run,hash,(uint16_t *)data,2*rows,2,5,groups);cJSON_Delete(groups);
 }
 static cJSON *load_json(const char *path){
     FILE *f=fopen(path,"rb");assert(f);fseek(f,0,SEEK_END);long n=ftell(f);rewind(f);
@@ -156,7 +160,13 @@ int main(int argc,char **argv){
     servo_test_stop("manual");brun(5,true);barchive();
     small_batch(106);barm();b_wait_run();failed_channel=2;brun(25,true);failed_channel=-1;assert(bj.state==B_FAILED);all_stopped();barchive();
     small_batch(107);barm();b_wait_run();fresh(5);test_power.pack_v=7.5;tick();assert(bj.state==B_FAILED);all_stopped();barchive();
-    small_batch(108);barm();b_wait_run();fresh(5);test_power.channels[1].current_a=5;tick();assert(bj.state==B_FAILED&&s_group.protection.latched);all_stopped();barchive();reset();
+    small_batch(108);barm();b_wait_run();fresh(5);test_power.channels[1].current_a=5;tick();
+    assert(bj.state==B_RUN && !s_group.protection.latched);servo_test_stop("manual");brun(5,true);all_stopped();barchive();
+    small_batch(119);assert(servo_group_set_current_protection(false)==ESP_OK);
+    assert(servo_group_set_external_supply(false)==ESP_OK);barm();b_wait_run();
+    fresh(5);test_power.samples=0;test_power.pack_v=NAN;test_power.channels[2].error=ESP_FAIL;tick();
+    assert(bj.state==B_RUN && s_state.enabled);servo_test_stop("manual");brun(5,true);all_stopped();barchive();
+    assert(servo_group_set_external_supply(true)==ESP_OK);assert(servo_group_set_current_protection(true)==ESP_OK);
     small_batch(109);barm();b_wait_run();fresh(5);test_power.adc_valid[0]=false;tick();assert(bj.state==B_FAILED);all_stopped();barchive();
     small_batch(110);barm();brun(12000,false);assert(bj.state==B_FAILED&&!b.frames);all_stopped();barchive();
     small_batch(111);barm();b_wait_run();brun(14000,false);assert(bj.state==B_FAILED&&b.current==0);all_stopped();barchive();
@@ -166,5 +176,5 @@ int main(int argc,char **argv){
     small_batch(116);barm();b_wait_run();fresh(5);test_power.channels[2].updated_ms=test_now-2000;tick();assert(bj.state==B_FAILED);all_stopped();barchive();
     small_batch(117);barm();b_wait_run();s_motion.parameter_revision++;publish();brun(5,true);assert(bj.state==B_FAILED);all_stopped();barchive();
     small_batch(115);nvs_error=1;o=bp("arm");cJSON_AddNumberToObject(o,"delay_s",10);cJSON_AddNumberToObject(o,"supply_lo_v",7.7);cJSON_AddNumberToObject(o,"supply_hi_v",8.3);assert(!b_handle(o));cJSON_Delete(o);brun(12000,true);all_stopped();assert(!fin_batch_live());
-    puts("PASS fault injection: allocation/SHA/duplicate upload, wrong supply mode, manual stop in delay/run/gap, skipped PWM frame, LEDC failure, supply sag, 5A trip, stale ADC, missing initial/inter-group markers, log capacities, reboot no resume, NVS arm failure. No network during execution.");return 0;
+    puts("PASS fault injection: allocation/SHA/duplicate upload, wrong supply mode, manual stop in delay/run/gap, skipped PWM frame, LEDC failure, supply sag, 5A monitoring, stale ADC, missing initial/inter-group markers, log capacities, reboot no resume, NVS arm failure. No network during execution.");return 0;
 }

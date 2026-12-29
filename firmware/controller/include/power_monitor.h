@@ -55,8 +55,7 @@ static inline bool power_monitor_currently_healthy(const power_snapshot_t *power
 {
     if (!power->samples || !power->adc_ready || !power->adc_efuse_calibrated ||
         now < power->updated_ms || now - power->updated_ms >= 500) return false;
-    /* Boot/OTA readiness only. Active-current protection retains its own
-     * stricter sample-age thresholds in servo_current_guard.h. */
+    /* Boot/OTA readiness only. */
     unsigned max_ina_age = power_monitor_current_max_age_ms(power);
     for (unsigned i = 0; i < 5; ++i)
         if (power->channels[i].error != ESP_OK || !power->channels[i].updated_ms ||

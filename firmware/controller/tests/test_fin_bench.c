@@ -1,4 +1,4 @@
-/* Same servo scheduler, current/voltage guards and offline ticket code as the target. */
+/* Same servo scheduler, current monitoring and voltage guard and offline ticket code as the target. */
 #include <stdlib.h>
 #if defined(__APPLE__)
 #define COMMON_DIGEST_FOR_OPENSSL
@@ -154,7 +154,8 @@ static void test_replay(void){
     assert(t.state==FAILED&&replay.drops==1);archive(22);
     upload_wave(23);replay_arm(23);run_ms(30000);failed_channel=2;run_ms(20);failed_channel=-1;
     all_stopped();assert(t.state==FAILED&&replay.total==1);archive(23);
-    upload_wave(24);replay_arm(24);run_ms(30010);fresh(5);test_power.channels[2].current_a=7;tick();all_stopped();
+    upload_wave(24);replay_arm(24);run_ms(30010);fresh(5);test_power.channels[2].current_a=7;tick();
+    assert(s_motion.active && !s_group.protection.latched);servo_test_stop("manual");all_stopped();
     assert(t.state==FAILED);unsigned n=replay.total;run_ms(1000);assert(replay.total==n);archive(24);reset();
     upload_wave(25);replay_arm(25);assert(fin_bench_register(NULL)==ESP_OK);run_ms(31000);all_stopped();
     assert(t.state==FAILED&&!replay.data&&!strcmp(t.reason,"reboot_no_resume"));archive(25);
@@ -192,8 +193,16 @@ int fin_bench_test_main(void){
     arm(3);run_ms(30010);fresh(5);test_power.pack_v=7.72f;tick();all_stopped();
     assert(t.state==FAILED && !strcmp(t.reason,"bench_voltage_drop"));archive(3);
     arm(4);run_ms(30010);fresh(5);test_power.adc_valid[1]=false;tick();all_stopped();assert(t.state==FAILED);archive(4);
-    arm(5);run_ms(30010);fresh(5);test_power.channels[2].current_a=12;tick();all_stopped();assert(t.state==FAILED);
+    arm(5);run_ms(30010);fresh(5);test_power.channels[2].current_a=12;tick();
+    assert(s_motion.active && !s_group.protection.latched);servo_test_stop("manual");all_stopped();assert(t.state==FAILED);
     archive(5);reset();
+    assert(servo_group_set_current_protection(false)==ESP_OK);
+    assert(servo_group_set_external_supply(true)==ESP_OK);
+    arm(9);run_ms(31000);fresh(5);test_power.samples=0;test_power.pack_v=NAN;
+    test_power.channels[2].error=ESP_FAIL;tick();assert(s_motion.active && t.state==RUN);
+    servo_test_stop("manual");all_stopped();archive(9);
+    assert(servo_group_set_external_supply(false)==ESP_OK);
+    assert(servo_group_set_current_protection(true)==ESP_OK);
     arm(6);assert(fin_bench_register(NULL)==ESP_OK);run_ms(31000);all_stopped();
     assert(t.state==FAILED && !strcmp(t.reason,"reboot_no_resume"));archive(6);
     arm(7);fresh(30000);bench_step();assert(t.state==FAILED && !s_state.enabled);archive(7);
@@ -202,7 +211,7 @@ int fin_bench_test_main(void){
     memcpy(blob,&t,stored);assert(fin_bench_register(NULL)==ESP_OK);assert(t.version==2&&t.state==ARCHIVED&&!t.wave_hash[0]);all_stopped();
     nvs_error=1;cJSON *bad=packet(8);assert(!handle(bad));cJSON_Delete(bad);
     run_ms(31000);all_stopped();assert(!available && !fin_bench_live() && !lock_depth);
-    puts("PASS: native and sealed replay, SHA mismatch, allocation failure, duplicate chunks, physical PWM trace, timestamped electrical samples, terminal paging, manual stop, missed frame, LEDC fault, no auto-resume, overcurrent, reboot, charge identity, local stop, sag, stale ADC, LED anchors and NVS failure");
+    puts("PASS: native and sealed replay, SHA mismatch, allocation failure, duplicate chunks, physical PWM trace, timestamped electrical samples, terminal paging, manual stop, missed frame, LEDC fault, no auto-resume, high current without shutdown, reboot, charge identity, local stop, sag, stale ADC, LED anchors and NVS failure");
     return 0;
 }
 #ifndef FIN_BATCH_HOST_TEST

@@ -494,7 +494,7 @@ static const char *arm(const cJSON *o,const char *robot,bool raw_only) {
     status_led_snapshot_t led;status_led_get(&led);status_led_test_snapshot_t test;status_led_test_get(&test);
     if(!led.external_driver_ready || test.active)return "status LED unavailable or in test";
     if(group.enabled || servo.enabled)return "PWM active";
-    if(group.low_battery || group.shutdown_requested)return "battery protection";
+    if((group.protection.enabled && group.low_battery) || group.shutdown_requested)return "battery protection";
     if(group.protection.latched || movement_fault_reason(servo.reason))return "hardware protection or servo fault";
     if(ota_update_is_busy())return "OTA active";
     void *arena=NULL;size_t bytes=0;

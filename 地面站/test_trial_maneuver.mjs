@@ -9,11 +9,13 @@ import {checkPackage,matchesTask} from './web/water-package.js';
 
 const example=name=>JSON.parse(readFileSync(new URL('./examples/water-'+name+'.json',import.meta.url)));
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
+const controller='r66-pilot9-adaptive-v1';
 const fastBoard={water_fast_stroke:'r66-fast-v1'};
 const fastKeys=['fast_stroke','stroke_ratio','lift_ratio'];
 const wristBoard={water_wrist_assist:'r66-wrist-v1',water_maneuver:undefined};
 const variableBoard={...wristBoard,water_wrist_variable:'r66-wrist-variable-v1'};
 const adjustableBoard={...variableBoard,water_wrist_aggression:'r66-wrist-aggression-v1'};
+const graspBoard={water_wrist_grasp:'r66-wrist-grasp-v3',water_maneuver:undefined};
 const wristKeys=['wrist_assist','wrist_hz','wrist_close_pct','wrist_hold_pct','wrist_amp_pct','wrist_reverse'];
 function fastPackage(id,stroke_ratio=1.5,lift_ratio=1){
   const pkg=example('maneuver-'+id);
@@ -48,9 +50,9 @@ function container(){
 
 async function page(t,capabilities={}){
   const root=container(),el=id=>root.querySelector('#'+id);
-  const state={link:{connected:true,age_ms:0,version:capabilities.water_wrist_assist?'1.7.0-n8r8':'1.6.0-n8r8'},motion:{
+  const state={link:{connected:true,age_ms:0,version:'1.7.3-n8r8'},motion:{
     fresh:true,device_id:'test',boot_id:5,session_id:7,parameter_revision:3,pool_trial_state:'idle',pwm_enabled:false,active:false}};
-  const board={water_task_version:3,water_task_sha256:taskProof,water_allocator:'r66-coord-v1',
+  const board={water_controller:controller,water_task_version:3,water_task_sha256:taskProof,water_allocator:'r66-coord-v1',
     water_maneuver:'r66-maneuver-v1',...capabilities};
   const h={root,board,el,sent:[],requests:[],now:10000,
     upload:()=>el('trial-upload').onclick(),start:()=>el('trial-start').onclick(),
@@ -136,6 +138,108 @@ test('home starts at hold, then locked forward at 50%; controls, zero draft and 
   assert.equal(localStorage.getItem('r66.task.v3.16.2'),null);
 });
 
+test('network tasks lower only min_hz to 0.20; old examples, explicit drafts and caches retain 0.80',async t=>{
+  const h=await page(t);
+  assert.match(h.root.html,/id="min_hz"[^>]+min="0\.2"/);
+  for(const k of ['start_hz','max_hz'])assert.match(h.root.html,new RegExp('id="'+k+'"[^>]+min="0\\.8"'));
+  for(const id of [10,11,15,16]){
+    h.choose('kind',id);
+    const pkg=await h.save(),task=pkg.water_task;
+    assert.deepEqual([task.min_hz,task.start_hz,task.max_hz],[.2,1,1.5]);
+    const withHz=patch=>({...pkg,water_task:{...task,...patch}});
+    checkPackage(withHz({min_hz:.21,start_hz:.8,max_hz:.8}));
+    for(const bad of [{min_hz:.19},{min_hz:.205},{min_hz:1.01},{start_hz:.79},{max_hz:.79,start_hz:.8},
+      {start_hz:1.51},{max_hz:1.51}])assert.throws(()=>checkPackage(withHz(bad)));
+    h.input('min_hz',.8);
+    h.choose('kind',id===10?11:10);h.choose('kind',id);
+    assert.deepEqual(await h.save(),withHz({min_hz:.8}));
+    h.el('defaults').onclick();assert.deepEqual(await h.save(),pkg);
+  }
+  for(const name of ['hold-60s','maneuver-15','maneuver-16']){
+    const pkg=example(name);assert.equal(pkg.water_task.min_hz,.8);
+    await h.load(pkg);assert.deepEqual(await h.save(),pkg);
+  }
+  for(const name of ['wrist-16','wrist-variable-16','grasp-16']){
+    const pkg=example(name);assert.equal(pkg.water_task.min_hz,.2);
+    pkg.water_task.min_hz=.8;
+    await h.load(pkg);assert.deepEqual(await h.save(),pkg);
+  }
+});
+
+for(const id of [10,11,15,16])test('pool #'+id+' checks the full adaptive controller before each command, even without options',async t=>{
+  const h=await page(t,{water_controller:undefined,water_maneuver:undefined});
+  h.choose('kind',id);
+  const pkg=await h.save();
+  h.push({water_controller:controller});
+  assert.match(h.el('trial-controller').textContent,/未确认.*自适应前级 · 九参数网络.*禁止上传和启动/);
+  await h.upload();await h.start();assert.deepEqual(h.sent,[]);
+  const refresh=async revision=>{
+    h.board.water_controller=controller;
+    h.push({parameter_revision:revision,water_controller:undefined});await flush();
+    assert.ok(!h.el('trial-upload').disabled&&h.el('trial-start').disabled);
+  };
+  await refresh(4);
+  assert.equal(h.el('trial-controller').textContent,'控制器：自适应前级 · 九参数网络');
+  h.board.water_controller='r66-pilot9-adaptive-v2';
+  await h.upload();assert.deepEqual(h.sent,[]);
+  assert.match(h.el('command-status').textContent,/未确认主板控制器/);
+  await refresh(5);await h.upload();
+  assert.ok(!h.el('trial-start').disabled);
+  delete h.board.water_controller;
+  await h.start();assert.deepEqual(h.sent.map(p=>p.action),['water_upload']);
+  assert.ok(h.el('trial-start').disabled);
+  await refresh(6);await h.upload();await h.start();
+  assert.deepEqual(h.sent.map(p=>p.action),['water_upload','water_upload','water_launch']);
+  assert.match(h.el('command-status').textContent,/已启动/);
+  for(const p of h.sent){
+    assert.equal(p.trial_id,id);assert.equal(p.water_task.min_hz,.2);
+    assert.deepEqual(p.water_task,pkg.water_task);
+    assert.ok(!Object.hasOwn(p,'water_controller')&&!Object.hasOwn(p.water_task,'water_controller'));
+  }
+});
+
+test('no maneuver, fast stroke, assist or grasp option bypasses the network gate or restores a revoked plan',async t=>{
+  const h=await page(t,{...adjustableBoard,...fastBoard,water_wrist_grasp:graspBoard.water_wrist_grasp,
+    water_maneuver:'r66-maneuver-v1',water_controller:'r66-coord-v1'});
+  const packages=[example('maneuver-15'),fastPackage(16),example('wrist-16'),example('wrist-variable-16'),example('grasp-16')];
+  for(const pkg of packages){
+    await h.load(pkg);await h.upload();await h.start();
+    assert.deepEqual(await h.save(),pkg);
+    assert.ok(h.el('trial-upload').disabled&&h.el('trial-start').disabled);
+  }
+  assert.deepEqual(h.sent,[]);
+  h.board.water_controller=controller;h.push({boot_id:6});await flush();
+  for(const pkg of packages){
+    await h.load(pkg);await h.upload();assert.ok(!h.el('trial-start').disabled);
+    h.push({water_controller:'conflict'});assert.ok(h.el('trial-upload').disabled);
+    h.push({water_controller:undefined});await h.start();
+    assert.ok(h.el('trial-start').disabled);
+  }
+  assert.deepEqual(h.sent.map(p=>p.action),packages.map(()=>'water_upload'));
+});
+
+test('controller mismatch on post-upload or launch readback cannot confirm a task or trigger retries',async t=>{
+  const h=await page(t,graspBoard);
+  h.input('wrist-grasp',true);
+  h.afterUpload=()=>delete h.board.water_controller;
+  await h.upload();assert.ok(h.el('trial-start').disabled);
+  assert.match(h.el('command-status').textContent,/未确认主板控制器/);
+  h.afterUpload=null;h.board.water_controller=controller;h.push({parameter_revision:4});await flush();
+  h.afterLaunch=()=>{h.board.water_controller='other';};
+  await h.upload();await h.start();await h.start();
+  assert.match(h.el('command-status').textContent,/控制器回读不一致.*未重发/);
+  assert.deepEqual(h.sent.map(p=>p.action),['water_upload','water_upload','water_launch']);
+});
+
+test('a session change during a plain task preflight cancels the request even when the controller still matches',async t=>{
+  const h=await page(t);
+  h.beforeRead=()=>{h.beforeRead=null;h.push({session_id:8,parameter_revision:4});};
+  await h.upload();await flush();
+  assert.deepEqual(h.sent,[]);
+  assert.match(h.el('command-status').textContent,/未发送命令/);
+  assert.ok(h.el('trial-start').disabled);
+});
+
 test('restored #16 full thrust stays intact but needs fresh explicit consent for that draft',async t=>{
   const h=await page(t,fastBoard),key='r66.task.v3.16.2';
   const draft=JSON.stringify({forward_pct:100,b_deg:35,run_s:12,maneuver:true,fast_stroke:true,stroke_ratio:2,lift_ratio:1.8});
@@ -189,9 +293,11 @@ test('home page defaults off and keeps maneuver out of legacy drafts and unsuppo
   const h=await page(t),m=h.el('maneuver');
   assert.match(h.root.html,/机动优先（试验）/);
   assert.equal(m.checked,false);assert.equal(m.disabled,false);
-  assert.deepEqual(await h.save(),example('hold-60s'));
+  const freshHold=example('hold-60s');
+  freshHold.water_task.min_hz=.2;
+  assert.deepEqual(await h.save(),freshHold);
   h.input('maneuver',true);
-  assert.match(h.el('plan').textContent,/A 30.00 至 45.00/);
+  assert.match(h.el('plan').textContent,/A ≤ 45.00°/);
   for(const id of [10,11,16,15]){
     h.choose('kind',id);
     assert.equal(h.el('maneuver-row').hidden,id===10||id===11);
@@ -534,9 +640,10 @@ test('one-click wrist preset isolates old #16 drafts and previews signed half-co
   assert.ok(!h.el('wrist-gait').hidden&&!h.el('trial-upload').disabled);
   for(const id of ['trial-modes','maneuver-row','fast-stroke-row','forward-row','forward-guard'])
     assert.ok(h.el(id).hidden,id);
-  assert.match(h.el('plan').textContent,/#16.*展腕.*零推进.*40°.*急停/);
+  assert.match(h.el('plan').textContent,/#16.*展腕.*零前推.*B ≤ 40°.*急停/);
   assert.match(h.root.html,/水面下 0\.20 m/);
   assert.match(h.root.html,/S2 · 腕部/);
+  assert.ok(!h.el('wrist_reverse').checked&&h.el('wrist-direction-warning').hidden);
   assert.match(h.el('wrist-direction').textContent,/展开 500.*收拢 2500/);
   assert.match(h.el('wrist-limit').textContent,/500 → 2200 → 500 µs/);
   const segments=key=>['close','hold','open'].map(k=>Number(h.el('wrist-'+k+'-'+key).value));
@@ -544,6 +651,7 @@ test('one-click wrist preset isolates old #16 drafts and previews signed half-co
   assert.deepEqual(segments('slope'),[13.352,0,-3.761]);
   h.input('wrist_reverse',true);h.input('wrist_amp_pct',100);
   h.input('wrist_hz',.5);h.input('wrist_hold_pct',0);h.input('wrist_close_pct',50);
+  assert.ok(!h.el('wrist-direction-warning').hidden);
   assert.match(h.el('wrist-direction').textContent,/展开 2500.*收拢 500/);
   assert.match(h.el('wrist-limit').textContent,/2500 → 500 → 2500/);
   assert.deepEqual(segments('ms'),[1000,0,1000]);
@@ -563,7 +671,7 @@ test('one-click wrist preset isolates old #16 drafts and previews signed half-co
   assert.deepEqual(h.sent,[]);
 });
 
-test('only the bottom-rise preset starts at A42 and depth 1.0/0.05/3.8; overrides survive editing and import',async t=>{
+test('bottom-rise preset starts at A42 and depth 1.0/0.05/3.8; overrides survive editing and import',async t=>{
   const h=await page(t,wristBoard),pkg=example('wrist-16');
   const keys=['a_deg','depth_kp','depth_ki','depth_kd'];
   const gains=()=>keys.map(key=>h.el(key).valueAsNumber);
@@ -573,7 +681,7 @@ test('only the bottom-rise preset starts at A42 and depth 1.0/0.05/3.8; override
   }
   h.input('wrist-assist',true);
   assert.deepEqual(gains(),preset);assert.deepEqual(await h.save(),pkg);
-  assert.match(h.el('device-info').textContent,/1\.7\.0-n8r8/);
+  assert.match(h.el('device-info').textContent,/1\.7\.3-n8r8/);
   assert.match(h.root.html,/单拍内频率 .*Hz/);
   assert.match(h.root.html,/拍间有恢复间隔.*收展为半余弦.*幅度是上限/);
   const tuned=[41.5,.92,.065,3.55];
@@ -701,6 +809,7 @@ test('new board applies the preset to legacy tuning; explicit fixed choice and i
   h.input('wrist-assist',true);
   const tuned={...fixed,water_task:{...fixed.water_task,wrist_variable:true}};
   assert.deepEqual(await h.save(),tuned);
+  assert.ok(h.el('wrist_reverse').checked&&!h.el('wrist-direction-warning').hidden);
   assert.equal(localStorage.getItem(key),cache);
   await h.upload();assert.ok(!h.el('trial-start').disabled);
   h.input('wrist_variable',false);await h.start();
@@ -710,8 +819,10 @@ test('new board applies the preset to legacy tuning; explicit fixed choice and i
   h.input('wrist_variable',true);
   await h.load(fixed);h.push({});
   assert.deepEqual(await h.save(),fixed);
+  assert.ok(!h.el('wrist-direction-warning').hidden);
   await h.upload();assert.deepEqual(h.sent.at(-1).water_task,fixed.water_task);
   assert.match(h.el('command-status').textContent,/固定收腕/);
+  assert.match(h.el('command-status').textContent,/与本机腕向相反.*2500 µs 展开/);
   await h.load(tuned);assert.deepEqual(await h.save(),tuned);
   await h.load(example('hold-60s'));assert.deepEqual(await h.save(),example('hold-60s'));
   assert.ok(!h.el('wrist_variable').checked&&h.el('wrist_variable').disabled);
@@ -740,13 +851,13 @@ test('old boards create fixed tasks but never downgrade a variable import or off
   await h.upload();await h.start();assert.deepEqual(h.sent,[]);
   h.push({fresh:false});h.el('defaults').onclick();
   assert.ok(!h.el('wrist_variable').disabled);
-  h.input('wrist_variable',true);h.input('wrist_reverse',true);
+  h.input('wrist_variable',true);h.input('wrist_reverse',false);
   h.push({fresh:true});await flush();
   h.input('wrist-assist',false);h.input('wrist-assist',true);
-  assert.ok(h.el('wrist_variable').checked&&h.el('wrist_reverse').checked&&h.el('trial-upload').disabled);
+  assert.ok(h.el('wrist_variable').checked&&!h.el('wrist_reverse').checked&&h.el('trial-upload').disabled);
   await h.upload();await h.start();assert.deepEqual(h.sent,[]);
   h.input('wrist_variable',false);await h.upload();
-  assert.deepEqual(h.sent[0].water_task,{...example('wrist-16').water_task,wrist_reverse:true});
+  assert.deepEqual(h.sent[0].water_task,{...example('wrist-16').water_task,wrist_reverse:false});
 });
 
 test('variable and aggression capabilities are independent; compact state cannot grant or override a full read',async t=>{
@@ -842,7 +953,7 @@ test('invalid wrist timing stays editable but cannot upload, arm or export a sta
   h.input('wrist_hz',.213);await h.upload();assert.deepEqual(h.sent,[]);
   h.input('wrist_hz',.21);assert.equal(h.el('wrist-error').textContent,'');
   await h.upload();assert.ok(!h.el('trial-start').disabled);
-  h.input('wrist_reverse',true);await h.start();assert.ok(h.el('trial-start').disabled);
+  h.input('wrist_reverse',false);await h.start();assert.ok(h.el('trial-start').disabled);
   assert.deepEqual(h.sent.map(p=>p.action),['water_upload']);
 });
 
@@ -933,7 +1044,7 @@ test('incomplete or replaced wrist plans cannot launch and an inconsistent runni
     assert.ok(h.el('trial-start').disabled);
   }
   h.afterUpload=null;
-  for(const corrupt of [p=>p.task.wrist_reverse=true,p=>delete p.task.wrist_hold_pct,p=>p.plan_id=99,
+  for(const corrupt of [p=>p.task.wrist_reverse=!p.task.wrist_reverse,p=>delete p.task.wrist_hold_pct,p=>p.plan_id=99,
     ()=>delete h.board.water_wrist_assist]){
     await h.upload();assert.ok(!h.el('trial-start').disabled);
     corrupt(h.board.water_plan);await h.start();
@@ -957,4 +1068,284 @@ test('stop and disconnect cancel a pending wrist launch without automatic retry'
     assert.ok(h.el('trial-start').disabled);
   }
   assert.deepEqual(h.sent.map(p=>p.action),['water_upload','water_upload']);
+});
+
+test('V3 grasp requires six exact fields, extended #16, no thrust or other wrist and maneuver options',()=>{
+  const pkg=example('grasp-16'),task=pkg.water_task;
+  const board={id:16,wrist:2,weight_mn:70,w4_extra_um:680,task};
+  const patch=change=>({...pkg,water_task:{...task,...change}});
+  assert.ok(matchesTask(board,checkPackage(pkg)));
+  for(const key of ['wrist_grasp','wrist_reverse','grasp_release_cm','grasp_close_ms','grasp_travel_cm','grasp_auto_release']){
+    const edited={...task};
+    delete edited[key];
+    assert.throws(()=>checkPackage({...pkg,water_task:edited}),key);
+    assert.ok(!matchesTask({...board,task:edited},pkg),key);
+    edited[key]=typeof task[key]==='boolean'?!task[key]:task[key]+1e-7;
+    assert.ok(!matchesTask({...board,task:edited},pkg),key);
+  }
+  for(const [key,min,max] of [['grasp_release_cm',10,100],['grasp_close_ms',1000,6000],['grasp_travel_cm',10,200],['grasp_dwell_ms',100,3000]]){
+    for(const value of [min,max])checkPackage(patch({[key]:value}));
+    for(const value of [min-1,max+1,min+.1,null,String(min),true])assert.throws(()=>checkPackage(patch({[key]:value})),key);
+  }
+  for(const change of [{schema:'dumbo-water-task/v2'},{trial_id:15},{wrist:1},{wrist_grasp:true}])
+    assert.throws(()=>checkPackage({...pkg,...change}));
+  for(const change of [{forward_pct:1},{b_deg:39},{wrist_grasp:false},{wrist_grasp:1},{wrist_reverse:true},
+    {wrist_reverse:1},{grasp_auto_release:0},{grasp_auto_release:'false'},{grasp_auto_release:null},
+    {maneuver:false},{maneuver:true},{fast_stroke:false},{fast_stroke:true,stroke_ratio:1.5,lift_ratio:1},
+    {wrist_aggression:50},{wrist_variable:true},{wrist_assist:false},example('wrist-variable-16').water_task])
+    assert.throws(()=>checkPackage(patch(change)));
+  for(const key of wristKeys.filter(k=>k!=='wrist_reverse'))
+    assert.throws(()=>checkPackage(patch({[key]:example('wrist-16').water_task[key]})),key);
+  const ordinary=example('hold-60s');
+  ordinary.trial_id=16;ordinary.water_task.forward_pct=0;
+  for(const key of ['wrist_grasp','grasp_travel_cm','grasp_auto_release'])
+    assert.throws(()=>checkPackage({...ordinary,water_task:{...ordinary.water_task,[key]:task[key]}}));
+  checkPackage(patch({grasp_auto_release:true,log_enabled:false}));
+});
+
+test('grasp is opt-in and isolates old direction, thrust, timing and automatic release across modes',async t=>{
+  const h=await page(t,{...adjustableBoard,...graspBoard,...fastBoard,water_maneuver:'r66-maneuver-v1'});
+  const pkg=example('grasp-16'),key='r66.task.v3.16.2';
+  const old=JSON.stringify({wrist_reverse:false,wrist_variable:true,wrist_aggression:73,wrist_hz:1.32});
+  localStorage.setItem(key+'.wrist',old);
+  localStorage.setItem(key,'{"forward_pct":100}');
+  assert.ok(!h.el('wrist-grasp').checked&&h.el('grasp-settings').hidden);
+  h.input('wrist-assist',true);assert.ok(!h.el('wrist_reverse').checked);
+  h.input('wrist-grasp',true);
+  assert.deepEqual(await h.save(),pkg);
+  assert.ok(!h.el('wrist-assist').checked&&!h.el('wrist_variable').checked&&h.el('wrist_reverse').disabled);
+  assert.ok(!h.el('wrist_reverse').checked&&!h.el('grasp_auto_release').checked&&!h.el('grasp-settings').hidden);
+  for(const id of ['wrist-gait','trial-modes','maneuver-row','fast-stroke-row','forward-row','forward-guard'])
+    assert.ok(h.el(id).hidden,id);
+  assert.match(h.root.html,/全展 500 µs.*全收 2500 µs/);
+  assert.match(h.root.html,/主动双鳍下推.*无水平导航/);
+  assert.match(h.el('grasp-contact').textContent,/放置处.*80 cm.*压力计.*23 cm.*1200 ms.*不代表抓牢/);
+  assert.match(h.el('grasp-destination').textContent,/水面下 20 cm.*到位保持闭合/);
+  assert.match(h.el('plan').textContent,/#16.*零前推.*抓取.*B ≤ 40°.*仅提醒/);
+  h.input('grasp_release_cm',45);h.input('grasp_travel_cm',100);h.input('grasp_close_ms',3200);
+  h.input('grasp_auto_release',true);
+  assert.match(h.el('grasp-destination').textContent,/45 cm.*稳定 1 s.*慢展释放/);
+  assert.match(h.el('grasp-contact').textContent,/100 cm.*48 cm.*3200 ms/);
+  const tuned=await h.save();
+  assert.equal(tuned.water_task.grasp_auto_release,true);
+  h.input('wrist-assist',true);
+  assert.ok(!h.el('wrist-grasp').checked&&h.el('grasp-settings').hidden&&!h.el('wrist_reverse').checked);
+  assert.equal(h.el('wrist_aggression').valueAsNumber,73);
+  assert.equal(localStorage.getItem(key+'.wrist'),old);
+  h.input('wrist-grasp',true);
+  assert.deepEqual((await h.save()).water_task,{...tuned.water_task,grasp_auto_release:false});
+  h.el('defaults').onclick();assert.deepEqual(await h.save(),pkg);
+  const prior=fastPackage(16);
+  await h.load(prior);assert.ok(!h.el('wrist-grasp').checked);
+  h.input('wrist-grasp',true);
+  assert.deepEqual((await h.save()).water_task,{...pkg.water_task,ballast_g:prior.water_task.ballast_g});
+  await h.load(tuned);assert.deepEqual(await h.save(),tuned);
+  h.input('wrist-grasp',false);
+  assert.ok(h.el('trial-upload').disabled&&!h.el('forward-guard').hidden);
+  assert.ok(!Object.hasOwn((await h.save()).water_task,'wrist_grasp'));
+  assert.deepEqual(h.sent,[]);
+});
+
+test('invalid grasp drafts cannot export, upload or keep a previous launch confirmation',async t=>{
+  const h=await page(t,graspBoard);
+  h.input('wrist-grasp',true);
+  for(const [key,value] of [['grasp_release_cm',101],['grasp_close_ms',2000.1],['grasp_travel_cm','']]){
+    await h.upload();assert.ok(!h.el('trial-start').disabled);
+    const before=h.sent.length;
+    h.input(key,value);
+    assert.ok(h.el('grasp-preview').hidden&&h.el('trial-upload').disabled&&h.el('trial-start').disabled);
+    assert.match(h.el('grasp-error').textContent,/整数/);
+    h.el('export-task').onclick();assert.equal(h.blob,undefined);
+    await h.upload();await h.start();assert.equal(h.sent.length,before);
+    h.input(key,example('grasp-16').water_task[key]);
+    assert.ok(h.el('trial-start').disabled&&!h.el('grasp-preview').hidden);
+  }
+  await h.upload();h.input('grasp_auto_release',true);
+  await h.start();assert.ok(h.sent.every(p=>p.action==='water_upload'));
+});
+
+test('offline and older controllers preserve grasp packages without granting or downgrading them',async t=>{
+  const h=await page(t,adjustableBoard),pkg=example('grasp-16');
+  h.push({fresh:false});await h.load(pkg);
+  assert.match(h.el('grasp-status').textContent,/离线/);
+  assert.ok(h.el('wrist-grasp').checked&&!h.el('grasp_close_ms').disabled);
+  h.input('grasp_close_ms',4100);pkg.water_task.grasp_close_ms=4100;
+  assert.deepEqual(await h.save(),pkg);
+  h.push({fresh:true});await flush();
+  assert.match(h.el('grasp-status').textContent,/未确认.*抓取/);
+  h.push({water_wrist_grasp:graspBoard.water_wrist_grasp});
+  assert.ok(h.el('trial-upload').disabled&&h.el('trial-start').disabled);
+  await h.upload();await h.start();assert.deepEqual(h.sent,[]);
+  assert.deepEqual(await h.save(),pkg);
+  h.input('wrist-assist',true);await h.upload();
+  assert.deepEqual(h.sent[0].water_task,example('wrist-variable-16').water_task);
+});
+
+test('grasp needs its own capability, proof, allocator and matching context at preflight and readback',async t=>{
+  const h=await page(t,graspBoard);
+  const reconnect=async()=>{h.push({fresh:false});h.push({fresh:true});await flush();};
+  h.input('wrist-grasp',true);
+  assert.match(h.el('grasp-status').textContent,/主板支持抓取/);
+  for(const [key,value] of Object.entries({water_wrist_grasp:'r66-wrist-grasp-v2',water_task_version:2,
+    water_allocator:'other',water_task_sha256:'other',session_id:9,parameter_revision:8})){
+    const prev=h.board[key];h.board[key]=value;
+    await h.upload();assert.equal(h.sent.length,0,key);
+    if(prev===undefined)delete h.board[key];else h.board[key]=prev;
+    await reconnect();
+  }
+  h.afterUpload=()=>delete h.board.water_wrist_grasp;
+  await h.upload();assert.ok(h.el('trial-start').disabled);
+  Object.assign(h.board,graspBoard);h.afterUpload=null;await reconnect();
+  await h.upload();assert.ok(!h.el('trial-start').disabled);
+  h.push({water_wrist_grasp:'wrong'});assert.ok(h.el('trial-upload').disabled);
+  h.push({water_wrist_grasp:undefined});await h.start();assert.ok(h.el('trial-start').disabled);
+  await h.upload();delete h.board.water_wrist_grasp;await h.start();
+  assert.ok(h.el('trial-start').disabled&&h.sent.every(p=>p.action==='water_upload'));
+});
+
+test('grasp plan changes, wrong direction and dropped release policy block launch; an accepted mismatch is never retried',async t=>{
+  const h=await page(t,graspBoard),pkg=example('grasp-16');
+  Object.assign(pkg.water_task,{grasp_auto_release:true,grasp_release_cm:32,grasp_close_ms:3500,
+    grasp_travel_cm:75,log_enabled:false,ballast_g:43});
+  await h.load(pkg);
+  for(const corrupt of [p=>delete p.task.wrist_grasp,p=>p.task.wrist_reverse=true,p=>p.task.wrist_variable=true,
+    p=>p.task.grasp_auto_release=false,p=>delete p.task.grasp_auto_release,p=>p.task.grasp_close_ms+=.0001]){
+    h.afterUpload=corrupt;await h.upload();assert.ok(h.el('trial-start').disabled);
+  }
+  h.afterUpload=null;
+  for(const corrupt of [p=>p.task.grasp_release_cm++,p=>p.task.grasp_travel_cm++,p=>p.task.grasp_auto_release=false,
+    p=>p.plan_id=99,p=>p.prior_session++,p=>p.task.wrist_reverse=true]){
+    await h.upload();assert.ok(!h.el('trial-start').disabled);
+    corrupt(h.board.water_plan);await h.start();
+    assert.ok(h.el('trial-start').disabled);
+  }
+  assert.ok(h.sent.every(p=>p.action==='water_upload'));
+  h.afterLaunch=p=>delete p.task.grasp_auto_release;
+  await h.upload();await h.start();await h.start();
+  assert.match(h.el('command-status').textContent,/抓取任务回读不一致.*未重发/);
+  assert.equal(h.sent.filter(p=>p.action==='water_launch').length,1);
+  for(const p of h.sent)assert.deepEqual(p.water_task,pkg.water_task);
+});
+
+test('grasp defaults to holding, can start deeper than release and follows full and compact running phases only',async t=>{
+  const h=await page(t,graspBoard),pkg=example('grasp-16');
+  h.input('wrist-grasp',true);
+  h.push({depth_sensor_valid:true,depth_sensor_m:.45});
+  await h.upload();
+  assert.match(h.el('command-status').textContent,/已回读.*抓取.*水面下 20 cm.*保持闭合.*提醒 60 s/);
+  await h.start();
+  assert.match(h.el('command-status').textContent,/已启动.*抓取/);
+  assert.ok(h.el('grasp_auto_release').disabled&&h.el('grasp_close_ms').disabled);
+  assert.deepEqual(h.sent.map(p=>p.action),['water_upload','water_launch']);
+  assert.equal(h.sent[1].plan_id,1);
+  for(const p of h.sent){
+    assert.equal(p.trial_id,16);assert.equal(p.wrist,2);assert.equal(p.clearance_sha256,taskProof);
+    assert.deepEqual(p.water_task,pkg.water_task);
+  }
+  const seek={wrist:2,wrist_phase:'seek',wrist_strokes:0,wrist_pwm_us:500,wrist_trim_mn:69.5};
+  delete h.board.pool_trial_state;Object.assign(h.board.water,seek);
+  h.push({pool_trial_state:'running',pool_trial_id:16,active:true,pwm_enabled:true,water_progress:{wrist:2}});
+  await flush();
+  const read=()=>['phase','strokes','pwm','trim'].map(k=>h.el('live-wrist-'+k).value);
+  assert.ok(!h.el('grasp-live').hidden&&!h.el('wrist-live').hidden&&h.el('wrist-variable-live').hidden);
+  assert.match(h.root.html,/非实测抓牢或释放/);
+  assert.equal(h.el('label-wrist-strokes').textContent,'已合拢 / 次');
+  assert.deepEqual(read(),['展腕下沉','0','500','69.50']);
+  const before=h.requests.length;
+  Object.assign(h.board.water,{wrist_phase:'touch'});
+  h.now+=500;h.push({});h.push({});await flush();
+  assert.equal(h.requests.length,before+1);
+  assert.equal(read()[0],'疑似接触');
+  h.input('wrist-assist',true);
+  assert.match(h.el('running-task').textContent,/抓取演示.*到位保持闭合.*急停.*提醒 60 s/);
+  for(const [phase,label,count,us] of [['grasp','缓慢合拢',0,1500],['secure','闭合保持',1,2500],
+    ['lift','抓持上浮',1,2500],['arrived','到位保持',1,2500]]){
+    h.now+=500;h.push({water_progress:{...seek,wrist_phase:phase,wrist_strokes:count,wrist_pwm_us:us}});
+    assert.deepEqual(read(),[label,String(count),String(us),'69.50']);
+  }
+  assert.equal(h.requests.length,before+1);
+  h.push({pool_trial_reason:'duration_reached_manual_stop'});assert.match(h.el('stage').textContent,/等待人工急停/);
+  h.push({pool_trial_state:'cancelled',active:false,pwm_enabled:false});await flush();
+  assert.ok(h.el('grasp-live').hidden&&h.el('wrist-live').hidden);
+  assert.deepEqual(read(),['--','--','--','--']);
+});
+
+test('explicit slow release and missed contact display board commands, not an inferred grasp result',async t=>{
+  const h=await page(t,graspBoard);
+  h.input('wrist-grasp',true);h.input('grasp_auto_release',true);
+  h.push({depth_sensor_valid:true,depth_sensor_m:.1});
+  await h.upload();await h.start();
+  assert.deepEqual(h.sent.map(p=>p.water_task.grasp_auto_release),[true,true]);
+  assert.match(h.el('command-status').textContent,/已启动.*稳定 1 s.*慢展释放/);
+  delete h.board.pool_trial_state;
+  for(const [phase,label,count,us] of [['release',/慢展释放/,1,1600],['done',/已发释放指令.*定深/,1,500],
+    ['missed',/未接触或过浅.*展腕返回/,0,500]]){
+    h.push({pool_trial_state:'running',pool_trial_id:16,pwm_enabled:true,active:true,
+      water_progress:{wrist:2,wrist_phase:phase,wrist_strokes:count,wrist_pwm_us:us,wrist_trim_mn:70}});
+    await flush();assert.match(h.el('live-wrist-phase').value,label);
+    assert.equal(h.el('live-wrist-strokes').value,String(count));
+    assert.equal(h.el('live-wrist-pwm').value,String(us));
+  }
+  h.push({fresh:false});assert.ok(h.el('grasp-live').hidden);
+  assert.equal(h.el('live-wrist-phase').value,'--');
+});
+
+test('wrist startup delay is an integer from 1 to 15 and a plan change needs new readback',async t=>{
+  const h=await page(t,{...adjustableBoard,water_wrist_delay:'r66-wrist-delay-v1',
+    overcurrent_stop_supported:false,protection_enabled:false,water_battery_ready:false});
+  h.input('wrist-assist',true);
+  assert.equal((await h.save()).water_task.wrist_delay_s,1);
+  assert.match(h.el('trial-power').textContent,/电源保护关/);
+  for(const n of [0,1.5,16]){
+    h.input('wrist_delay_s',n);
+    assert.match(h.el('wrist-error').textContent,/不应期/);
+    assert.ok(h.el('trial-upload').disabled);
+  }
+  h.input('wrist_delay_s',15);
+  h.input('min_hz',.2);
+  await h.upload();
+  assert.equal(h.sent[0].water_task.wrist_delay_s,15);
+  assert.ok(!h.el('trial-start').disabled);
+  h.input('wrist_delay_s',8);
+  assert.ok(h.el('trial-start').disabled);
+  await h.upload();await h.start();
+  assert.equal(h.sent[2].water_task.wrist_delay_s,8);
+});
+test('a delay imported on an old board cannot be silently omitted',async t=>{
+  const h=await page(t,adjustableBoard),pkg=example('wrist-16');
+  pkg.water_task.wrist_delay_s=12;
+  await h.load(pkg);
+  assert.equal((await h.save()).water_task.wrist_delay_s,12);
+  await h.upload();assert.deepEqual(h.sent,[]);
+});
+
+test('grasp contact tuning survives readback, edits invalidate, defaults reset only thresholds',async t=>{
+  const h=await page(t,graspBoard);
+  h.input('wrist-grasp',true);
+  h.input('grasp_close_ms',6000);
+  h.input('grasp_dwell_ms',1200);
+  h.input('grasp_band_mm',2);
+  assert.ok(h.el('trial-upload').disabled);
+  h.input('grasp_band_mm',7);
+  await h.upload();
+  assert.equal(h.sent[0].water_task.grasp_dwell_ms,1200);
+  assert.match(h.el('contact-readback').textContent,/1200 ms/);
+  h.input('grasp_margin_cm',7);
+  assert.ok(h.el('trial-start').disabled);
+  h.el('contact-reset').onclick();
+  const task=(await h.save()).water_task;
+  assert.equal(task.grasp_dwell_ms,100);
+  assert.equal(task.grasp_close_ms,6000);
+  assert.equal(task.wrist_reverse,false);
+});
+
+test('v3 migrates S6 draft times once and leaves imported durations intact',async t=>{
+  const h=await page(t,graspBoard),pkg=example('grasp-16');
+  Object.assign(pkg.water_task,{wait_s:30,grasp_close_ms:2000,grasp_dwell_ms:300});
+  localStorage.setItem('r66.task.v3.16.2.grasp',JSON.stringify(pkg.water_task));
+  h.input('wrist-grasp',true);
+  const v3=(await h.save()).water_task;
+  assert.deepEqual(v3,{...pkg.water_task,grasp_close_ms:1200,grasp_dwell_ms:100});
+  await h.load(pkg);
+  assert.deepEqual(await h.save(),pkg);
 });

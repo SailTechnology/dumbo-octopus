@@ -87,22 +87,6 @@ def _integer(value: Any, name: str) -> int:
     return int(number)
 
 
-def _bool(value: Any, default: bool) -> bool:
-    if value is None:
-        return default
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, (int, float)) and value in (0, 1):
-        return bool(value)
-    if isinstance(value, str):
-        lowered = value.strip().lower()
-        if lowered in ("true", "1", "yes", "on"):
-            return True
-        if lowered in ("false", "0", "no", "off"):
-            return False
-    raise ValueError("布尔参数格式不正确")
-
-
 @dataclass
 class FlapConfig:
     servo: int = 0
@@ -115,7 +99,6 @@ class FlapConfig:
     easing: str = "linear"
     auto_stop_s: float = 30.0
     max_current_a: float = 2.5
-    enable_protection: bool = True
 
     def as_dict(self) -> Dict[str, Any]:
         data = asdict(self)
@@ -215,11 +198,10 @@ def validate_config(payload: Any, pulse_min: int = DEFAULT_PULSE_MIN,
     if auto_stop != 0.0 and not 0.5 <= auto_stop <= 600.0:
         raise ValueError("最长运行时间应为 0（不限）或 0.5～600 秒")
 
-    max_current = _finite(payload.get("max_current_a", base.max_current_a), "停止电流")
+    max_current = _finite(payload.get("max_current_a", base.max_current_a), "电流提示阈值")
     if not 0.1 <= max_current <= 3.5:
-        raise ValueError("停止电流应在 0.1～3.5 A")
+        raise ValueError("电流提示阈值应在 0.1～3.5 A")
 
-    enable_protection = _bool(payload.get("enable_protection"), base.enable_protection)
 
     return FlapConfig(
         servo=servo,
@@ -232,7 +214,6 @@ def validate_config(payload: Any, pulse_min: int = DEFAULT_PULSE_MIN,
         easing=easing,
         auto_stop_s=auto_stop,
         max_current_a=max_current,
-        enable_protection=enable_protection,
     )
 
 
@@ -481,17 +462,14 @@ def check_board_ready(status: Optional[dict]) -> List[str]:
         raise RuntimeError("主板正在记录或标定，不能同时做舵机拍动")
 
     warnings: List[str] = []
-    if protection.get("enabled") is not True:
-        warnings.append("软件电流保护当前关闭")
-    limit = servo_test.get("current_limit_a")
-    if isinstance(limit, (int, float)) and limit > 3.0 + 1e-6:
-        warnings.append(f"当前软件电流门限为 {limit:.2f} A，高于 3 A")
-
+    guard = protection.get("enabled") is not False
+    if not guard:
+        warnings.append("保护已关闭，电流和供电异常仅记录")
     if group.get("power_mode") == "external_supply":
         if group.get("supply_valid") is True:
             pack = group.get("pack_v")
             if isinstance(pack, (int, float)):
-                if not 4.8 <= pack <= 8.6:
+                if guard and not 4.8 <= pack <= 8.6:
                     raise RuntimeError(f"外接电源 {pack:.2f} V 超出 4.8～8.6 V 调试范围")
         else:
             warnings.append("外接电源采样无效")
@@ -500,7 +478,7 @@ def check_board_ready(status: Optional[dict]) -> List[str]:
         good = [float(x) for x in cells if isinstance(x, (int, float))]
         if good:
             low = min(good)
-            if low <= 3.6:
+            if guard and low <= 3.6:
                 raise RuntimeError(f"电芯最低 {low:.3f} V，已到 3.6 V 停机线，禁止开始")
             if low <= 3.8:
                 warnings.append(f"电芯最低 {low:.3f} V，已进入低电量提醒区")
@@ -634,21 +612,6 @@ class FlapRunner(threading.Thread):
 
     # ---- 生命周期 -----------------------------------------------------
     def prepare(self, status: dict, warnings: List[str]) -> None:
-        _, _, protection, _ = _status_parts(status)
-        if self.config.enable_protection and protection.get("enabled") is not True:
-            self.link = BoardLink(self.app.url)
-            try:
-                self.link.servos({"action": "current_protection", "enabled": True})
-                status = self.link.get_status()
-                self.app.set_board(status, "")
-                _, _, protection, _ = _status_parts(status)
-                if protection.get("enabled") is not True:
-                    warnings.append("主板未确认开启电流保护，本次继续但请人工关注电流")
-                else:
-                    warnings[:] = [w for w in warnings if "软件电流保护当前关闭" not in w]
-                    warnings.append("已开启主板软件电流保护")
-            except Exception as exc:
-                warnings.append(f"开启电流保护失败：{exc}")
         self.stats.warnings = list(warnings)
         self.link = self.link or BoardLink(self.app.url)
         try:
@@ -807,7 +770,7 @@ class FlapRunner(threading.Thread):
                 self._abort_reason = "舵机保护锁定"
                 return
         if protection.get("latched") is True:
-            self._abort_reason = "电流保护已锁定"
+            self._abort_reason = "主板保护已锁定"
             return
         channels = group.get("channels") or []
         if isinstance(channels, list):
@@ -818,16 +781,12 @@ class FlapRunner(threading.Thread):
                     if isinstance(current, (int, float)):
                         with self.stats.lock:
                             self.stats.current_a = float(current)
-                        if abs(current) > config.max_current_a + 0.05:
-                            self._abort_reason = (
-                                f"S{config.servo} 电流 {abs(current):.2f} A 超过 "
-                                f"{config.max_current_a:.2f} A"
-                            )
-                            return
                     if isinstance(bus, (int, float)):
                         with self.stats.lock:
                             self.stats.bus_v = float(bus)
                     break
+        if protection.get("enabled") is False:
+            return
         if group.get("battery_valid") is True:
             cells = [group.get("cell1_v"), group.get("cell2_v")]
             good = [float(x) for x in cells if isinstance(x, (int, float))]
@@ -1058,6 +1017,7 @@ class App:
             },
             "protection": {
                 "enabled": protection.get("enabled"),
+                "overcurrent_stop_supported": protection.get("overcurrent_stop_supported"),
                 "latched": protection.get("latched"),
                 "reason": protection.get("reason"),
                 "current_limit_a": protection.get("current_limit_a"),
@@ -1336,8 +1296,6 @@ class App:
             config = validate_config(payload, self.pulse_min, self.pulse_max, previous)
             if config.servo != previous.servo:
                 raise RuntimeError("运行中不能切换舵机通道；请先停止，再改通道重新开始")
-            if config.enable_protection != previous.enable_protection:
-                raise RuntimeError("运行中不能改变电流保护开关；请先停止")
             runner.update_config(config)
             with self.lock:
                 self.last_config = config
@@ -1385,27 +1343,6 @@ class App:
             if not active:
                 status = self._fresh_status()
                 warnings = check_board_ready(status)
-                enable_protection = _bool(
-                    payload.get("enable_protection"), self.last_config.enable_protection
-                )
-                if enable_protection:
-                    _, _, protection, _ = _status_parts(status)
-                    if protection.get("enabled") is not True:
-                        probe = BoardLink(self.url)
-                        try:
-                            probe.servos({"action": "current_protection", "enabled": True})
-                            status = probe.get_status()
-                            self.set_board(status, "")
-                        except Exception as exc:
-                            warnings.append(f"开启电流保护失败：{exc}")
-                        finally:
-                            probe.close()
-                        _, _, protection, _ = _status_parts(status)
-                        if protection.get("enabled") is not True:
-                            warnings.append("主板未确认开启电流保护")
-                        else:
-                            warnings[:] = [w for w in warnings if "软件电流保护当前关闭" not in w]
-                            warnings.append("已开启主板软件电流保护")
                 async_mode = status.get("control_protocol") == "dumbo_control_v1"
                 link = BoardLink(self.url)
                 try:
@@ -1749,8 +1686,7 @@ canvas{display:block;width:100%;height:250px;background:#0c151c;border-radius:10
         <div class="field"><label>最长运行 / s</label><input id="auto_stop" type="number" min="0" max="600" step="0.5" value="30"><div class="hint">0 = 不限，仍可手动停止</div></div>
       </div>
       <div class="row">
-        <div class="field"><label>停止电流 / A</label><input id="max_current" type="number" min="0.1" max="3.5" step="0.1" value="2.5"><div class="hint">主机侧监测，超过即停</div></div>
-        <div class="field" style="display:flex;align-items:flex-end;padding-bottom:2px"><label style="display:flex;gap:7px;align-items:center;color:var(--text);margin:0"><input id="protection" type="checkbox" checked style="width:auto">开启主板软件电流保护</label></div>
+        <div class="field"><label>电流提示阈值 / A</label><input id="max_current" type="number" min="0.1" max="3.5" step="0.1" value="2.5"><div class="hint">仅用于界面提示和记录，不会自动停机</div></div>
       </div>
       <div class="presets">
         <button data-preset="sym">对称 1 Hz</button>
@@ -1819,7 +1755,7 @@ canvas{display:block;width:100%;height:250px;background:#0c151c;border-radius:10
           <div class="kv"><span>母线电压</span><b id="s-voltage">—</b></div>
           <div class="kv"><span>指令发送速率</span><b id="s-rate">—</b></div>
           <div class="kv"><span>最大发送间隔</span><b id="s-interval">—</b></div>
-          <div class="kv"><span>软件电流门限</span><b id="s-limit">—</b></div>
+          <div class="kv"><span>电流提示阈值</span><b id="s-limit">—</b></div>
         </div>
         <p class="note" id="status-note">等待主板数据。</p>
       </div>
@@ -1845,7 +1781,7 @@ window.addEventListener('unhandledrejection',function(e){window.__wristError='pr
 let state=null, dirty=false, applying=false, applyTimer=null, flash="";
 let manualTouched=false, manualTimer=null, manualInFlight=false;
 const $=id=>document.getElementById(id);
-const cfgFields=["servo","frequency","endpoint_a","endpoint_b","hold","hold_a","release","slope_ratio","easing","auto_stop","max_current","protection"];
+const cfgFields=["servo","frequency","endpoint_a","endpoint_b","hold","hold_a","release","slope_ratio","easing","auto_stop","max_current"];
 function num(id){return Number($(id).value)}
 function readConfig(){
   return {
@@ -1853,7 +1789,6 @@ function readConfig(){
     endpoint_a_us:num("endpoint_a"), endpoint_b_us:num("endpoint_b"),
     hold_ms:num("hold"), hold_a_ms:num("hold_a"), release_pct:num("release"), slope_ratio:num("slope_ratio"), easing:$("easing").value,
     auto_stop_s:num("auto_stop"), max_current_a:num("max_current"),
-    enable_protection:$("protection").checked
   };
 }
 function writeConfig(c){
@@ -1870,7 +1805,6 @@ function writeConfig(c){
   $("easing").value=c.easing||"linear";
   $("auto_stop").value=c.auto_stop_s;
   $("max_current").value=c.max_current_a;
-  $("protection").checked=c.enable_protection!==false;
   releaseLabel();
 }
 function releaseLabel(){
@@ -1941,7 +1875,6 @@ function render(){
   $("endpoint_a").disabled=state.running;
   $("endpoint_b").disabled=state.running;
   $("easing").disabled=asyncBoard;
-  $("protection").disabled=state.running||m.active;
   $("manual-enable").disabled=!live||state.running||m.active;
   $("manual-stop").disabled=!m.active;
   $("manual-slider").disabled=state.running;
@@ -1982,17 +1915,17 @@ function render(){
   setText("s-voltage",volt);
   setText("s-rate",state.sweep&&state.sweep.active?"板载":run?`${fmt(run.rate_hz,1)} Hz`:"—");
   setText("s-interval",state.sweep&&state.sweep.active?"—":run?`${fmt(run.interval_max_ms,1)} ms`:"—");
-  setText("s-limit",Number.isFinite(st.current_limit_a)?`${fmt(st.current_limit_a,2)} A`:"—");
+  setText("s-limit",fmt(state.config.max_current_a,2)+" A");
   const pEnabled=prot.enabled===true;
   $("prot-badge").className="badge "+(prot.latched?"bad":pEnabled?"ok":"");
-  $("prot-text").textContent=prot.latched?"保护锁定":pEnabled?"电流保护开":"电流保护关";
+  $("prot-text").textContent=prot.latched?"故障锁定":!live?"未连接":
+    prot.overcurrent_stop_supported===false?(pEnabled?"电源保护开 · 过流仅记录":"电源保护关 · 仅记录"):"旧版主板";
   let note=linkWarn?`主板响应延迟：${linkWarn}。仍保留最近状态，命令可能变慢或失败。`:"";
   if(!live)note=b.error||"主板未连接。可以先调参数和看波形，但不能开始。";
   else if(prot.latched)note="保护已锁定："+(prot.reason||"未知")+"；需要先排除故障并复位。";
-  else if(prot.enabled!==true)note="主板软件电流保护当前关闭；建议勾选后开始。";
   else if(st.locked_out)note="舵机接口处于锁定状态。";
   else note=`${linkWarn?`主板响应延迟：${linkWarn}。`:""}舵机接口 ${st.ready===false?"未就绪":"就绪"}，最近状态 ${st.reason||"—"}。`;
-  const warnings=[];if(run&&run.warnings)warnings.push(...run.warnings);if(!pEnabled)warnings.push("电流保护关闭");
+  const warnings=[];if(run&&run.warnings)warnings.push(...run.warnings);
   if(m.active)warnings.push("手动滑块输出中；先停止手动输出，才开始拍动");
   if(asyncBoard)warnings.push("新板板载 sweep：释放占比控制上下斜率；B 端保持/速度曲线不生效");
   showWarn([...new Set(warnings)].join(" · "));
@@ -2116,7 +2049,7 @@ function manualHint(){
   if(!Number.isFinite(v)||v<lo||v>hi){$("manual-hint").textContent=`请输入 ${lo}～${hi} μs。`;return}
   $("manual-hint").textContent=`S${num("servo")} · ${v} μs；未使能。`;
 }
-function manualPayload(action){return {action:action,servo:num("servo"),pulse_us:manualPulse(),enable_protection:$("protection").checked}}
+function manualPayload(action){return {action:action,servo:num("servo"),pulse_us:manualPulse()}}
 async function manualEnable(){
   try{
     showError("");

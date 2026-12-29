@@ -570,7 +570,7 @@ static cJSON *servo_group_json(void)
     cJSON_AddBoolToObject(root, "supply_valid", group.supply_valid);
     cJSON_AddNullToObject(root, "supply_shutdown_v");
     cJSON_AddFalseToObject(root, "voltage_shutdown_enabled");
-    cJSON_AddBoolToObject(root, "low_voltage_pwm_stop_enabled", !group.external_supply_mode);
+    cJSON_AddBoolToObject(root, "low_voltage_pwm_stop_enabled", group.protection.enabled && !group.external_supply_mode);
     if (group.supply_fault.captured) {
         cJSON *fault=cJSON_AddObjectToObject(root,"supply_fault");
         cJSON_AddNumberToObject(fault,"pack_v",group.supply_fault.pack_v);
@@ -589,24 +589,24 @@ static cJSON *servo_group_json(void)
     cJSON_AddNumberToObject(root, "cell2_v", group.cell_v[1]);
     cJSON_AddNumberToObject(root, "cell_warning_v", BATTERY_CELL_WARNING_V);
     cJSON_AddNumberToObject(root, "cell_shutdown_v", BATTERY_CELL_SHUTDOWN_V);
-    cJSON_AddStringToObject(root, "shutdown_mode", group.external_supply_mode ?
+    cJSON_AddStringToObject(root, "shutdown_mode", !group.protection.enabled ? "monitor only" : group.external_supply_mode ?
         "voltage monitoring only" : "low cell voltage stops PWM and latches motion");
     cJSON_AddFalseToObject(root, "power_cut_available");
     cJSON *protection = cJSON_AddObjectToObject(root, "protection");
     cJSON_AddBoolToObject(protection, "enabled", group.protection.enabled);
+    cJSON_AddFalseToObject(protection, "overcurrent_stop_supported");
     cJSON_AddFalseToObject(protection, "sensor_fault_stop_enabled");
     cJSON_AddBoolToObject(protection, "latched", group.protection.latched);
     cJSON_AddStringToObject(protection, "reason", group.protection.reason);
     cJSON_AddNumberToObject(protection, "fault_channel", group.protection.fault_channel);
     cJSON_AddNumberToObject(protection, "trips", group.protection.trips);
     cJSON_AddNumberToObject(protection, "hold_ms", group.protection.hold_ms);
-    cJSON_AddNumberToObject(protection, "sample_max_age_ms", SERVO_GUARD_SAMPLE_MAX_MS);
     cJSON *limits = cJSON_AddArrayToObject(protection, "current_limit_a");
     cJSON *hard = cJSON_AddArrayToObject(protection, "hard_limit_a");
     cJSON *channels = cJSON_AddArrayToObject(root, "channels");
     for (unsigned i = 0; i < 5; ++i) {
         cJSON_AddItemToArray(limits, cJSON_CreateNumber(group.protection.limit_a[i]));
-        cJSON_AddItemToArray(hard, cJSON_CreateNumber(servo_current_guard_hard_limit(&group.protection, i)));
+        cJSON_AddItemToArray(hard, cJSON_CreateNull());
         cJSON *channel = cJSON_CreateObject(); cJSON_AddItemToArray(channels, channel);
         cJSON_AddNumberToObject(channel, "servo", i);
         cJSON_AddNumberToObject(channel, "gpio", i + 4);
@@ -876,7 +876,7 @@ static esp_err_t status_get(httpd_req_t *req)
     cJSON_AddNumberToObject(test, "stops", servo.stops);
     servo_group_snapshot_t group; servo_group_get(&group);
     cJSON_AddNumberToObject(test, "current_limit_a", group.protection.limit_a[servo.servo]);
-    cJSON_AddBoolToObject(test, "software_electrical_limits", group.protection.enabled);
+    cJSON_AddFalseToObject(test, "software_electrical_limits");
     cJSON_AddBoolToObject(test, "group_active", group.group_active);
     cJSON_AddItemToObject(status, "servo_group", servo_group_json());
     cJSON_AddTrueToObject(test, "direct_target_updates");

@@ -49,7 +49,7 @@ esp_err_t optical_eye_command(optical_command_t *cmd){assert(cmd->kind==EYE_SAMP
 void depth_snapshot(depth_snapshot_t *s){memset(s,0,sizeof(*s));s->valid=s->prom_valid=s->device_ack=true;
     s->pressure_pa=100000;s->config=(depth_config_t){depth_rate,1000,1000};}
 esp_err_t depth_configure(const depth_config_t *s){depth_rate=s->rate_hz;return ESP_OK;}
-static bool leased,low_voltage,eye1_online=true,commit_fail;
+static bool leased,low_voltage,monitor_only,eye1_online=true,commit_fail;
 static unsigned commits,pending;static bool exists[3];static ps_ticket_t staged,flash[3];
 static union {uint64_t align;unsigned char buf[7327008];} arena;
 static unsigned slot(const char *k){if(!strcmp(k,"armed"))return 0;if(!strcmp(k,"terminal"))return 1;assert(!strcmp(k,"rejected"));return 2;}
@@ -71,7 +71,7 @@ void optical_eye_get(optical_snapshot_t *s){
     memset(s,0,sizeof(*s));s->boot_id=11;s->paced=paced;s->direct_available=true;s->sampler_command_id=command_id;
     for(unsigned e=0;e<2;e++){s->eyes[e].online=!e||eye1_online;s->eyes[e].updated_us=now;s->eyes[e].frames=(uint32_t)(now/4000);s->eyes[e].frame.read_us[3]=(int64_t)(now/4000)*4000;s->eyes[e].i2c_hz=400000;s->eyes[e].calibration.flags=3;}
 }
-void servo_group_get(servo_group_snapshot_t *s){memset(s,0,sizeof(*s));s->low_battery=low_voltage;}
+void servo_group_get(servo_group_snapshot_t *s){memset(s,0,sizeof(*s));s->low_battery=low_voltage;s->protection.enabled=!monitor_only;}
 void servo_test_get(servo_test_snapshot_t *s){memset(s,0,sizeof(*s));s->reason="idle";}
 void status_led_get(status_led_snapshot_t *s){memset(s,0,sizeof(*s));s->external_driver_ready=true;}
 void status_led_test_get(status_led_test_snapshot_t *s){memset(s,0,sizeof(*s));}
@@ -205,7 +205,7 @@ int main(int argc,char **argv){
     command("release",",\"archive_verified\":true,\"archived_imu\":48000,\"archived_eye\":6200,\"archived_depth\":1200");assert(!leased);
     reboot();query("journal=1");assert(strstr(req.reply,"last_imu_b64") && strstr(req.reply,"last_eye1_b64") && strstr(req.reply,"eye_io_error"));
     low_voltage=true;start();assert(req.status==409 && !leased && !strcmp(flash[2].reason,"battery protection"));low_voltage=false;
-    eye1_online=false;start();assert(req.status==409 && !leased);eye1_online=true;start();assert(run.phase==PS_DELAY && !run.fault_mask && flash[0].boot==18);
+    eye1_online=false;start();assert(req.status==409 && !leased);eye1_online=true;monitor_only=low_voltage=true;start();assert(run.phase==PS_DELAY && !run.fault_mask && flash[0].boot==18);monitor_only=low_voltage=false;
     now=run.begin;pool_sample_tick(now,NULL,&remain);assert(run.phase==PS_STARTING);
     adc_capacity=1;optical(0,0,1);optical(1,1,2);imu_frame(0,false);assert(run.n[1]==1 && run.dropped[2]==1 && run.n[0]==1);
     now++;pool_sample_tick(now,"protection_latched",&remain);imu_frame(1,false);

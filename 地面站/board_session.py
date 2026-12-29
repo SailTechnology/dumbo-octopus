@@ -11,6 +11,8 @@ RECOVERY_NAMES=('yaw_recovery_enabled','yaw_recovery_state','yaw_lost','yaw_loss
                 'yaw_capped','yaw_limit_n','cruise_refine_enabled','cruise_refined','yaw_weak_cycles')
 RECHECK_NAMES=('yaw_recheck_state','yaw_recheck_step','yaw_recheck_reason',
                'yaw_recheck_ratio','yaw_recheck_drive_dps')
+GRASP_PHASES=('seek','touch','grasp','secure','lift','arrived','release','done','missed')
+WRIST_PHASES=('delay','ready','prepare','close','hold','open','recover')+GRASP_PHASES
 
 
 def normalize_compact1(data):
@@ -33,6 +35,8 @@ def normalize_compact1(data):
         if not isinstance(values, list) or len(values) != len(fields):
             raise ValueError(f'compact1 遥测字段 {key} 长度错误')
         result[key] = dict(zip(fields, values))
+    if data.get('ocp') == 0:
+        result['protection']['overcurrent_stop_supported'] = False
     for group, field, length in (('power','current_a',5), ('power','bus_v',5),
                                  ('protection','limit_a',5), ('imu','rpy_deg',3),
                                  ('imu','rate_dps',3), ('actuators','pulse_us',5),
@@ -56,6 +60,8 @@ def normalize_compact1(data):
     progress=[(key,trial,cycles) for key,trial,cycles in
               (('probe_progress',5,19),('short_progress',6,8),('neutral_progress',7,6)) if key in data]
     if len(progress)>1:raise ValueError('辨识进度冲突')
+    if 'wrist_progress' in data and 'water_progress' not in data:
+        raise ValueError('S2 腕部遥测缺少池试进度')
     if 'water_progress' in data:
         p=data['water_progress']
         if (progress or 'yaw_recovery' in data or not isinstance(p,list) or len(p)!=14
@@ -82,10 +88,12 @@ def normalize_compact1(data):
         if 'wrist_progress' in data:
             w=data['wrist_progress']
             if (p[0]!=16 or p[13]!=2 or not isinstance(w,list) or len(w)!=4
-                    or w[0] not in ('ready','prepare','close','hold','open','recover')
+                    or w[0] not in WRIST_PHASES
                     or type(w[1]) is not int or w[1]<0 or type(w[2]) is not int or not 500<=w[2]<=2500
                     or type(w[3]) not in (int,float) or not math.isfinite(w[3])):
                 raise ValueError('S2 腕部遥测无效')
+            if w[0] in GRASP_PHASES and (w[1]>1 or 'wrist_timing' in data):
+                raise ValueError('S2 抓取收拢次数无效或混入腕拍时序')
             m['water_progress'].update(wrist_phase=w[0],wrist_strokes=w[1],wrist_pwm_us=w[2],wrist_trim_mn=w[3])
     if 'wrist_timing' in data:
         m=result['motion']
