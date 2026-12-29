@@ -7,7 +7,7 @@
 - [无级腕助](地面站/examples/water-wrist-variable-16.json)及[固定对照](地面站/examples/water-wrist-16.json)：从池底起浮至水面下 0.20 m。
 - [抓取演示](地面站/examples/water-grasp-16.json)：展腕、双鳍主动下推、检测下沉停滞、慢收、保持上浮。默认到位不松开，可选自动慢放。压力判据不确认抓牢。
 - [控制、验证与版本说明](firmware/controller/docs/r66_wrist_assist.md)：水面归零。新建腕助及抓取按 **2500 μs 展、500 μs 收** 发指令；旧包方向可能相反，实物另外核验。**60 秒只提醒，必须手动急停并确认 PWM 已停。**
-- [1.7.3 加密固件包与校验说明](docs/experiments/pool-20261229/1.7.3-candidate/README.md)：固件版本 '1.7.3-n8r8'，对应本分支源码提交 '3695f91'。未 OTA、未上电、未水池验证。
+- [1.7.3 加密固件包与校验说明](docs/experiments/pool-20261229/1.7.3-candidate/README.md)：固件版本 '1.7.3-n8r8'，对应本分支源码提交 'bc36c75'。未 OTA、未上电、未水池验证。
 
 ## 历史版本：1.7.2 无级收腕
 

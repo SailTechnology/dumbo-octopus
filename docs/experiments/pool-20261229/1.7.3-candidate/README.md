@@ -11,7 +11,7 @@
 - BIN SHA-256：68761878afe4a9e17594ef6e50dce69d9796dc5e4f5e1aa42937fb06dfc14550
 - ELF SHA-256：8aafa9f00ca4d051951b4061aa1ca9f62cfb6afa17b461842155b7c42c44dff1
 - 7z SHA-256：3732e9616f68b4690e1e16956e1719124277dc5ae609523bdf9f9c104cb86fd3
-- 源码提交：3695f913101fe9d0d774c5fedf3e3c75ff14d6af
+- 源码提交：bc36c75ecf1968aeca5030065095d729068c9b01
 
 固件包使用 7z AES 加密，口令不写入仓库。解包后应先核对 BIN SHA-256、版本字段和目标设备，再进行任何 OTA 操作。这个包不是完整 Flash 镜像，不包含 bootloader、分区表或设备标定。
 
