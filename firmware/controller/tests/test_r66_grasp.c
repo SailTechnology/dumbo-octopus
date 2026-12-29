@@ -1,0 +1,199 @@
+/* Board code in a vertical synthetic tank. The unilateral support and
+ * assumed load transfer do not simulate the wrist-object contact mechanics. */
+#include <assert.h>
+#include <stdio.h>
+#include "r66_water.h"
+
+static water_result_t task(bool release)
+{
+    return (water_result_t){.network=true,.id=WATER_COORD,.wrist=WATER_OPEN,.weight_mn=70,.w4_extra_um=680,
+        .plan_id=1,.session=1,.task={.enabled=true,.wait_s=2,.run_s=60,.log_enabled=true,
+        .min_hz=.2f,.start_hz=1,.max_hz=1.5f,.a_deg=42,.b_deg=40,.depth_kp=1,
+        .depth_ki=.05f,.depth_kd=3.8f,.yaw_kp=.054f,.yaw_kd=.0233f,.yaw_pct=100,
+        .wrist_grasp=true,.wrist_reverse=true,.grasp_close_ms=2000,.grasp_release_cm=20,
+        .grasp_travel_cm=80,.grasp_auto_release=release}};
+}
+
+static void check_contact(void)
+{
+    water_result_t r=task(true);
+    motion_snapshot_t m={.depth_m=.3f,.depth_sample_ms=1000,.started_ms=1000};
+    grasp_work_t g={0};
+    for(unsigned i=1000;i<=62000;i+=5){
+        /* Stationary on placement, including a single bad pressure spike. */
+        m.depth_sample_ms=i-i%100;
+        m.depth_rejected=i>=3500 && i<3600;
+        grasp_step(&g,&r,&m,i,.005f);
+        assert(!g.position && !r.wrist_strokes && r.wrist_pwm_us==2500);
+    }
+    assert(g.stage==GR_MISSED);
+    g=(grasp_work_t){.stage=GR_TOUCH,.sample_ms=2000,.moving_ms=1800,.stable_ms=2000,
+                     .start_m=.1f,.contact_m=.3f};
+    m.depth_sample_ms=2000;
+    for(int i=0;i<300;i++)grasp_step(&g,&r,&m,2000+i,.005f);
+    assert(g.stage==GR_TOUCH);
+    m.depth_rejected=true;
+    grasp_step(&g,&r,&m,2300,.005f);
+    assert(g.stage==GR_SEEK && !g.moving_ms);
+    m.depth_rejected=false;
+    g=(grasp_work_t){.stage=GR_LIFT,.position=1};
+    m.depth_m=.2f;
+    for(unsigned i=0;i<=20;i++){
+        m.depth_sample_ms=2400+i*100;
+        m.depth_rate_mps=i==10?-.04f:0;
+        grasp_step(&g,&r,&m,m.depth_sample_ms,.005f);
+        assert(g.stage==GR_LIFT && r.wrist_pwm_us==500);
+    }
+    m.depth_sample_ms+=100;
+    grasp_step(&g,&r,&m,m.depth_sample_ms,.005f);
+    assert(g.stage==GR_RELEASE);
+}
+
+static void tank(unsigned period,bool release,float floor_m,float load_mn,float payload_mn,
+                 grasp_stage_t expected)
+{
+    const float dt=.005f,initial=.25f;
+    float d=initial,v=0,sample=d,fin=0;
+    water_work_t w={.session=1,.wrist=WATER_OPEN,.w4_extra_um=680};
+    water_result_t r=task(release);
+    motion_config_t c=motion_defaults();
+    c.stabilize=c.depth_hold=c.autonomous=c.unified_bench_frame=true;
+    c.unified_net_weight_n=.070f;
+    water_gains(&c,&r.task);
+    const unsigned ch[]={1,0,4,3};
+    for(unsigned j=0;j<4;j++){c.direction[j]=-1;c.channel[j]=ch[j];}
+    c.center_us[2]=0;
+    motion_snapshot_t m;
+    motion_begin(&m,&c,1000,1);
+    m.depth_valid=true;
+    m.depth_m=m.depth_raw_m=d;
+    m.depth_sample_ms=m.depth_raw_ms=1000;
+    const double q[]={1,0,0,0},gyro[]={0,0,0};
+    assert(motion_advance(&m,1000,true,q,gyro));
+    m.output_us[2]=2500;
+    bool touched=false,negative=false,positive=false;
+    float hit=0,close=0,secured=0,lift=0,arrived=0;
+    for(unsigned i=1;i<=18000;i++){
+        uint64_t now=1000+5*i,age=(i*5)%period;
+        if(!age)sample=d+.0007f*sinf(2*m.phase_rad);
+        motion_depth_sample(&m,sample,now-age,age,true);
+        float pwm=m.output_us[2],trim=m.unified.depth_integral_force;
+        grasp_stage_t prev=w.grasp.stage;
+        const char *failure=water_advance(&w,&r,&m,now,true,q,gyro);
+        if(failure)printf("Failure %s t=%.3f\n",failure,i*dt);
+        assert(!failure);
+        water_coord_commit(&w,&r,&m);
+        if(w.transient)assert(trim==m.unified.depth_integral_force);
+        grasp_stage_t state=w.grasp.stage;
+        if(prev!=state){
+            if(state==GR_CLOSE){assert(touched && !close);close=i*dt;}
+            if(state==GR_SECURE){secured=i*dt;assert(fabsf(secured-close-2)<.011f);}
+            if(state==GR_LIFT){lift=i*dt;assert(secured && lift-secured>=.499f);}
+            if(state==GR_RELEASE || state==GR_ARRIVED){
+                assert(lift && fabsf(m.depth_m-.20f)<=.0201f);
+                arrived=i*dt;
+            }
+        }
+        assert(motion_range(m.output_us[2],500,2500) && fabsf(m.output_us[2]-pwm)<=8);
+        if(state==GR_CLOSE)assert(m.output_us[2]<=pwm);
+        if(grasp_searching(&w.grasp) || state==GR_MISSED || state==GR_DONE)assert(m.output_us[2]==2500);
+        if(state==GR_SECURE || state==GR_LIFT || state==GR_ARRIVED)assert(m.output_us[2]==500);
+        if(state==GR_RELEASE)assert(release && m.output_us[2]>=pwm);
+        pilot9_gait_t gait=pilot9_unpack(m.unified.q);
+        assert(fabsf(gait.d)+fabsf(gait.c)+fabsf(gait.a)<=42.0001f && !m.unified.forward_request_n);
+        if(state==GR_SEEK && m.ramp==1 && m.unified.target[2]<0 && gait.a<-10 &&
+           m.unified.wrench[2]<0 && fabsf(m.output_us[1]-1500)>50){
+            float angle[4];assert(pilot9_angles(&gait,m.phase_rad,angle));
+            assert(fabsf(m.output_us[1]-1500+angle[0]*(1000.f/90))<.01f);
+            assert(fabsf(m.output_us[4]-1500+angle[2]*(1000.f/90))<.01f);
+            negative=true;
+        }
+        if(state==GR_LIFT && gait.a>20 && m.unified.wrench[2]>0)positive=true;
+        /* Independent signed approximation, not the network's forward fit. */
+        float ratio=m.ramp*gait.b/40.f*gait.f;
+        fin+=dt/.12f*(.100f*ratio*ratio*gait.a/42.f-fin);
+        float carried=state>=GR_SECURE && state<=GR_RELEASE?payload_mn:0;
+        v+=dt*((load_mn+carried)*.001f-fin-(.45f+24.90f*fabsf(v))*v)/5.969f;
+        d+=dt*v;
+        if(d>=floor_m){
+            if(!touched)hit=i*dt;
+            touched=true;d=floor_m;v=0;
+        }
+    }
+    printf("grasp %ums auto=%d load=%.0f+%.0f hit=%.2f close=%.2f lift=%.2f at=%.2f end=%s d=%.3f S2=%u\n",
+        period,release,load_mn,payload_mn,hit,close,lift,arrived,r.wrist_phase,d,r.wrist_pwm_us);
+    assert(w.grasp.stage==expected && r.wrist_strokes==(expected==GR_MISSED?0u:1u));
+    assert(negative && (expected==GR_MISSED || positive));
+    if(expected!=GR_LIFT)assert(fabsf(d-.20f)<.02f);
+}
+
+/* Hold the launch depth independently of the grasp sequencer. A transient
+ * vertical velocity kick must produce a signed correction even in cruise. */
+static void disturbed_hold(unsigned id,float weight_mn)
+{
+    water_work_t w={.session=1,.wrist=WATER_OPEN,.w4_extra_um=680};
+    water_result_t r=task(false);
+    r.id=id;
+    r.task.wrist_grasp=r.task.wrist_reverse=false;
+    r.task.grasp_close_ms=r.task.grasp_release_cm=r.task.grasp_travel_cm=0;
+    r.task.forward_pct=40;
+    if(id==WATER_FORWARD)r.task.a_deg=35;
+    motion_config_t c=motion_defaults();
+    c.stabilize=c.depth_hold=c.autonomous=c.unified_bench_frame=true;
+    c.unified_net_weight_n=.070f;
+    water_gains(&c,&r.task);
+    const unsigned ch[]={1,0,4,3};
+    for(unsigned j=0;j<4;j++){c.direction[j]=-1;c.channel[j]=ch[j];}
+    c.center_us[2]=1500;
+    motion_snapshot_t m;
+    motion_begin(&m,&c,1000,1);
+    m.depth_valid=true;
+    m.depth_m=m.depth_raw_m=m.depth_target_m=.5f;
+    m.depth_sample_ms=m.depth_raw_ms=1000;
+    const double q[]={1,0,0,0},gyro[]={0,0,0};
+    assert(motion_advance(&m,1000,true,q,gyro));
+    float d=.5f,sample=d,v=0,fin=0,tail=0;
+    bool down=false,up=false;
+    for(unsigned i=1;i<=18000;i++){
+        unsigned now=1000+5*i,age=now%50;
+        if(i==4000)v-=.115f;
+        if(i==10000)v+=.115f;
+        if(!age)sample=d+.0007f*sinf(2*m.phase_rad);
+        motion_depth_sample(&m,sample,now-age,age,true);
+        assert(!water_advance(&w,&r,&m,now,true,q,gyro));
+        water_coord_commit(&w,&r,&m);
+        pilot9_gait_t g=pilot9_unpack(m.unified.q);
+        assert(m.output_us[2]==1500 && m.unified.allocation_evaluations==1);
+        if(i>4000 && i<5000 && g.a<-8 && m.unified.wrench[2]<0)down=true;
+        if(i>10000 && i<11000 && g.a>8 && m.unified.wrench[2]>0)up=true;
+        float drive=m.ramp*g.b*g.f/40.f;
+        fin+=.005f/.12f*(.100f*drive*drive*g.a/42.f-fin);
+        v+=.005f*(.001f*weight_mn-fin-(.45f+24.90f*fabsf(v))*v)/5.969f;
+        d+=.005f*v;
+        if(i>16000)tail=fmaxf(tail,fabsf(d-.5f));
+    }
+    printf("Pilot9 #%u weight=%.0f mN down=%d up=%d tail=%.4fm trim=%+.1fmN updates=%u\n",
+        id,weight_mn,down,up,tail,1000*r.trim_n,r.trim_updates);
+    assert(down && up && tail<.02f && r.trim_updates);
+}
+
+int main(void)
+{
+    setvbuf(stdout,NULL,_IONBF,0);
+    check_contact();
+    disturbed_hold(WATER_HOLD,-15);
+    disturbed_hold(WATER_DIRECT,0);
+    disturbed_hold(WATER_FORWARD,70);
+    disturbed_hold(WATER_COORD,90);
+    const unsigned periods[]={100,50,20};
+    for(unsigned i=0;i<3;i++){
+        tank(periods[i],false,.65f,70,20,GR_ARRIVED);
+        tank(periods[i],true,.65f,70,20,GR_DONE);
+        tank(periods[i],true,2,70,0,GR_MISSED);
+    }
+    tank(50,true,.65f,70,200,GR_LIFT);
+    tank(50,false,.65f,0,50,GR_ARRIVED);
+    tank(50,false,.65f,-15,65,GR_ARRIVED);
+    puts("PASS grasp: seek, contact, slow close, hold, lift, optional release, miss and excess load");
+    return 0;
+}

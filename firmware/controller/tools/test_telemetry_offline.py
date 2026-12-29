@@ -17,7 +17,7 @@ exe=out/'telemetry.exe'
 subprocess.run([str(a.cc),'-std=c11','-O2','-Wall','-Wextra','-Werror','-Wno-unused-variable',
     '-I',str(sdk),'-I',str(root/'include'),str(root/'tests/test_telemetry_runtime.c'),'-lm','-o',str(exe)],check=True,env=env)
 run=subprocess.run([str(exe)],check=True,env={**env,'R66_RECOVERY_FIXTURE':'1'},capture_output=True,text=True)
-wire,active,water,wrist,variable=run.stdout.strip().splitlines();data=json.loads(wire)
+wire,active,water,wrist,variable,grasp=run.stdout.strip().splitlines();data=json.loads(wire)
 sys.path.insert(0,str(root.parents[1]/'地面站'))
 from board_session import normalize_compact1
 decoded=normalize_compact1(data)
@@ -30,6 +30,9 @@ assert assisted['pool_trial_id']==16 and assisted['depth_target_m']==.20
 assert assisted['water_progress']==dict(wrist=2,step=0,gain_dps=0,effective_dps=16,updates=0,trim_mn=0,
                                         wrist_phase='recover',wrist_strokes=4,wrist_pwm_us=500,wrist_trim_mn=78.52)
 varied=normalize_compact1(json.loads(variable))['motion']
+carrying=normalize_compact1(json.loads(grasp))['motion']
+assert carrying['water_progress']==dict(assisted['water_progress'],wrist_phase='lift',wrist_strokes=1,
+                                       wrist_pwm_us=500,wrist_trim_mn=85.5)
 assert varied['water_progress']==dict(assisted['water_progress'],wrist_close_ms=326,
                                      wrist_cycle_ms=1126,wrist_stroke_pct=51.8)
 assert recovery['yaw_lost'] and recovery['yaw_recovery_state']==2 and recovery['yaw_losses']==3
@@ -49,6 +52,7 @@ result={'body_bytes':len(wire.encode()),'body_bytes_per_second_5hz':len(wire.enc
         'water_body_bytes':len(water.encode()),'water_motion':lock,
         'wrist_body_bytes':len(wrist.encode()),'wrist_motion':assisted,
         'variable_body_bytes':len(variable.encode()),'variable_motion':varied,
+        'grasp_body_bytes':len(grasp.encode()),'grasp_motion':carrying,
         'wire':data,'decoded':decoded,'scope':'host_C_serialization_not_radio_throughput'}
 (out/'result.json').write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
 print('PASS C -> Python compact1; body bytes:',len(wire.encode()),'; 5Hz bytes/s:',len(wire.encode())*5)

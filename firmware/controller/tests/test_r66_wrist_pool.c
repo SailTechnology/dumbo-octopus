@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include "r66_water.h"
 
+static bool pilot9;
+
 static water_result_t settings(void)
 {
     return (water_result_t){.id=WATER_COORD,.wrist=WATER_OPEN,.weight_mn=70,.w4_extra_um=680,
@@ -26,6 +28,11 @@ static score_t pool(float bottom,float load,float fin_gain,float wrist_gain,floa
     const unsigned ticks=18000;
     water_work_t w={.session=1,.wrist=WATER_OPEN,.w4_extra_um=680};
     water_result_t r=settings();
+    if(pilot9){
+        r.network=true;
+        r.task.min_hz=.2f;
+        r.task.wrist_reverse=true;
+    }
     r.task.wrist_hz=hz;
     r.task.wrist_variable=variable;
     if(level>=0){
@@ -64,10 +71,16 @@ static score_t pool(float bottom,float load,float fin_gain,float wrist_gain,floa
         assert(!err);
         water_coord_commit(&w,&r,&m);
         if(w.transient)assert(before==m.unified.depth_integral_force);
-        assert(motion_range(m.output_us[2],500,2200));
-        assert(fabsf(m.unified.q[U_EQ])+m.unified.q[U_A]<=42.0001f);
+        float physical=pulse;
+        pulse=m.output_us[2];
+        if(pilot9){
+            assert(m.unified.allocation_evaluations==1);
+            assert(fabsf(m.unified.q[U_EQ])+fabsf(m.unified.q[U_RB])+fabsf(m.unified.q[U_A])<=42.0001f);
+            physical=3000-physical;pulse=3000-pulse;
+        }else assert(fabsf(m.unified.q[U_EQ])+m.unified.q[U_A]<=42.0001f);
+        assert(motion_range(pulse,500,2200));
         assert(m.unified.forward_request_n==0);
-        out.peak_slope=fmaxf(out.peak_slope,(m.output_us[2]-pulse)/5.f);
+        out.peak_slope=fmaxf(out.peak_slope,(pulse-physical)/5.f);
         if(variable && w.front.stage==WR_CLOSE && stage!=WR_CLOSE){
             if(r.wrist_close_ms<out.shortest_ms)out.shortest_ms=r.wrist_close_ms;
             if(r.wrist_close_ms>out.longest_ms)out.longest_ms=r.wrist_close_ms;
@@ -80,8 +93,14 @@ static score_t pool(float bottom,float load,float fin_gain,float wrist_gain,floa
          * 40 ms actuator lag and the project's W4 axial drag moment. */
         float f=m.current_frequency_hz,ref=fminf(1.25f,f);
         float ratio=m.ramp*m.unified.q[U_A]/45.f*f/ref;
-        fin+=dt/.12f*(.001f*fin_gain*r66_predict(0,ref,0,2)*ratio*ratio-fin);
-        float speed=((m.output_us[2]-500)/2000-position)/.040f;
+        float lift=.001f*r66_predict(0,ref,0,2)*ratio*ratio;
+        if(pilot9){
+            /* Same independent signed heave approximation as test_r66_grasp. */
+            float drive=m.ramp*m.unified.q[U_B]*f/40.f;
+            lift=.100f*drive*drive*m.unified.q[U_A]/42.f;
+        }
+        fin+=dt/.12f*(fin_gain*lift-fin);
+        float speed=((pulse-500)/2000-position)/.040f;
         float theta=(position+.5f*dt*speed)*.9521433f,rate=speed*.9521433f;
         position+=speed*dt;
         float wrist=wrist_gain*575.f*.0001370792f*rate*fabsf(rate)*cosf(theta)*(rate<0?back:1);
@@ -247,5 +266,15 @@ int main(int argc,char **argv)
                 slowest=fmaxf(slowest,s.settle);
             }
     printf("PASS synthetic W4: 15 captures, 5 levels and one insufficient lift each; 45 variable trim cases, slowest %.2fs\n",slowest);
+    pilot9=true;
+    for(unsigned i=0;i<3;i++){
+        for(unsigned mode=0;mode<2;mode++){
+            printf("Pilot9 %s ",mode?"variable":"fixed");
+            pool(1.05f,70,1,1,1,periods[i],1,false,-1,mode);
+            printf("Pilot9 weak %s ",mode?"variable":"fixed");
+            pool(.60f,90,.9f,.5f,1,periods[i],.5f,false,-1,mode);
+        }
+    }
+    puts("PASS Pilot9 W4: 12 fixed/variable lift and trim cases at 10/20/50 Hz pressure");
     return 0;
 }

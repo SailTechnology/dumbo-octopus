@@ -217,6 +217,26 @@ static void scales(void)
     puts("PASS finite vertical excitation, response sign and rejected histories");
 }
 
+static void signed_low_frequency(void)
+{
+    for(unsigned fault=0;fault<=2;fault++){
+        r66_coord_adaptive_t a={0};
+        for(unsigned i=1;i<=4000;i++){
+            r66_coord_sample_t s={.now_ms=1000+5*i,.pressure_ms=1000+100*(i/20),
+                .effort_n=-.015f,.balance_n=.07f,.network=fault!=1,.wrist_assist=true,
+                .beat_end=i%1000==0,.valid=true,.depth_ok=fault!=2 || i%1000!=410,.yaw_ok=true};
+            r66_coord_adapt_step(&a,&s);
+            if(!s.beat_end)assert(a.estimate.trim_delta_n==0);
+        }
+        assert(!a.estimate.lift_updates && !a.estimate.yaw_updates);
+        if(!fault){
+            assert(a.estimate.trim_updates==2 && a.estimate.trim_delta_n<0);
+            assert(fabsf(a.estimate.trim_delta_n)<=.01921f);
+        }else assert(!a.estimate.trim_updates);
+    }
+    puts("PASS Pilot9 0.2 Hz signed trim, rejected pressure and legacy isolation");
+}
+
 int main(void)
 {
     setvbuf(stdout,NULL,_IONBF,0);
@@ -225,5 +245,6 @@ int main(void)
     turns();
     fit_guards();
     scales();
+    signed_low_frequency();
     return 0;
 }

@@ -83,7 +83,7 @@ int httpd_register_uri_handler(httpd_handle_t h,const httpd_uri_t *r){return ESP
 #include "../main/movement_log.c"
 static cJSON *read_page(const char *q){httpd_req_t r={.query=q};assert(log_get(&r)==ESP_OK);cJSON *o=cJSON_Parse(response);assert(o);return o;}
 static bool samples_close(float a,float b){return fabsf(a-b)<1e-5f;}
-static bool direct_hold,tuned,no_log,coord,maneuver,fast_stroke,wrist_lift,variable;
+static bool direct_hold,tuned,no_log,coord,maneuver,fast_stroke,wrist_lift,variable,grasp,pilot_fast;
 /* Replay synthetic pressure and gyro through the real water controller.
  * Keep placement, return and stop visible to the production 50 Hz logger. */
 static void next_water_frame(void){
@@ -112,6 +112,11 @@ static void next_water_frame(void){
                 .a_deg=tuned?32:45,.b_deg=40,.depth_kp=.68f,.depth_ki=.13f,.depth_kd=.95f,
                 .yaw_kp=.054f,.yaw_kd=.0233f,.yaw_pct=90,.forward_pct=100};
             if(coord){r->task.a_deg=45;r->task.forward_pct=water_wrist==2?85:0;}
+            if(grasp){
+                r->network=r->task.wrist_grasp=r->task.wrist_reverse=true;
+                r->task.min_hz=.2f;r->task.a_deg=42;r->task.forward_pct=0;
+                r->task.grasp_close_ms=2000;r->task.grasp_travel_cm=80;r->task.grasp_release_cm=20;
+            }
             if(wrist_lift){
                 r->task.wrist_assist=true;
                 r->task.wrist_variable=variable;
@@ -121,6 +126,7 @@ static void next_water_frame(void){
                 r->task.wrist_close_pct=20;r->task.wrist_hold_pct=9;
             }
             if(maneuver){
+                r->network=pilot_fast;
                 r->task.maneuver=true;
                 r->task.fast_stroke=fast_stroke;
                 if(fast_stroke){r->task.stroke_ratio=2;r->task.lift_ratio=1.5f;}
@@ -169,7 +175,7 @@ static void next_water_frame(void){
         /* Arm, motion start and restore each advance the revision. */
         test_motion.parameter_revision=10+run*3;
         test_motion.depth_target_m=test_motion.depth_m=target;test_motion.depth_valid=true;
-        if(wrist_lift){
+        if(wrist_lift || grasp){
             test_motion.depth_m=1;
             test_motion.depth_error_m=1-target;
             test_motion.output_us[2]=wrist_pulse_us(&r->task,0);
@@ -209,7 +215,8 @@ static void next_water_frame(void){
             float sign=water_wrist==WATER_OPEN?1.f:-1.f;
             sensed=sign*(elapsed>1000 && elapsed<=1800?30.f:elapsed>4600 && elapsed<=5400?-30.f:0);
         }else{
-            rate+=.005f/.28f*(10*test_motion.unified.q[U_EQ]/YAW_K_EQ_DEG-rate);
+            float u=r->network?test_motion.unified.wrench[5]/.012f:test_motion.unified.q[U_EQ]/YAW_K_EQ_DEG;
+            rate+=.005f/.28f*(10*u-rate);
             sensed=rate+(water_heading(id) && t>=5 && t<6?12:0);
         }
         heading+=sensed*.005f;
@@ -221,6 +228,7 @@ static void next_water_frame(void){
         float sampled=(ms-age-test_motion.started_ms)*.001f;
         float dz=(id==WATER_HOLD || direct_hold)?.03f*fmaxf(0,1-fabsf(sampled-6)) : 0;
         if(maneuver)dz=.04f*fmaxf(0,1-fabsf(sampled-7));
+        else if(grasp)dz=.04f*fminf(sampled,1.5f);
         else if(tuned)dz=.2f*fmaxf(0,1-fabsf(sampled-3));
         motion_depth_sample(&test_motion,1+dz,ms-age,age,true);
         assert(!water_advance(&w,r,&test_motion,ms,true,test_nav.attitude_quaternion,test_nav.gyro_rps));
@@ -319,6 +327,7 @@ int main(int argc,char **argv){
         if(!strcmp(argv[1],"W2"))water_wrist=2;
         if(!strcmp(argv[1],"DIRECT")){direct_hold=true;water_wrist=2;}
         variable=!strcmp(argv[1],"VARIABLE16");
+        if(!strcmp(argv[1],"GRASP16")){direct_hold=tuned=coord=grasp=true;water_wrist=2;}
         if(!strcmp(argv[1],"WRIST16") || variable){direct_hold=tuned=coord=wrist_lift=true;water_wrist=2;}
         if(!strcmp(argv[1],"COORD1") || !strcmp(argv[1],"COORD2")){
             direct_hold=tuned=coord=true;water_wrist=argv[1][5]-'0';
@@ -328,9 +337,10 @@ int main(int argc,char **argv){
             coord=strcmp(argv[1],"MNV15")!=0;
             water_wrist=!strcmp(argv[1],"MNV16")?WATER_FOLDED:WATER_OPEN;
         }
-        if(!strcmp(argv[1],"FAST15") || !strcmp(argv[1],"FAST16F")){
+        pilot_fast=!strcmp(argv[1],"PILOT16F");
+        if(!strcmp(argv[1],"FAST15") || !strcmp(argv[1],"FAST16F") || pilot_fast){
             direct_hold=tuned=maneuver=fast_stroke=true;
-            coord=!strcmp(argv[1],"FAST16F");
+            coord=pilot_fast || !strcmp(argv[1],"FAST16F");
             water_wrist=WATER_OPEN;
         }
         if(!strcmp(argv[1],"TASK") || !strcmp(argv[1],"NOLOG")){

@@ -40,7 +40,10 @@ static bool has_wrist_options(const cJSON *o)
     return cJSON_GetObjectItemCaseSensitive(o,"wrist_assist") || cJSON_GetObjectItemCaseSensitive(o,"wrist_hz") ||
            cJSON_GetObjectItemCaseSensitive(o,"wrist_close_pct") || cJSON_GetObjectItemCaseSensitive(o,"wrist_hold_pct") ||
            cJSON_GetObjectItemCaseSensitive(o,"wrist_amp_pct") || cJSON_GetObjectItemCaseSensitive(o,"wrist_reverse") ||
-           cJSON_GetObjectItemCaseSensitive(o,"wrist_aggression") || cJSON_GetObjectItemCaseSensitive(o,"wrist_variable");
+           cJSON_GetObjectItemCaseSensitive(o,"wrist_aggression") || cJSON_GetObjectItemCaseSensitive(o,"wrist_variable") ||
+           cJSON_GetObjectItemCaseSensitive(o,"wrist_grasp") || cJSON_GetObjectItemCaseSensitive(o,"grasp_auto_release") ||
+           cJSON_GetObjectItemCaseSensitive(o,"grasp_release_cm") || cJSON_GetObjectItemCaseSensitive(o,"grasp_close_ms") ||
+           cJSON_GetObjectItemCaseSensitive(o,"grasp_travel_cm");
 }
 
 static bool decode_water_task(const cJSON *o,water_task_t *t,bool upload)
@@ -78,23 +81,27 @@ static bool decode_water_task(const cJSON *o,water_task_t *t,bool upload)
             expected+=3;
         }
         const cJSON *assist=cJSON_GetObjectItemCaseSensitive(o,"wrist_assist");
-        if(assist){
-            uint32_t close,hold,amp;
-            /* Do not round a near miss into the exact selectors in water_task_allowed. */
-            if(!cJSON_IsTrue(assist) || maneuver || fast ||
+        const cJSON *grasp=cJSON_GetObjectItemCaseSensitive(o,"wrist_grasp");
+        if(assist || grasp){
+            /* Do not round a near miss into an exact wrist selector. */
+            if((assist && grasp) || maneuver || fast || !cJSON_IsTrue(assist?assist:grasp) ||
                cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(o,"forward_pct"))!=t->forward_pct ||
                cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(o,"b_deg"))!=t->b_deg ||
-               !real(o,"wrist_hz",&v) || v!=water_wrist_hz_rounded(v) ||
+               !boolean(o,"wrist_reverse",&t->wrist_reverse))return false;
+            expected+=2;
+        }
+        if(assist){
+            uint32_t close,hold,amp;
+            if(!real(o,"wrist_hz",&v) || v!=water_wrist_hz_rounded(v) ||
                !integer(o,"wrist_close_pct",&close,UINT32_MAX) ||
                !integer(o,"wrist_hold_pct",&hold,UINT32_MAX) ||
-               !integer(o,"wrist_amp_pct",&amp,UINT32_MAX) ||
-               !boolean(o,"wrist_reverse",&t->wrist_reverse))return false;
+               !integer(o,"wrist_amp_pct",&amp,UINT32_MAX))return false;
             t->wrist_assist=true;
             t->wrist_hz=(float)v;
             t->wrist_close_pct=(float)close;
             t->wrist_hold_pct=(float)hold;
             t->wrist_amp_pct=(float)amp;
-            expected+=6;
+            expected+=4;
             if(cJSON_GetObjectItemCaseSensitive(o,"wrist_aggression")){
                 uint32_t level;
                 if(!integer(o,"wrist_aggression",&level,100))return false;
@@ -108,6 +115,17 @@ static bool decode_water_task(const cJSON *o,water_task_t *t,bool upload)
                 t->wrist_variable=true;
                 ++expected;
             }
+        }else if(grasp){
+            uint32_t release_cm,close_ms,travel_cm;
+            if(!integer(o,"grasp_release_cm",&release_cm,UINT32_MAX) ||
+               !integer(o,"grasp_close_ms",&close_ms,UINT32_MAX) ||
+               !integer(o,"grasp_travel_cm",&travel_cm,UINT32_MAX) ||
+               !boolean(o,"grasp_auto_release",&t->grasp_auto_release))return false;
+            t->wrist_grasp=true;
+            t->grasp_release_cm=release_cm;
+            t->grasp_close_ms=close_ms;
+            t->grasp_travel_cm=travel_cm;
+            expected+=4;
         }
     }
     t->enabled=true;
