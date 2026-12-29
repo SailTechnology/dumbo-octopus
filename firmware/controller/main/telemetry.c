@@ -98,6 +98,14 @@ static esp_err_t telemetry_get(httpd_req_t *req)
                 trial.water.wrist_pwm_us,F(trial.water.wrist_trim_mn));
             if(n<0 || (size_t)n>=left)
                 return httpd_resp_send_err(req,HTTPD_500_INTERNAL_SERVER_ERROR,"Wrist overflow");
+            if(trial.water.task.wrist_variable){
+                used+=n;
+                left-=(size_t)n;
+                n=snprintf(progress+used,left,"\"wrist_timing\":[%u,%u,%.1f],",
+                    trial.water.wrist_close_ms,trial.water.wrist_cycle_ms,F(trial.water.wrist_stroke_pct));
+                if(n<0 || (size_t)n>=left)
+                    return httpd_resp_send_err(req,HTTPD_500_INTERNAL_SERVER_ERROR,"Wrist timing overflow");
+            }
         }
     }else if(!trial.water.id && pool_trial_probe(trial.sequence.trial_id) && !recovery[0] &&
        (trial.sequence.state==POOL_TRIAL_WAIT_PLACEMENT ||

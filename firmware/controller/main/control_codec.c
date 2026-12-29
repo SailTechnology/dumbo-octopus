@@ -39,7 +39,8 @@ static bool has_wrist_options(const cJSON *o)
 {
     return cJSON_GetObjectItemCaseSensitive(o,"wrist_assist") || cJSON_GetObjectItemCaseSensitive(o,"wrist_hz") ||
            cJSON_GetObjectItemCaseSensitive(o,"wrist_close_pct") || cJSON_GetObjectItemCaseSensitive(o,"wrist_hold_pct") ||
-           cJSON_GetObjectItemCaseSensitive(o,"wrist_amp_pct") || cJSON_GetObjectItemCaseSensitive(o,"wrist_reverse");
+           cJSON_GetObjectItemCaseSensitive(o,"wrist_amp_pct") || cJSON_GetObjectItemCaseSensitive(o,"wrist_reverse") ||
+           cJSON_GetObjectItemCaseSensitive(o,"wrist_aggression") || cJSON_GetObjectItemCaseSensitive(o,"wrist_variable");
 }
 
 static bool decode_water_task(const cJSON *o,water_task_t *t,bool upload)
@@ -94,6 +95,19 @@ static bool decode_water_task(const cJSON *o,water_task_t *t,bool upload)
             t->wrist_hold_pct=(float)hold;
             t->wrist_amp_pct=(float)amp;
             expected+=6;
+            if(cJSON_GetObjectItemCaseSensitive(o,"wrist_aggression")){
+                uint32_t level;
+                if(!integer(o,"wrist_aggression",&level,100))return false;
+                t->wrist_aggression_set=true;
+                t->wrist_aggression=(uint8_t)level;
+                ++expected;
+            }
+            const cJSON *variable=cJSON_GetObjectItemCaseSensitive(o,"wrist_variable");
+            if(variable){
+                if(!cJSON_IsTrue(variable))return false;
+                t->wrist_variable=true;
+                ++expected;
+            }
         }
     }
     t->enabled=true;

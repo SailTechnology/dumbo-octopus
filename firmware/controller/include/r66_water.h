@@ -29,6 +29,8 @@ typedef struct {
     const char *wrist_phase;
     unsigned wrist_strokes, wrist_pwm_us;
     float wrist_trim_mn;
+    unsigned wrist_close_ms, wrist_cycle_ms;
+    float wrist_stroke_pct; /* Latched command for the current / most recent stroke. */
     water_task_t task;
 } water_result_t;
 #include "r66_online.h"
@@ -266,7 +268,9 @@ static inline const char *water_advance_core(water_work_t *w,water_result_t *r,m
     if(coord || t->maneuver){
         const r66_plant_t *p=r66_plant(view?view->endpoint:w->wrist);
         if(t->wrist_assist)wrist_front_step(&w->front,r,m,dt);
-        bool moving=t->wrist_assist?w->front.stage!=WR_READY:view && view->transient;
+        /* Variable pulls can hover at the demand threshold. During prepare
+         * S2 has not moved; keep collecting full fin beats until contraction. */
+        bool moving=t->wrist_assist?wrist_transient(&w->front,t):view && view->transient;
         if(!w->plant || w->plant->prior!=p->prior || moving!=w->transient){
             if(w->plant && assisted){
                 /* Same installation after a pulse. Flush partial beats and

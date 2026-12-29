@@ -32,8 +32,11 @@ COORD_ID = 'r66-coord-v1'
 MANEUVER_ID = 'r66-maneuver-v1'
 FAST_STROKE_ID = 'r66-fast-v1'
 WRIST_ASSIST_ID = 'r66-wrist-v1'
+WRIST_AGGRESSION_ID = 'r66-wrist-aggression-v1'
+WRIST_VARIABLE_ID = 'r66-wrist-variable-v1'
 WRIST_PCT_LIMITS = {'wrist_close_pct': (10,70), 'wrist_hold_pct': (0,30), 'wrist_amp_pct': (1,100)}
 WRIST_FIELDS = WRIST_PCT_LIMITS.keys() | {'wrist_assist','wrist_hz','wrist_reverse'}
+WRIST_OPTIONS = {'wrist_aggression','wrist_variable'}
 WINDOWS = {6:'short_8',7:'neutral_6'}
 
 TASK_LIMITS = {
@@ -51,12 +54,17 @@ def check_wrist_task(trial, wrist, task, staged):
         raise ValueError('扑腕仅限上传后启动的 #16 展腕、零推进、B 为 40 度，不可叠加机动或快拍')
     if task['wrist_assist'] is not True or type(task['wrist_reverse']) is not bool:
         raise ValueError('扑腕开关只接受 true，反向须为布尔值')
+    if 'wrist_variable' in task and task['wrist_variable'] is not True:
+        raise ValueError('无级收腕只接受 true，固定收腕请省略该字段')
     hz=task['wrist_hz']
     if type(hz) not in (int,float) or not .2<=hz<=1.5 or hz!=round(hz,2):
         raise ValueError('腕拍频须为 0.20 至 1.50 Hz，步长 0.01 Hz')
     for key,(low,high) in WRIST_PCT_LIMITS.items():
         if type(task[key]) is not int or not low<=task[key]<=high:
             raise ValueError(f'{key} 须为 {low} 至 {high} 的整数')
+    level=task.get('wrist_aggression',50)
+    if type(level) is not int or not 0<=level<=100:
+        raise ValueError('腕部介入激进度须为 0 至 100 的整数')
     if task['wrist_close_pct']+task['wrist_hold_pct']>90:
         raise ValueError('腕收拢与停留之和不能超过 90%')
 
@@ -68,7 +76,7 @@ def check_task(trial, wrist, task, *, staged=False):
     if 'fast_stroke' in task:
         keys|={'stroke_ratio','lift_ratio'}
     if 'wrist_assist' in task:
-        keys|=WRIST_FIELDS
+        keys|=WRIST_FIELDS | (WRIST_OPTIONS & task.keys())
     if task.keys()-{'maneuver','fast_stroke'}!=keys:
         raise ValueError('池试模式或任务字段不正确')
     if 'wrist_assist' in task:
@@ -145,7 +153,7 @@ def check_water_plan(plan, wire, *, launched=False):
         expected.update(parameter_revision=wire['parameter_revision'],prior_session=wire['prior_session'])
     task=plan.get('task')
     def matches(k,v):
-        if k in WRIST_PCT_LIMITS:
+        if k in WRIST_PCT_LIMITS or k=='wrist_aggression':
             return type(task[k]) is int and task[k]==v
         if k=='wrist_hz':
             return type(task[k]) in (int,float) and .2<=task[k]<=1.5 and math.isclose(task[k],v,rel_tol=1e-7)
@@ -343,7 +351,8 @@ class MotionLink:
                 raise RuntimeError('主板运动状态接口不可用')
         return {key:data.get(key) for key in (
             'device_id','boot_id','session_id','parameter_revision','water_task_version','water_task_sha256',
-            'water_allocator','water_maneuver','water_fast_stroke','water_wrist_assist','water','water_plan',
+            'water_allocator','water_maneuver','water_fast_stroke','water_wrist_assist','water_wrist_aggression',
+            'water_wrist_variable','water','water_plan',
             'pool_trial_state','pool_trial_reason','pool_trial_wait_remaining_ms','servo_reason',
             'water_pressure_hz','water_pressure_measured_hz','depth_sensor_valid','depth_sensor_zeroed',
             'water_battery_ready','external_supply_mode','protection_latched','protection_enabled','imu_recording')}
@@ -366,6 +375,10 @@ class MotionLink:
             capability,required=('water_wrist_assist',WRIST_ASSIST_ID) if assist else ('water_maneuver',MANEUVER_ID)
             if task.get('fast_stroke') and current.get('water_fast_stroke')!=FAST_STROKE_ID:
                 raise RuntimeError('未确认主板快拍慢回能力')
+            if 'wrist_aggression' in task and current.get('water_wrist_aggression')!=WRIST_AGGRESSION_ID:
+                raise RuntimeError('未确认主板可调腕部介入激进度，请恢复标准档 50 或更新 V1 固件')
+            if 'wrist_variable' in task and current.get('water_wrist_variable')!=WRIST_VARIABLE_ID:
+                raise RuntimeError('未确认主板无级收腕能力，请更新 V1 固件')
             if (current.get(capability)!=required or current.get('water_task_sha256')!=WATER_TASK_SHA256
                     or body['clearance_sha256']!=WATER_TASK_SHA256):
                 raise RuntimeError(f'未确认主板{name}能力或任务协议不匹配，请检查固件和任务包')
@@ -529,7 +542,7 @@ class MotionLink:
         if action in ('water_upload','water_launch') and not water:
             raise ValueError('任务编号无效')
         if ({'water_task','maneuver','fast_stroke','stroke_ratio','lift_ratio','confirm_water','wrist',
-             'clearance_checked','clearance_sha256','w4_extra_mm','w4_extra_um',*WRIST_FIELDS} & body.keys()
+             'clearance_checked','clearance_sha256','w4_extra_mm','w4_extra_um',*WRIST_FIELDS,*WRIST_OPTIONS} & body.keys()
                 and not water and action not in ('stop','pool_trial_stop')):
             raise ValueError('组合试验不兼容其他运动命令')
         if (('confirm_yaw_probe' in body or 'confirm_probe_window' in body) and not probe
@@ -672,7 +685,8 @@ class MotionLink:
             result={**result,**current,'motion_state_pending':False}
         if action in ('water_upload','water_launch'):
             task=body['water_task']
-            duration=(f"扑腕 {task['wrist_hz']:.2f} Hz，水面下 0.20 m，手动停止，提醒 {task['run_s']} s"
+            wrist_mode='无级收腕，最快' if task.get('wrist_variable') else '扑腕'
+            duration=(f"{wrist_mode} {task['wrist_hz']:.2f} Hz，介入激进度 {task.get('wrist_aggression',50)}，水面下 0.20 m，手动停止，提醒 {task['run_s']} s"
                       if task.get('wrist_assist') else f"运行 {task['run_s']} s")
             a.workspace.event('池试任务已上传' if action=='water_upload' else '已启动板端任务',
                               detail=f"项目 {body['trial_id']}，{duration}，配重 {task['ballast_g']} g，日志 {task['log_enabled']}")

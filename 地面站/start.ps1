@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 $stationRoot = $PSScriptRoot
 if ($V1Pool) {
     $Page = 'motion'
-    if (-not $PSBoundParameters.ContainsKey('Port')) { $Port = 8879 }
+    if (-not $PSBoundParameters.ContainsKey('Port')) { $Port = 8882 }
     $poolData = Join-Path (Split-Path -Parent $stationRoot) '设备配置\地面站'
 }
 if ($Page -eq 'wrist' -and -not $PSBoundParameters.ContainsKey('Port')) { $Port = 8876 }

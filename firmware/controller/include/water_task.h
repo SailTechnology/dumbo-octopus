@@ -6,6 +6,8 @@
 #define WATER_MANEUVER_ID "r66-maneuver-v1"
 #define WATER_FAST_ID "r66-fast-v1"
 #define WATER_WRIST_ASSIST_ID "r66-wrist-v1"
+#define WATER_WRIST_AGGRESSION_ID "r66-wrist-aggression-v1"
+#define WATER_WRIST_VARIABLE_ID "r66-wrist-variable-v1"
 
 /* One immutable RAM snapshot per run. Angles are requested half-strokes,
  * before differential yaw. Hard geometric and electrical limits stay local. */
@@ -25,10 +27,17 @@ typedef struct {
 #undef TASK_FIELD
     bool maneuver; /* Optional, off unless explicitly requested for #15 or #16. */
     bool fast_stroke; /* Per-upload opt-in; no persistence or automatic upgrade. */
+    bool wrist_variable; /* Wrist assist only; lock duration and amplitude per stroke. */
     float stroke_ratio, lift_ratio;
     bool wrist_assist, wrist_reverse; /* V1 S2: normally 500 us open, 2500 us closed. */
+    bool wrist_aggression_set;
+    uint8_t wrist_aggression;
     float wrist_hz, wrist_close_pct, wrist_hold_pct, wrist_amp_pct;
 } water_task_t;
+
+/* Absence retains the 1.7.0 gate. An explicit zero is conservative, not off. */
+static inline unsigned water_wrist_aggression(const water_task_t *t)
+{ return t->wrist_aggression_set?t->wrist_aggression:50u; }
 
 typedef struct {
     uint32_t plan_id, revision, session;
@@ -53,6 +62,7 @@ static inline bool water_task_valid(const water_task_t *t)
 #define CHECK_TASK_FIELD(k,lo,hi) if(!isfinite(t->k) || t->k<(lo) || t->k>(hi))return false;
     WATER_TASK_FIELDS(CHECK_TASK_FIELD)
 #undef CHECK_TASK_FIELD
+    if(t->wrist_aggression_set?(!t->wrist_assist || t->wrist_aggression>100):t->wrist_aggression!=0)return false;
     if(t->wrist_assist){
         if(t->maneuver || t->fast_stroke || !(t->wrist_hz>=.2f && t->wrist_hz<=1.5f) ||
            t->wrist_hz!=roundf(100*t->wrist_hz)/100 ||
@@ -60,7 +70,7 @@ static inline bool water_task_valid(const water_task_t *t)
            !water_wrist_pct_valid(t->wrist_hold_pct,0,30) ||
            !water_wrist_pct_valid(t->wrist_amp_pct,1,100) ||
            t->wrist_close_pct+t->wrist_hold_pct>90)return false;
-    }else if(t->wrist_reverse || t->wrist_hz!=0 || t->wrist_close_pct!=0 ||
+    }else if(t->wrist_variable || t->wrist_reverse || t->wrist_hz!=0 || t->wrist_close_pct!=0 ||
              t->wrist_hold_pct!=0 || t->wrist_amp_pct!=0)return false;
     bool timing=t->fast_stroke?(t->maneuver && t->log_enabled &&
             t->stroke_ratio>=1 && t->stroke_ratio<=2 && t->lift_ratio>=1 && t->lift_ratio<=1.8f):

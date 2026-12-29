@@ -317,9 +317,10 @@ static void logger_task(void *arg) {
                         t->fast_stroke?" strategy=" WATER_FAST_ID:t->maneuver?" strategy=" WATER_MANEUVER_ID:"");
                     movement_log_event("water_setup",detail,0);
                     if(t->wrist_assist){
-                        snprintf(detail,sizeof detail,"session=%lu target_m=%.2f hz=%.2f close=%.0f hold=%.0f amp=%.0f reverse=%u",
+                        snprintf(detail,sizeof detail,"session=%lu target_m=%.2f hz=%.2f close=%.0f hold=%.0f amp=%.0f reverse=%u aggression=%u%s",
                             (unsigned long)m.session_id,trial.sequence.surface_target_m,t->wrist_hz,
-                            t->wrist_close_pct,t->wrist_hold_pct,t->wrist_amp_pct,t->wrist_reverse?1u:0u);
+                            t->wrist_close_pct,t->wrist_hold_pct,t->wrist_amp_pct,t->wrist_reverse?1u:0u,
+                            water_wrist_aggression(t),t->wrist_variable?" variable=1":"");
                         movement_log_event("water_wrist",detail,0);
                     }
                     if(t->fast_stroke){

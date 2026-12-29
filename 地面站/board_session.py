@@ -87,6 +87,19 @@ def normalize_compact1(data):
                     or type(w[3]) not in (int,float) or not math.isfinite(w[3])):
                 raise ValueError('S2 腕部遥测无效')
             m['water_progress'].update(wrist_phase=w[0],wrist_strokes=w[1],wrist_pwm_us=w[2],wrist_trim_mn=w[3])
+    if 'wrist_timing' in data:
+        m=result['motion']
+        timing=data['wrist_timing']
+        if (m['active'] is not True or m.get('pool_trial_state')!='running' or 'wrist_progress' not in data
+                or not isinstance(timing,list) or len(timing)!=3):
+            raise ValueError('S2 无级收腕遥测无效')
+        close_ms,cycle_ms,stroke_pct=timing
+        # The board latches all three commands together at the start of a stroke.
+        if (type(close_ms) is not int or type(cycle_ms) is not int or type(stroke_pct) not in (int,float)
+                or (any(timing) and not (0<close_ms<=7000 and close_ms<cycle_ms<=10000
+                                         and 0<stroke_pct<=100 and stroke_pct==round(stroke_pct,1)))):
+            raise ValueError('S2 无级收腕指令无效')
+        m['water_progress'].update(wrist_close_ms=close_ms,wrist_cycle_ms=cycle_ms,wrist_stroke_pct=stroke_pct)
     if 'z' in data:
         # Compact depth: 0 unzeroed, 1 zeroed but stale, 2 fresh; mm; Hz.
         d=data['z']

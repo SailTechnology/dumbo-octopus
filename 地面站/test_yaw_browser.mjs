@@ -20,6 +20,8 @@ try{
   const name='desktop',width=1440,height=960;
   await checkPool(name,width,height);
   if(offline){
+    await checkPool('desktop',1440,960,false,true);
+    await checkPool('mobile',390,844,false,true);
     await checkPool('mobile',390,844,true);
   }else if(!process.argv.includes('--pool-only')){
     const page=await browser.newPage({viewport:{width,height}});
@@ -541,7 +543,7 @@ try{
   }
 }finally{await browser.close();}
 
-async function checkPool(name,width,height,maneuverOnly=false){
+async function checkPool(name,width,height,maneuverOnly=false,wristOnly=false){
   const page=await browser.newPage({viewport:{width,height},offline,serviceWorkers:'block'});
   const errors=[],sent=[];
   let stops=0,readback=null,dropTaskField=null;
@@ -621,6 +623,91 @@ async function checkPool(name,width,height,maneuverOnly=false){
   assert.equal(await page.locator('#water-stop,#pool-trial-stop,#sweep-stop,#air-stop').count(),0);
   await page.waitForSelector('#trial-upload:enabled');
   assert.ok(await page.isDisabled('#trial-start'));
+  if(offline&&wristOnly){
+    state.link.version='1.7.0-n8r8';
+    await push({water_allocator:'r66-coord-v1',water_wrist_assist:'r66-wrist-v1',parameter_revision:2});
+    await page.check('#wrist-assist');
+    await page.waitForSelector('#trial-upload:enabled');
+    const level=page.locator('#wrist_aggression');
+    assert.equal(await level.inputValue(),'50');
+    await level.press('End');
+    assert.ok(await page.isDisabled('#trial-upload'));
+    assert.match(await page.innerText('#wrist-status'),/仅支持标准档/);
+    await page.click('#wrist-standard');
+    await page.waitForSelector('#trial-upload:enabled');
+    state.link.version='1.7.1-n8r8';
+    await push({boot_id:8,water_wrist_aggression:'r66-wrist-aggression-v1'});
+    await level.fill('75');
+    await page.waitForSelector('#trial-upload:enabled');
+    assert.match(await page.innerText('#wrist-gate'),/70%/);
+    assert.match(await page.innerText('#wrist-depth-line'),/6\.13 cm/);
+    await page.click('#trial-upload');
+    await page.waitForSelector('#trial-start:enabled');
+    assert.equal(sent[0].water_task.wrist_aggression,75);
+    await level.press('Home');
+    assert.ok(await page.isDisabled('#trial-start'));
+    await page.click('#trial-upload');
+    await page.waitForSelector('#trial-start:enabled');
+    assert.match(await page.innerText('#command-status'),/介入激进度 0/);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&
+      [...document.querySelectorAll('#wrist-gait label,.wrist-level, #wrist-gate')].every(e=>e.scrollWidth<=e.clientWidth+1)));
+    await page.evaluate(()=>window.scrollTo(0,0));
+    await page.screenshot({path:join(tmpdir(),'wrist-level-'+name+'.png'),fullPage:true});
+    await page.click('#trial-start');
+    await page.waitForFunction(()=>document.querySelector('#command-status').textContent.includes('已启动'));
+    assert.ok(await level.isDisabled());
+    assert.equal(sent[2].water_task.wrist_aggression,0);
+    assert.equal(sent[2].water_task.wrist_variable,undefined);
+    readback=null;
+    await push({boot_id:9,session_id:1,parameter_revision:4,pool_trial_state:'idle'});
+    await page.waitForSelector('#trial-upload:enabled');
+    const variable=page.locator('#wrist_variable');
+    assert.ok(await variable.isDisabled());
+    const importWrist=file=>page.setInputFiles('#package-file',fileURLToPath(new URL('./examples/'+file,import.meta.url)));
+    await importWrist('water-wrist-variable-16.json');
+    await page.waitForSelector('#wrist_variable:checked');
+    assert.ok(await page.isDisabled('#trial-upload'));
+    state.link.version='1.7.2-n8r8';
+    await push({boot_id:10,water_wrist_variable:'r66-wrist-variable-v1'});
+    await page.waitForSelector('#trial-upload:enabled');
+    await importWrist('water-wrist-16.json');
+    await page.waitForSelector('#wrist_variable:not(:checked)');
+    await page.click('#defaults');
+    await page.waitForSelector('#wrist_variable:checked');
+    assert.match(await page.innerText('#wrist-depth-line'),/3\.94 cm/);
+    assert.match(await page.innerText('#wrist-cycle'),/0\.83 至 1\.00 Hz/);
+    dropTaskField='wrist_variable';
+    await page.click('#trial-upload');
+    await page.waitForFunction(()=>document.querySelector('#command-status').textContent.includes('草稿不一致'));
+    assert.ok(await page.isDisabled('#trial-start'));
+    dropTaskField=null;
+    await page.click('#trial-upload');
+    await page.waitForSelector('#trial-start:enabled');
+    await page.click('#trial-start');
+    await page.waitForFunction(()=>document.querySelector('#command-status').textContent.includes('已启动'));
+    assert.ok(sent.length===6&&sent.slice(3).every(p=>p.water_task.wrist_variable===true));
+    const progress={wrist:2,wrist_phase:'close',wrist_strokes:0,wrist_pwm_us:1100,wrist_trim_mn:70,
+      wrist_close_ms:216,wrist_cycle_ms:1016,wrist_stroke_pct:81.6};
+    readback={water:readback.water};
+    await push({parameter_revision:5,session_id:2,pool_trial_id:16,pool_trial_state:'running',
+      active:true,pwm_enabled:true,water_progress:progress});
+    await page.waitForSelector('#wrist-variable-live:visible');
+    assert.ok(await variable.isDisabled());
+    assert.equal(await page.innerText('#live-wrist-close'),'216');
+    await push({water_progress:{...progress,wrist_strokes:1,wrist_close_ms:326,wrist_cycle_ms:1126,wrist_stroke_pct:51.8}});
+    assert.equal(await page.innerText('#live-wrist-close'),'326');
+    assert.equal(await page.innerText('#live-wrist-cycle'),'1126');
+    assert.equal(await page.innerText('#live-wrist-stroke'),'51.8');
+    assert.equal(await page.innerText('#live-wrist-hz'),'0.89');
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&
+      [...document.querySelectorAll('#wrist-variable-live output,#wrist-gait label')].every(e=>e.scrollWidth<=e.clientWidth+1)));
+    await page.evaluate(()=>window.scrollTo(0,0));
+    await page.screenshot({path:join(tmpdir(),'wrist-variable-'+name+'.png'),fullPage:true});
+    assert.deepEqual(errors,[]);
+    console.log(name,'offline: wrist legacy, aggression, variable readback, launch and per-stroke commands passed');
+    await page.close();
+    return;
+  }
   if(offline){
     // A 1.5 board can advertise coordination without maneuver support.
     await push({water_allocator:'r66-coord-v1',parameter_revision:2});

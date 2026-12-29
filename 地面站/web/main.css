@@ -99,8 +99,20 @@ button.danger:hover, button.danger:focus-visible { background:#8f1723; color:#ff
 .trial .wrist-preset:has(:checked){background:#dcf3ee;border-color:#007b71;color:#006057}
 #wrist-gait{color:#415e68;font-size:14px;line-height:1.5;border-bottom:1px solid #d3e0e3;padding-bottom:10px}
 #wrist-gait .trial-actions{gap:4px 12px}
+#wrist-gait .wrist-mode{min-height:36px;color:#13564f;font-size:14px}
+#wrist-gait .wrist-mode:has(:disabled){color:#526c75;cursor:default}
+#wrist-status{display:block;font-size:13px}
+.wrist-level{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:0 6px;align-items:center;margin:6px 0 10px}
+.wrist-level label{grid-column:1/3;flex-direction:row;gap:8px;font-weight:600;color:#13564f}
+.wrist-level output{font-variant-numeric:tabular-nums;color:#006057}
+.wrist-level button{font-size:13px;padding:4px 8px}
+.wrist-level input{grid-column:1/-1;width:100%;min-width:0;min-height:32px;margin:0;accent-color:#007965}
+#wrist-gate,#wrist-depth-line{text-align:center}
+#wrist-depth-line{grid-column:1/-1;font-variant-numeric:tabular-nums}
+.wrist-level small:nth-last-child(2){text-align:right}
 #wrist-gait a{font-size:13px;color:#006057;text-underline-offset:3px}
-#wrist-gait .wrist-note{display:block;margin-bottom:8px}
+#wrist-gait .wrist-note:not([hidden]),#wrist-cycle:not([hidden]){display:block;margin-bottom:8px;font-size:13px}
+#wrist-cycle{color:#006057;font-weight:600}
 #wrist-gait .trial-inputs{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:0}
 #wrist-gait input:disabled{background:#edf4f5}
 .wrist-timing{background:#f0f6f7;margin-bottom:4px}
@@ -108,7 +120,9 @@ button.danger:hover, button.danger:focus-visible { background:#8f1723; color:#ff
 .wrist-timing thead th{color:#145c54;white-space:nowrap}
 .trial .wrist-timing tbody th{font-size:13px;font-weight:400}
 #wrist-live{border-top:0;margin-top:0;padding-top:0}
-#wrist-live output{color:#006057;overflow-wrap:anywhere}
+#wrist-variable-live{color:#415e68;font-size:13px;line-height:1.5}
+#wrist-variable-live .trial-metrics{margin-top:4px;padding-top:6px;border-top:0}
+#wrist-live output,#wrist-variable-live :is(strong,output){color:#006057;overflow-wrap:anywhere}
 @media(max-width:460px),(min-width:851px) and (max-width:960px){
  #wrist-gait .trial-inputs{grid-template-columns:repeat(2,minmax(0,1fr))}
  .trial .wrist-timing :is(th,td),.trial .wrist-timing tbody th{padding:3px;font-size:12px}

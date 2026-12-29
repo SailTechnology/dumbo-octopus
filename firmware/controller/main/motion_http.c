@@ -48,6 +48,8 @@ static void report_task(cJSON *parent,const water_task_t *t)
         cJSON_AddNumberToObject(task,"wrist_hold_pct",t->wrist_hold_pct);
         cJSON_AddNumberToObject(task,"wrist_amp_pct",t->wrist_amp_pct);
         cJSON_AddBoolToObject(task,"wrist_reverse",t->wrist_reverse);
+        if(t->wrist_aggression_set)cJSON_AddNumberToObject(task,"wrist_aggression",t->wrist_aggression);
+        if(t->wrist_variable)cJSON_AddBoolToObject(task,"wrist_variable",true);
     }
 }
 
@@ -120,6 +122,8 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON_AddStringToObject(o,"water_maneuver",WATER_MANEUVER_ID);
     cJSON_AddStringToObject(o,"water_fast_stroke",WATER_FAST_ID);
     cJSON_AddStringToObject(o,"water_wrist_assist",WATER_WRIST_ASSIST_ID);
+    cJSON_AddStringToObject(o,"water_wrist_aggression",WATER_WRIST_AGGRESSION_ID);
+    cJSON_AddStringToObject(o,"water_wrist_variable",WATER_WRIST_VARIABLE_ID);
     cJSON_AddNumberToObject(o,"water_task_version",3);
     cJSON_AddStringToObject(o,"water_task_sha256",WATER_TASK_SHA256);
     const water_plan_t *plan=&trial.pending;
@@ -164,6 +168,11 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
             cJSON_AddNumberToObject(v,"wrist_strokes",water->wrist_strokes);
             cJSON_AddNumberToObject(v,"wrist_pwm_us",water->wrist_pwm_us);
             cJSON_AddNumberToObject(v,"wrist_trim_mn",water->wrist_trim_mn);
+            if(water->task.wrist_variable){
+                cJSON_AddNumberToObject(v,"wrist_close_ms",water->wrist_close_ms);
+                cJSON_AddNumberToObject(v,"wrist_cycle_ms",water->wrist_cycle_ms);
+                cJSON_AddNumberToObject(v,"wrist_stroke_pct",lroundf(10*water->wrist_stroke_pct)/10.0);
+            }
         }
         cJSON_AddNumberToObject(v,"amplitude_b_deg",water->task.enabled?water->task.b_deg:40);
         cJSON_AddBoolToObject(v,"prior_only",!water->plan_id);

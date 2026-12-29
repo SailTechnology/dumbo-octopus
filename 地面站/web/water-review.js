@@ -132,12 +132,15 @@ function taskSettings(run,envelope,trial,wrist,version){
   if(run.events.some(e=>e.action==='water_wrist')){
     const w=event(run,'water_wrist');
     const hz=Number(w.hz),close=Number(w.close),hold=Number(w.hold),amp=Number(w.amp);
+    const level=w.aggression??'50';
+    check(['0','1'].includes(w.variable??'0'),'无级收腕标记不符');
+    check(/^(?:100|[1-9]?[0-9])$/.test(level),'腕部介入激进度不符');
     check(coord&&online&&!maneuver&&wrist===2&&forward_pct===0&&Number(w.target_m)===.20&&
       w.session===String(run.id)&&inRange(hz,.2,1.5)&&[close,hold,amp].every(Number.isInteger)&&
       inRange(close,10,70)&&inRange(hold,0,30)&&close+hold<=90&&inRange(amp,1,100)&&
       ['0','1'].includes(w.reverse),'腕部步态、会话或定深目标不符');
     assist={wrist_assist:true,wrist_hz:hz,wrist_close_pct:close,wrist_hold_pct:hold,
-      wrist_amp_pct:amp,wrist_reverse:w.reverse==='1'};
+      wrist_amp_pct:amp,wrist_reverse:w.reverse==='1',wrist_aggression:Number(level),wrist_variable:w.variable==='1'};
   }
   check(Number.isInteger(wait_ms)&&inRange(wait_ms,1000,60000)&&Number.isInteger(run_s)&&inRange(run_s,3,120)&&
     inRange(min_hz,.8,1.5)&&inRange(start_hz,min_hz,max_hz)&&max_hz<=1.5&&

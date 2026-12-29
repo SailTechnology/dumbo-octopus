@@ -83,7 +83,7 @@ int httpd_register_uri_handler(httpd_handle_t h,const httpd_uri_t *r){return ESP
 #include "../main/movement_log.c"
 static cJSON *read_page(const char *q){httpd_req_t r={.query=q};assert(log_get(&r)==ESP_OK);cJSON *o=cJSON_Parse(response);assert(o);return o;}
 static bool samples_close(float a,float b){return fabsf(a-b)<1e-5f;}
-static bool direct_hold,tuned,no_log,coord,maneuver,fast_stroke,wrist_lift;
+static bool direct_hold,tuned,no_log,coord,maneuver,fast_stroke,wrist_lift,variable;
 /* Replay synthetic pressure and gyro through the real water controller.
  * Keep placement, return and stop visible to the production 50 Hz logger. */
 static void next_water_frame(void){
@@ -114,8 +114,10 @@ static void next_water_frame(void){
             if(coord){r->task.a_deg=45;r->task.forward_pct=water_wrist==2?85:0;}
             if(wrist_lift){
                 r->task.wrist_assist=true;
+                r->task.wrist_variable=variable;
                 r->task.a_deg=42;r->task.forward_pct=0;
                 r->task.wrist_hz=1;r->task.wrist_amp_pct=85;
+                r->task.wrist_aggression_set=true;r->task.wrist_aggression=75;
                 r->task.wrist_close_pct=20;r->task.wrist_hold_pct=9;
             }
             if(maneuver){
@@ -316,7 +318,8 @@ int main(int argc,char **argv){
         if(!strcmp(argv[1],"W1"))water_wrist=1;
         if(!strcmp(argv[1],"W2"))water_wrist=2;
         if(!strcmp(argv[1],"DIRECT")){direct_hold=true;water_wrist=2;}
-        if(!strcmp(argv[1],"WRIST16")){direct_hold=tuned=coord=wrist_lift=true;water_wrist=2;}
+        variable=!strcmp(argv[1],"VARIABLE16");
+        if(!strcmp(argv[1],"WRIST16") || variable){direct_hold=tuned=coord=wrist_lift=true;water_wrist=2;}
         if(!strcmp(argv[1],"COORD1") || !strcmp(argv[1],"COORD2")){
             direct_hold=tuned=coord=true;water_wrist=argv[1][5]-'0';
         }

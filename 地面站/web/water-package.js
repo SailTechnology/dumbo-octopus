@@ -2,6 +2,8 @@ import {waterAmplitude,maneuverTrial} from './water-review.js';
 
 export const schema='dumbo-water-task/v3';
 export const wristAssistId='r66-wrist-v1';
+export const wristAggressionId='r66-wrist-aggression-v1';
+export const wristVariableId='r66-wrist-variable-v1';
 export const wristFields={
   wrist_hz:['单拍内频率 / Hz',.2,1.5,.01,1],
   wrist_close_pct:['收拢 / %',10,70,1,20],
@@ -9,6 +11,8 @@ export const wristFields={
   wrist_amp_pct:['幅度上限 / %',1,100,1,85],
 };
 const wristKeys=['wrist_assist',...Object.keys(wristFields),'wrist_reverse'];
+const wristOptions=['wrist_aggression','wrist_variable'];
+const wristTaskKeys=[...wristKeys,...wristOptions];
 
 export function checkWrist(t){
   if(t.wrist_assist!==true||typeof t.wrist_reverse!=='boolean')
@@ -19,6 +23,10 @@ export function checkWrist(t){
       throw Error(name+' 须为 '+min+' 至 '+max+'，步长 '+step);
   }
   if(t.wrist_close_pct+t.wrist_hold_pct>90)throw Error('收拢与停留之和不能超过 90%');
+  if(Object.hasOwn(t,'wrist_aggression')&&(!Number.isInteger(t.wrist_aggression)||t.wrist_aggression<0||t.wrist_aggression>100))
+    throw Error('腕部介入激进度须为 0 至 100 的整数');
+  if(Object.hasOwn(t,'wrist_variable')&&t.wrist_variable!==true)
+    throw Error('无级收腕仅可为 true，固定收腕须省略此字段');
 }
 
 // Optional fast-stroke fields are not part of ordinary tasks or local drafts.
@@ -46,12 +54,12 @@ export function checkPackage(pkg){
   const coord=pkg.trial_id===16;
   const t=pkg.water_task;
   const keys=Object.keys(fields).filter(k=>k!=='weight_mn');
-  if(t && wristKeys.some(k=>Object.hasOwn(t,k))){
+  if(t && wristTaskKeys.some(k=>Object.hasOwn(t,k))){
     if(legacy||!coord||pkg.wrist!==2||t.forward_pct!==0||t.b_deg!==40||
        Object.hasOwn(t,'maneuver')||Object.hasOwn(t,'fast_stroke'))
       throw Error('扑腕仅限 V3 #16 展腕、零推进、B 固定 40°，不可叠加机动或快拍');
     checkWrist(t);
-    keys.push(...wristKeys);
+    keys.push(...wristKeys,...wristOptions.filter(k=>Object.hasOwn(t,k)));
   }
   if(t && (Object.hasOwn(t,'fast_stroke')||ratioKeys.some(k=>Object.hasOwn(t,k)))){
     if(t.fast_stroke!==true||legacy||pkg.wrist!==2||!maneuverTrial(pkg.trial_id)||t.maneuver!==true||t.log_enabled!==true)
@@ -92,7 +100,7 @@ export function matchesTask(board,pkg){
   const t=board?.task;
   return board?.id===pkg.trial_id && board.wrist===pkg.wrist && board.weight_mn===pkg.weight_mn &&
     (board.w4_extra_um??0)===(pkg.wrist===2?680:0) && exact(t,Object.keys(pkg.water_task)) &&
-    (!pkg.water_task.wrist_assist||(t.b_deg===40&&wristKeys.every(k=>t[k]===pkg.water_task[k]))) &&
+    (!pkg.water_task.wrist_assist||(t.b_deg===40&&wristTaskKeys.every(k=>t[k]===pkg.water_task[k]))) &&
     (!pkg.water_task.fast_stroke||ratioKeys.every(k=>validRatio(k,t[k]))) &&
     Object.entries(pkg.water_task).every(([k,v])=>typeof v==='number'?
       Number.isFinite(t[k])&&Math.abs(t[k]-v)<=Math.abs(v)*1e-6:t[k]===v);

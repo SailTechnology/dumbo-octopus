@@ -91,6 +91,17 @@ test('only the tagged V1 lift task accepts the logged S2 travel and absolute dep
     const result=read();
     assert.equal(result.error,undefined);
     assert.equal(result.task.wrist_reverse,!!reverse);
+    assert.equal(result.task.wrist_aggression,50);
+    assert.equal(result.task.wrist_variable,false);
+    const wrist=lines.find(e=>e.action==='water_wrist');
+    wrist.detail=record.detail+' variable=1';
+    assert.equal(read().task.wrist_variable,true);
+    wrist.detail=record.detail+' variable=2';
+    assert.match(read().error,/无级收腕/);
+    wrist.detail=record.detail+' aggression=101';
+    assert.match(read().error,/激进度/);
+    wrist.detail=record.detail+' aggression=0';
+    assert.equal(read().task.wrist_aggression,0);
     assert.deepEqual(result.wrist_range_us,reverse?[800,2500]:[500,2200]);
     rows[42].pwm_us[2]+=reverse?-1:1;
     assert.match(read().error,/脉宽/);

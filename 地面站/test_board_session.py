@@ -183,12 +183,46 @@ class SessionTests(unittest.TestCase):
             finally:
                 conn.close(); server.app.retire_monitor(); server.server_close()
 
-    def test_compact1_layout_and_reject_truncated(self):
-        row = dict(format='compact1', power=[False,True,True,7.4,3.7,3.7,31,[1]*5,[7]*5],
+    def compact_row(self):
+        return dict(format='compact1', power=[False,True,True,7.4,3.7,3.7,31,[1]*5,[7]*5],
                    protection=[True,False,'ok',5,[2]*5], imu=[True,True,1,[1,2,3],[4,5,6],25,'ready'],
                    actuators=[False,50,4,[0]*5,'idle'], motion=[False,0,0,0,1,0,False,'idle',0],
                    sweep=[False,0,0,4,2048,2,'idle'], leds=['idle','ok',[0]*3,[0]*3],
                    eyes=[[True,False],[100,0]], pool_sample=['idle',0,0,[0]*3])
+
+    def test_compact1_wrist_timing_is_optional_and_latched(self):
+        row=self.compact_row()
+        row['motion'][0]=True
+        row.update(water_progress=[16,2,0,0,0,16.1,16.1,12,60.5,.63,.2,.001,True,2],
+                   wrist_progress=['ready',0,500,0])
+        fields=('wrist_close_ms','wrist_cycle_ms','wrist_stroke_pct')
+        for phase,count,timing in [('ready',0,[0,0,0.0]),('close',0,[314,1114,55.7]),
+                                   ('recover',1,[314,1114,55.7]),('prepare',1,[314,1114,55.7]),
+                                   ('close',1,[7000,10000,100])]:
+            row['wrist_progress'][:2]=[phase,count]
+            old=normalize_compact1(row)['motion']['water_progress']
+            self.assertTrue(set(fields).isdisjoint(old))
+            new=normalize_compact1(dict(row,wrist_timing=timing))['motion']['water_progress']
+            self.assertEqual(new,{**old,**dict(zip(fields,timing))})
+
+    def test_compact1_rejects_invalid_or_orphan_wrist_timing(self):
+        row=self.compact_row()
+        row['motion'][0]=True
+        coord=[16,2,0,0,0,16.1,16.1,12,60.5,.63,.2,.001,True,2]
+        row.update(water_progress=coord,wrist_progress=['close',0,1700,1.2],wrist_timing=[314,1114,55.7])
+        for key in ('water_progress','wrist_progress'):
+            with self.assertRaises(ValueError):normalize_compact1({k:v for k,v in row.items() if k!=key})
+        for progress in ([13]+coord[1:],coord[:-1]+[1],[16,3]+coord[2:]):
+            with self.assertRaises(ValueError):normalize_compact1(dict(row,water_progress=progress))
+        with self.assertRaises(ValueError):normalize_compact1(dict(row,motion=[False]+row['motion'][1:]))
+        for bad in (None,{},[1,2],[1,2,3,4],[False,0,0],[0,0,False],[1,True,1],[1.0,2,1],[1,2.0,1],
+                    [-1,2,1],[0,1,1],[1,0,1],[1,2,0],[2,2,1],[3,2,1],[7001,9000,1],[1,10001,1],
+                    [1,2,-.1],[1,2,100.1],[1,2,12.34],[1,2,'1'],[1,2,float('nan')],[1,2,float('inf')]):
+            with self.subTest(timing=bad),self.assertRaises(ValueError):
+                normalize_compact1(dict(row,wrist_timing=bad))
+
+    def test_compact1_layout_and_reject_truncated(self):
+        row=self.compact_row()
         decoded = normalize_compact1(row)
         k=[13,2,0,0,0,10.3,10.5,1,2.3,.63,.6,.001,True,2]
         mk=normalize_compact1(dict(row,water_progress=k))['motion']
