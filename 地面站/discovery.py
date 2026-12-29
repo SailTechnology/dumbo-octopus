@@ -153,127 +153,50 @@ def select_controller(devices, preferred, *, allow_new):
 
 
 class DeviceDiscovery:
+    """Compatibility state for the retired automatic board discovery feature.
+
+    Board discovery used to scan the local subnet and UDP candidates. That is
+    no longer a valid connection path, so this object deliberately has no
+    worker, socket scan, or reconnect behavior. Manual URL connection remains
+    handled by ``Application.connect``.
+    """
+
     def __init__(self, app):
         self.app = app
         self.lock = threading.RLock()
-        self.wake = threading.Event()
         self.generation = 0
-        self.enabled = True
-        self.requested = False
-        self.next_scan = 0
-        self.targets = lambda: lan_targets(local_interfaces())
-        self.udp = lambda: udp_candidates(local_interfaces())
-        self.last_full_scan = 0
-        self.result = {'searching': False, 'phase': 'waiting' if self.enabled else 'paused',
-                       'message': '等待自动搜索主板' if self.enabled else '自动连接已暂停，点击搜索恢复',
-                       'devices': [], 'networks': [], 'last_scan_at': None}
+        self.enabled = False
+        self.result = {
+            'searching': False,
+            'phase': 'retired',
+            'message': '自动搜索主板已停用，请手动输入主板地址',
+            'devices': [],
+            'networks': [],
+            'last_scan_at': None,
+        }
 
     def snapshot(self):
         with self.lock:
-            return {**copy.deepcopy(self.result), 'enabled': self.enabled}
+            return {**copy.deepcopy(self.result), 'enabled': False, 'retired': True}
 
     def current(self, generation):
-        with self.lock:
-            return self.enabled and self.generation == generation and not self.app.stop.is_set()
+        return False
 
     def cancel(self):
         with self.lock:
             self.generation += 1
-            self.enabled = False
-            self.result.update(searching=False, phase='paused', message='自动连接已暂停，点击搜索恢复')
+            self.result.update(searching=False, phase='retired',
+                               message='自动搜索主板已停用，请手动输入主板地址')
 
     def connected(self, url, device):
         with self.lock:
-            self.enabled = True
-            self.result.update(searching=False, phase='connected', message=f'已连接主板 · {url}')
+            self.result.update(searching=False, phase='connected',
+                               message=f'已手动连接主板 · {url}')
 
     def request_scan(self):
-        with self.lock:
-            self.generation += 1
-            self.enabled, self.requested, self.next_scan = True, True, 0
-            self.result.update(phase='waiting', message='正在准备搜索同一网络的主板')
-        self.wake.set()
-        return {'ok': True, 'discovery': self.snapshot()}
-
-    def _publish(self, generation, **fields):
-        with self.lock:
-            if self.current(generation):
-                self.result.update(fields)
-
-    def search(self):
-        with self.lock:
-            generation = self.generation
-            if not self.current(generation) or self.app.source == 'replay':
-                return
-            self.requested = False
-            self.result.update(searching=True, phase='searching', message='正在搜索同一网络的主板…')
-        devices = []
-        try:
-            known = self.app.workspace.store.load('robot_connection', {})
-            live = self.app.source == 'live'
-            preferred = self.app.device_id if live else known.get('device_id', '')
-            saved_url = self.app.server.monitor.url if live else known.get('url', '')
-            first = probe_controller(self.app.transport, saved_url) if saved_url else None
-            if first:
-                devices.append(first)
-            chosen = first if first and first['device_id'] == preferred else None
-            if chosen is None:
-                networks, urls = self.targets()
-                self._publish(generation, networks=networks)
-                fast = [url for url in urls if int(url.rsplit('.', 1)[1]) <= 20]
-                if time.monotonic() - self.last_full_scan < 12:
-                    urls = fast
-                else:
-                    self.last_full_scan = time.monotonic()
-                    urls = fast + urls
-                urls = list(dict.fromkeys(url for url in self.udp() + urls if url != saved_url))
-                def probe(url):
-                    return probe_controller(self.app.transport, url) if self.current(generation) else None
-                with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:
-                    for found in pool.map(probe, urls):
-                        if found:
-                            devices.append(found)
-                devices.sort(key=lambda d: (d['device_id'], d['url']))
-                devices = list({d['device_id']: d for d in devices}.values())
-                chosen = select_controller(devices, preferred, allow_new=True)
-            if not self.current(generation):
-                return
-            self._publish(generation, devices=devices, last_scan_at=time.time())
-            if chosen:
-                with nullcontext():  # connect() owns the transition lock; never nest it here.
-                    if not self.current(generation) or self.app.source == 'replay':
-                        return
-                    # A scan while already connected must not retire a live session.
-                    if (self.app.source == 'live' and self.app.device_id == chosen['device_id'] and
-                            self.app.server.monitor.url == chosen['url'] and
-                            time.monotonic() - self.app.board_at < 4):
-                        self.connected(chosen['url'], chosen['device_id'])
-                    else:
-                        self.app.connect({'source': 'live', 'url': chosen['url'],
-                                          'device_id': chosen['device_id']}, discovery_generation=generation)
-            else:
-                message = ('发现多块主板，请选择要连接的设备' if len(devices) > 1 else
-                           '原主板暂未找到，可选择下方主板切换连接' if devices else
-                           '暂未找到主板，检查供电和热点；将自动重试')
-                self._publish(generation, phase='choose' if devices else 'waiting', message=message)
-        except NETWORK_ERRORS as error:
-            self._publish(generation, phase='waiting', message=f'暂未连接：{error}')
-        finally:
-            self._publish(generation, searching=False)
-            with self.lock:
-                if self.generation == generation:
-                    self.next_scan = time.monotonic() + 3
+        return {'ok': False, 'retired': True,
+                'error': '自动搜索主板功能已停用，请手动输入主板地址',
+                'discovery': self.snapshot()}
 
     def worker(self):
-        while not self.app.stop.is_set():
-            self.wake.wait(1)
-            self.wake.clear()
-            with self.lock:
-                ready = self.enabled and (self.requested or time.monotonic() >= self.next_scan)
-                forced = self.requested
-            if not ready or self.app.source == 'replay':
-                continue
-            if (not forced and self.app.source == 'live' and
-                    time.monotonic() - self.app.board_at < 4):
-                continue
-            self.search()
+        return

@@ -3,12 +3,12 @@
   let rendered = '', binding = '', refreshing = false;
   function render(s) {
     const d = s.discovery || {}, connected = s.source === 'live' && s.link?.connected;
-    setText('discovery-status', d.message || '等待自动搜索主板');
+    setText('discovery-status', d.message || '自动搜索主板已停用，请手动输入地址');
     const scan = $('discover-button');
-    if (scan) { scan.disabled = !!d.searching; scan.textContent = d.searching ? '搜索中…' : '重新搜索'; }
-    if (!connected && s.source !== 'replay' && d.enabled && pollFailures <= 2) {
-      setText('source-label', d.phase === 'choose' ? '选择主板' : '自动连接中');
-      setText('footer-status', d.message || '正在搜索主板');
+    if (scan) { scan.hidden = true; scan.disabled = true; }
+    if (!connected && s.source !== 'replay') {
+      setText('source-label', '手动连接');
+      setText('footer-status', d.message || '自动搜索主板已停用');
     }
     const devices = [...(d.devices || [])];
     if (connected && !devices.some(row => row.device_id === s.link.device_id && row.url === s.link.url))
@@ -48,12 +48,6 @@
       }).catch(error => toast(error.message, true)).finally(() => { refreshing = false; });
     }
   }
-  $('discover-button').onclick = () => task($('discover-button'), async () => {
-    setText('connect-error', '');
-    await api('/gcs/api/discovery', {action:'scan'});
-    state = await api('/gcs/api/state');
-    updatePage();
-  });
   // Editing a manual address starts a new identity lookup instead of retaining an old board ID.
   $('connect-form').elements.url.addEventListener('input', () => {
     $('connect-form').elements.device_id.value = '';

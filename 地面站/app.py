@@ -1231,8 +1231,12 @@ def main():
     parser.add_argument('--restart', action='store_true')
     parser.add_argument('--page', choices=('installation','parameters','overview','motion','mapping','servos','optical','navigation','force','logs','monitor','diagnostics','calibrate','beacons','fusion','layout','sensors','mission','simulation','records','settings','engineering','wrist'), default='overview')
     parser.add_argument('--fusion-config', type=Path)
-    parser.add_argument('--no-discovery', action='store_true',help='本地预览不自动搜索或连接硬件')
+    parser.add_argument('--no-discovery', action='store_true',
+                        help='兼容旧启动参数；自动搜索主板已退役')
     args = parser.parse_args()
+    # Automatic board discovery is retired in every launch mode. Keep the
+    # legacy flag accepted so old shortcuts do not change behavior.
+    args.no_discovery = True
     if args.page == 'wrist':
         args.no_discovery = True
     try:
@@ -1264,9 +1268,6 @@ def main():
                     raise SystemExit('旧地面站未在 3 秒内释放端口')
                 time.sleep(.1)
     threading.Thread(target=server.app.worker, daemon=True).start()
-    if args.no_discovery:
-        server.app.discovery.cancel()
-    threading.Thread(target=server.app.discovery.worker, daemon=True).start()
     threading.Thread(target=server.app.beacon_worker, daemon=True).start()
     if args.fusion_config:
         server.monitor.fusion.configure(json.loads(args.fusion_config.read_text(encoding='utf-8-sig')))
@@ -1275,8 +1276,7 @@ def main():
         from legacy_redirects import start_redirects
         redirects=start_redirects(server.server_port)
     url = f'http://127.0.0.1:{server.server_port}/#{args.page}'
-    discovery = 'no automatic discovery' if args.no_discovery else 'automatic controller discovery'
-    print(f'Dumbo Ground Station {VERSION} | {url} | {discovery}', flush=True)
+    print(f'Dumbo Ground Station {VERSION} | {url} | automatic discovery retired', flush=True)
     if not args.no_browser:
         webbrowser.open(url)
     try:

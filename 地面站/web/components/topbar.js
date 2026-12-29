@@ -33,38 +33,26 @@ function led(rgb, label) {
 export function mountTopbar(host, navigate) {
   host.innerHTML = `<nav aria-label="主导航"><button data-page="motion">池试</button><button data-page="logs">日志</button>
     <select id="tools" aria-label="工具"><option value="">工具</option>${pages.map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select></nav>
-    <div class="status"><button id="connect">正在搜索主板…</button> <span id="live-status">等待遥测</span></div>
+    <div class="status"><button id="connect">连接主板</button> <span id="live-status">等待遥测</span></div>
     <span id="stop-status" role="alert"></span>
     <button type="button" class="danger" id="stop" aria-label="急停" title="停止全部 PWM 和运动任务，不切断电源">■ 急停</button>
-    <dialog id="connection"><h2>主板连接</h2><div id="found">正在读取发现状态…</div>
-    <div class="actions"><button id="scan">搜索主板</button><label>主板地址<input id="board-url" placeholder="http://172.20.10.2"></label>
+    <dialog id="connection"><h2>主板连接</h2><div id="found">自动搜索主板已停用，请手动输入主板地址。</div>
+    <div class="actions"><label>主板地址<input id="board-url" placeholder="http://172.20.10.2"></label>
     <button id="manual">手动连接</button><button id="disconnect">断开</button><button id="close">关闭</button></div>
     <p class="notice">请确认电脑与主板接入同一热点，再检查地址和设备身份。</p></dialog>`;
   host.querySelectorAll('[data-page]').forEach(button => button.onclick = () => navigate(button.dataset.page));
   host.querySelector('#tools').onchange = e => {if(e.target.value)navigate(e.target.value);else navigate('motion');};
   const dialog = host.querySelector('dialog');
   // Modal dialogs make the only stop button inert.
-  host.querySelector('#connect').onclick = () => { dialog.show(); void discover(); };
+  host.querySelector('#connect').onclick = () => {
+    const link = store.state?.link || {};
+    const input = host.querySelector('#board-url');
+    if (!input.value && link.url) input.value = link.url;
+    dialog.showModal();
+  };
   host.addEventListener('keydown',e=>{if(e.key==='Escape'&&dialog.open)dialog.close();});
   host.querySelector('#close').onclick = () => dialog.close();
 
-  async function discover() {
-    try {
-      const data = await api('/gcs/api/discovery');
-      const rows = data.devices || data.candidates || [];
-      host.querySelector('#found').innerHTML = rows.length
-        ? rows.map((row, i) => `<p>${esc(row.device_id)} · ${esc(row.url || row.ip)} <button data-device="${i}">连接</button></p>`).join('')
-        : '暂无发现结果，可检查热点或手动输入地址。';
-      host.querySelectorAll('[data-device]').forEach(button => button.onclick = async () => {
-        try {
-          const row = rows[Number(button.dataset.device)];
-          await api('/gcs/api/connect', { source: 'live', url: row.url || `http://${row.ip}`, device_id: row.device_id });
-          notify('连接请求已完成'); dialog.close();
-        } catch (error) { notify(error.message, true); }
-      });
-    } catch (error) { host.querySelector('#found').textContent = error.message; }
-  }
-  bind(host, 'scan', async () => { await api('/gcs/api/discovery', { action: 'scan' }); await discover(); });
   bind(host, 'manual', async () => {
     const url = host.querySelector('#board-url').value.trim();
     if (!url) throw Error('请填写主板地址');
