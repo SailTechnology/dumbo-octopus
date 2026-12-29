@@ -64,7 +64,7 @@ Mac 如有现场改动，请保留原目录，在独立目录检出本分支。�
 python3 -X utf8 地面站/app.py --port 8870 --page motion --no-browser
 ```
 
-浏览器打开 `http://127.0.0.1:8870/#motion`。离线界面检查可额外传入 `--no-discovery`；连接主板时不要加该参数，并允许 macOS 本地网络访问。用户配置写入 `~/Library/Application Support/DumboGroundStation`，与 Windows 配置分开。
+浏览器打开 `http://127.0.0.1:8870/#motion`。`--no-discovery` 仅为旧启动器兼容参数；自动搜索主板已退役，连接主板时必须在地面站手动填写地址。用户配置写入 `~/Library/Application Support/DumboGroundStation`，与 Windows 配置分开。
 
 固件源代码也在本仓库。N8R8 固件需 PlatformIO / ESP-IDF 依赖及本机私密 `wifi_credentials.local.h`、`ota_credentials.local.h` 才能构建；这两个凭据文件不提交。`tools/dev.ps1` 是 Windows 构建/烧录辅助脚本，Mac 上不要运行它；Mac 构建及上板尚未在本项目中验证。源码编译不等于允许或完成烧录。
 
