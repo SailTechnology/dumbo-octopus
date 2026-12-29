@@ -34,7 +34,7 @@ export async function mount(root){
   <h2 id="servo-title">行程整定与手动保持</h2>
   <div id="wrist-range" hidden>
     <strong>PTK 位置计数 · 目标输入 500–2500 μs</strong>
-    <p class="small">默认展开 500 μs，收拢 2500 μs。任务反向时两端互换，舵机反向位不变。</p>
+    <p class="small">抓取固定、新建腕助默认：全展 2500 μs，全收 500 μs。旧任务若未勾选 S2 反向，方向相反。任务不改变舵机 EEPROM 反向位。</p>
     <div id="wrist-error" class="bad" role="alert"></div>
   </div>
   <div class="actions"><button id="read">读取当前舵机参数</button><button id="write">写入舵机 EEPROM</button><select id="backups"><option value="">历史备份</option></select><button id="restore">恢复备份</button></div>

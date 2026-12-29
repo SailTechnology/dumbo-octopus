@@ -12,6 +12,8 @@ from core import Workspace
 from control_client import BoardSessionChanged, ControlClient
 from motion import MotionLink, check_task, check_water_plan, defaults, WATER_CLEARANCE, WATER_TASK_SHA256
 
+PILOT9 = 'r66-pilot9-adaptive-v1'
+
 
 class FastMotionTests(unittest.TestCase):
     def setUp(self):
@@ -71,6 +73,7 @@ class FastMotionTests(unittest.TestCase):
                   clearance_sha256=WATER_CLEARANCE,device_id='test',boot_id=31,
                   parameter_revision=5,prior_session=0)
         self.state.update(active=False,pwm_enabled=False,water_protocol='r66_wrist_k4b',water_rest_ms=9950,
+                          water_controller=PILOT9,
                           water_direct_id=15,water_pressure_hz=10,water_pressure_measured_hz=9.95,
                           water_direct_mode='r66_fixed_heading_60s_v1',water_direct_duration_s=60,
                           water_clearance_sha256=WATER_CLEARANCE,water_max_hz=1.5,
@@ -79,7 +82,7 @@ class FastMotionTests(unittest.TestCase):
         self.link.save=lambda _:self.fail('direct hold must not save parameters')
         self.app.server.stop_epoch=1
         with self.assertRaises(RuntimeError):self.link.command(body,request_epoch=0)
-        for key,value in [('water_direct_id',None),('active',True),('pose_valid',False),
+        for key,value in [('water_controller',None),('water_direct_id',None),('active',True),('pose_valid',False),
                           ('depth_sensor_valid',False),('pwm_enabled',True),('water_battery_ready',False)]:
             original=self.state[key]
             self.state[key]=value
@@ -94,7 +97,7 @@ class FastMotionTests(unittest.TestCase):
     def staged_request(self):
         self.app.server.stop_epoch=8
         self.app.require_live=lambda:self.app.server.monitor.url
-        self.state.update(active=False,pwm_enabled=False,pool_trial_state='idle',parameter_revision=4,
+        self.state.update(active=False,pwm_enabled=False,pool_trial_state='idle',parameter_revision=4,water_controller=PILOT9,
                           water_task_version=3,water_task_sha256=WATER_TASK_SHA256,water_direct_id=15,water_protocol='r66_wrist_k4b',
                           water_clearance_sha256=WATER_CLEARANCE,water_max_hz=1.5,water_pressure_hz=10,
                           water_battery_ready=False,depth_sensor_valid=False)
@@ -104,6 +107,62 @@ class FastMotionTests(unittest.TestCase):
         return dict(action='water_upload',trial_id=15,wrist=2,weight_mn=70,water_task=task,
                     device_id='test',boot_id=31,prior_session=2,parameter_revision=4,
                     confirm_water='r66_wrist_k4b',clearance_sha256=WATER_TASK_SHA256)
+
+    def test_all_v3_tasks_require_fresh_pilot9_for_upload_and_launch(self):
+        body=self.staged_request()
+        self.state.update(water_allocator='r66-coord-v1',water_battery_ready=True,depth_sensor_valid=True)
+        self.assertEqual(self.link.trial_readback()['water_controller'],PILOT9)
+        self.link.accept(self.state,self.app.server.monitor)
+        for trial in (10,11,15,16):
+            for low in (.2,.8):
+                task=dict(body['water_task'],a_deg=32,min_hz=low,start_hz=.8,max_hz=.8)
+                upload=dict(body,trial_id=trial,water_task=task)
+                launch=dict(upload,action='water_launch',plan_id=trial)
+                self.state.pop('water_plan',None)
+                for command in (upload,launch):
+                    with self.subTest(trial=trial,min_hz=low,action=command['action']):
+                        self.calls.clear()
+                        del self.state['water_controller']
+                        self.assertIsNone(self.link.trial_readback()['water_controller'])
+                        with self.assertRaisesRegex(RuntimeError,'自适应网络'):self.link.command(command)
+                        for wrong in ('r66-coord-v1','r66-pilot9-adaptive-v2',True):
+                            self.state['water_controller']=wrong
+                            with self.assertRaisesRegex(RuntimeError,'自适应网络'):self.link.command(command)
+                        self.assertFalse(any(p for _,p in self.calls))
+                        self.state['water_controller']=PILOT9
+                        self.link.command(command)
+                        expected=dict(upload,w4_extra_um=680) if command is upload else dict(action='water_launch',
+                                      plan_id=trial,device_id='test',boot_id=31,parameter_revision=4,prior_session=2)
+                        self.assertEqual([p for _,p in self.calls if p],[expected])
+                    if command is upload:
+                        self.state['water_plan']=dict(id=trial,plan_id=trial,wrist=2,weight_mn=70,w4_extra_um=680,task=task)
+
+    def test_pilot9_only_lowers_min_hz_and_is_not_a_task_option(self):
+        body=self.staged_request()
+        task=dict(body['water_task'],a_deg=32,min_hz=.2)
+        for trial in (10,11,15,16):
+            check_task(trial,2,dict(task,min_hz=1.5,start_hz=1.5,max_hz=1.5),staged=True)
+            for key,value in (('min_hz',.1999),('start_hz',.79),('max_hz',.79),('min_hz',1.51),
+                              ('start_hz',1.51),('max_hz',1.51)):
+                with self.subTest(trial=trial,key=key,value=value),self.assertRaisesRegex(ValueError,key):
+                    check_task(trial,2,dict(task,**{key:value}),staged=True)
+            with self.assertRaises(ValueError):
+                self.link.command(dict(body,trial_id=trial,water_task=dict(task,water_controller=PILOT9)))
+            with self.assertRaises(ValueError):
+                self.link.command(dict(body,trial_id=trial,water_task=task,water_controller=PILOT9))
+        self.assertFalse(self.calls)
+
+    def test_pilot9_control_binding_leaves_diagnostics_unchanged(self):
+        client=ControlClient(None,'test')
+        current=dict(device_id='other',boot_id=32)
+        body=dict(action='pool_trial_start',device_id='test',boot_id=31)
+        for trial in (10,11,15,16):
+            for action in ('water_upload','pool_trial_start'):
+                with self.assertRaises(BoardSessionChanged):
+                    client.arguments(dict(body,action=action,trial_id=trial),current)
+        for trial in (5,6,7,12,13,14):
+            probe=dict(body,trial_id=trial)
+            self.assertEqual(client.arguments(probe,current),dict(probe,**current))
 
     def test_staged_upload_and_explicit_launch(self):
         from control_catalog import operation
@@ -146,7 +205,7 @@ class FastMotionTests(unittest.TestCase):
         for patch in (dict(b_deg=39),dict(a_deg=29),dict(yaw_kp=0),dict(forward_pct=.5)):
             with self.assertRaises(ValueError):
                 self.link.command(dict(coord,water_task=dict(hover,**patch)))
-        with self.assertRaisesRegex(RuntimeError,'协同分配器'):self.link.command(coord)
+        with self.assertRaisesRegex(RuntimeError,'协同任务包'):self.link.command(coord)
         self.assertFalse(any(payload for _,payload in self.calls))
         self.state['water_allocator']='r66-coord-v1'
         self.link.command(coord,request_epoch=8)
@@ -211,14 +270,130 @@ class FastMotionTests(unittest.TestCase):
         task.update(forward_pct=0,wrist_assist=True,wrist_hz=1.0,wrist_close_pct=20,wrist_hold_pct=9,
                     wrist_amp_pct=85,wrist_reverse=False)
         task.update(options)
-        self.app.board.update(device_id='test',version='1.7.0-n8r8')
-        self.state.update(water_allocator='r66-coord-v1',water_wrist_assist='r66-wrist-v1',
-                          water_battery_ready=True,depth_sensor_valid=True,water_s2_us=0)
+        self.state['water_wrist_assist']='r66-wrist-v1'
+        return self.wrist_plan_fixture(body,'1.7.0-n8r8')
+
+    def grasp_fixture(self, **options):
+        body=dict(self.staged_request(),trial_id=16)
+        task=body['water_task']
+        task.update(wait_s=20,run_s=60,min_hz=.2,a_deg=42,depth_kp=1,depth_ki=.05,depth_kd=3.8,forward_pct=0,
+                    wrist_grasp=True,wrist_reverse=True,grasp_release_cm=20,grasp_close_ms=2000,
+                    grasp_travel_cm=80,grasp_auto_release=False)
+        task.update(options)
+        self.state['water_wrist_grasp']='r66-wrist-grasp-v1'
+        return self.wrist_plan_fixture(body,'1.7.3-n8r8')
+
+    def wrist_plan_fixture(self, body, version):
+        self.app.board.update(device_id='test',version=version)
+        self.state.update(water_allocator='r66-coord-v1',water_battery_ready=True,depth_sensor_valid=True,water_s2_us=0)
         self.state['config']['channel']=[1,0,4,3]
         self.next_plan=dict(plan_id=9,id=16,wrist=2,weight_mn=70,w4_extra_um=680,prior_session=2,
-                            parameter_revision=4,task=dict(task,yaw_kd=.023299999535))
+                            parameter_revision=4,task=dict(body['water_task'],yaw_kd=.023299999535))
         self.mock_upload()
         return body
+
+    def test_grasp_requires_complete_exclusive_staged_task(self):
+        body=self.grasp_fixture()
+        task=body['water_task']
+        for key in ('wrist_grasp','wrist_reverse','grasp_auto_release','grasp_release_cm','grasp_close_ms','grasp_travel_cm'):
+            with self.subTest(missing=key),self.assertRaises(ValueError):
+                self.link.command(dict(body,water_task={k:v for k,v in task.items() if k!=key}))
+            with self.assertRaises(ValueError):
+                self.link.command(dict(action='start',config=defaults(),**{key:task[key]}))
+        for key,low,high in (('grasp_release_cm',10,100),('grasp_close_ms',1000,6000),('grasp_travel_cm',10,200)):
+            for value in (low,high):
+                check_task(16,2,dict(task,**{key:value}),staged=True)
+            for value in (low-1,high+1,float(low),low+.5,False,None,str(low)):
+                with self.subTest(key=key,value=value),self.assertRaises(ValueError):
+                    self.link.command(dict(body,water_task=dict(task,**{key:value})))
+        for patch in (dict(wrist_grasp=False),dict(wrist_grasp=1),dict(wrist_reverse=False),dict(wrist_reverse=1),
+                      dict(grasp_auto_release=0),dict(grasp_auto_release=1),dict(grasp_auto_release=None),
+                      dict(grasp_auto_release='false'),dict(forward_pct=1),dict(b_deg=39),dict(maneuver=False),
+                      dict(maneuver=True),dict(fast_stroke=True,stroke_ratio=1,lift_ratio=1),dict(wrist_assist=False),
+                      dict(wrist_assist=True,wrist_hz=1,wrist_close_pct=20,wrist_hold_pct=9,wrist_amp_pct=85),
+                      dict(wrist_variable=True),dict(wrist_aggression=50),dict(wrist_hz=1),dict(wrist_amp_pct=85)):
+            with self.subTest(patch=patch),self.assertRaises(ValueError):
+                self.link.command(dict(body,water_task=dict(task,**patch)))
+        for patch in (dict(trial_id=15),dict(wrist=1),dict(action='pool_trial_start'),dict(wrist_grasp=True)):
+            with self.assertRaises(ValueError):self.link.command(dict(body,**patch))
+        self.assertFalse(self.calls)
+
+    def test_grasp_upload_launch_and_full_progress_without_assist(self):
+        body=self.grasp_fixture()
+        self.state['depth_sensor_m']=.45
+        self.assertNotIn('water_wrist_assist',self.state)
+        self.assertEqual(self.link.trial_readback()['water_wrist_grasp'],'r66-wrist-grasp-v1')
+        upload=self.link.command(body,request_epoch=8)
+        self.assertEqual(upload['water_plan'],self.next_plan)
+        self.assertIs(upload['water_plan']['task']['grasp_auto_release'],False)
+        launch=dict(body,action='water_launch',plan_id=9,water_task=upload['water_plan']['task'])
+        io=self.app.transport
+        def start(url,path,payload=None,timeout=3):
+            result=io(url,path,payload,timeout)
+            if payload and payload['action']=='water_launch':
+                water=self.state.pop('water_plan')
+                del water['parameter_revision'],water['prior_session']
+                water.update(wrist_phase='seek',wrist_strokes=0,wrist_pwm_us=2500,wrist_trim_mn=0)
+                self.state.update(water=water,pool_trial_state='running',session_id=3,parameter_revision=5,active=True)
+            return result
+        self.app.transport=start
+        result=self.link.command(launch,request_epoch=8)
+        self.assertFalse(result['motion_state_pending'])
+        self.assertEqual(result['water']['task'],self.next_plan['task'])
+        self.assertEqual([p for _,p in self.calls if p],[dict(body,w4_extra_um=680),dict(action='water_launch',
+                         device_id='test',boot_id=31,parameter_revision=4,prior_session=2,plan_id=9)])
+        self.state['water'].update(wrist_phase='arrived',wrist_strokes=1,wrist_pwm_us=500)
+        self.assertEqual(self.link.trial_readback()['water'],self.state['water'])
+
+    def test_grasp_requires_own_capability_and_bound_plan(self):
+        body=self.grasp_fixture(grasp_auto_release=True)
+        self.state.update(water_wrist_assist='r66-wrist-v1',water_wrist_variable='r66-wrist-variable-v1')
+        launch=dict(body,action='water_launch',plan_id=9)
+        for command in (body,launch):
+            self.state.pop('water_controller')
+            with self.assertRaisesRegex(RuntimeError,'自适应网络'):self.link.command(command)
+            self.state['water_controller']=PILOT9
+            capability=self.state.pop('water_wrist_grasp')
+            with self.assertRaisesRegex(RuntimeError,'抓取'):self.link.command(command)
+            self.state['water_wrist_grasp']='r66-wrist-v1'
+            with self.assertRaisesRegex(RuntimeError,'抓取'):self.link.command(command)
+            self.state['water_wrist_grasp']=capability
+            self.app.board['version']='1.7.3-s3-tiny'
+            with self.assertRaisesRegex(RuntimeError,'V1'):self.link.command(command)
+            self.app.board['version']='1.7.3-n8r8'
+            self.assertFalse(any(p for _,p in self.calls))
+            if command is body:
+                self.link.command(body,request_epoch=8)
+                self.calls.clear()
+        self.state['water_plan']['task']['grasp_auto_release']=False
+        changed=dict(body['water_task'],grasp_auto_release=False)
+        with self.assertRaisesRegex(RuntimeError,'板端任务已变化'):self.link.command(dict(launch,water_task=changed))
+        self.state['water_plan']=self.next_plan
+        self.app.server.stop_epoch+=1
+        with self.assertRaisesRegex(RuntimeError,'已停止'):self.link.command(launch,request_epoch=9)
+        self.assertFalse(any(p for _,p in self.calls))
+
+    def test_grasp_exact_readbacks_and_no_retry(self):
+        body=self.grasp_fixture(grasp_auto_release=True)
+        good=self.next_plan
+        for patch in (dict(wrist_grasp=1),dict(wrist_reverse=False),dict(grasp_release_cm=20.0),
+                      dict(grasp_close_ms=2000.0001),dict(grasp_travel_cm=81),dict(grasp_auto_release=1),
+                      dict(maneuver=False),dict(wrist_assist=False),dict(b_deg=39.99999),dict(forward_pct=False)):
+            self.next_plan=dict(good,task=dict(good['task'],**patch))
+            with self.subTest(patch=patch),self.assertRaisesRegex(RuntimeError,'板端任务已变化'):
+                self.link.command(body)
+            self.state.pop('water_plan')
+        self.next_plan=good
+        self.link.command(body)
+        self.calls.clear()
+        water=copy.deepcopy(good)
+        del water['task']['grasp_auto_release']
+        self.reply=dict(self.state,accepted=True,water=water,water_plan=None,pool_trial_state='waiting_placement')
+        launch=dict(body,action='water_launch',plan_id=9)
+        with self.assertRaisesRegex(RuntimeError,'抓取启动已受理.*运行任务与上传内容不符.*未重发'):
+            self.link.command(launch)
+        with self.assertRaises(RuntimeError):self.link.command(launch)
+        self.assertEqual([p['action'] for _,p in self.calls if p],['water_launch'])
 
     def test_wrist_fields_are_exact_staged_and_exclusive(self):
         body=self.wrist_fixture()
@@ -312,6 +487,21 @@ class FastMotionTests(unittest.TestCase):
         self.state.update(water=water,water_plan=None,active=True,pool_trial_state='running',session_id=3)
         self.assertEqual(self.link.trial_readback()['water'],water)
 
+    def test_wrist_variable_pilot9_loss_during_readback_never_retries(self):
+        body=self.wrist_fixture(wrist_variable=True,min_hz=.2)
+        self.state['water_wrist_variable']='r66-wrist-variable-v1'
+        receipt=self.reply
+        self.reply=dict(self.state,**receipt,water_controller=None,water_plan=self.next_plan)
+        with self.assertRaisesRegex(RuntimeError,'自适应网络'):self.link.command(body)
+        launch=dict(body,action='water_launch',plan_id=9)
+        with self.assertRaisesRegex(RuntimeError,'本站上传回读'):self.link.command(launch)
+        self.state.pop('water_plan')
+        self.reply=receipt
+        self.link.command(body)
+        self.reply=dict(self.state,accepted=True,water_controller='old',pool_trial_state='running',water=self.next_plan)
+        with self.assertRaisesRegex(RuntimeError,'已受理.*自适应网络.*未重发'):self.link.command(launch)
+        self.assertEqual([p['action'] for _,p in self.calls if p],['water_upload','water_upload','water_launch'])
+
     def test_wrist_variable_cannot_be_downgraded_at_any_readback(self):
         body=self.wrist_fixture(wrist_variable=True,wrist_aggression=0)
         self.state['water_wrist_variable']='r66-wrist-variable-v1'
@@ -381,7 +571,7 @@ class FastMotionTests(unittest.TestCase):
             if command['action']=='water_launch':
                 self.link.command(body)
                 self.calls.clear()
-            for key,value in [('water_wrist_assist',None),('water_wrist_assist','old'),('water_allocator',None),
+            for key,value in [('water_controller',None),('water_wrist_assist',None),('water_wrist_assist','old'),('water_allocator',None),
                               ('water_task_version',2),('water_task_sha256','old'),('device_id','other'),
                               ('boot_id',32),('session_id',3),('parameter_revision',5)]:
                 with self.subTest(key=key,action=command['action']):
@@ -445,7 +635,12 @@ class FastMotionTests(unittest.TestCase):
         self.assertEqual([p['action'] for _,p in self.calls if p],['water_upload'])
 
     def test_wrist_control_client_never_retargets_verified_upload(self):
-        body=self.wrist_fixture()
+        self.check_wrist_upload_binding(self.wrist_fixture())
+
+    def test_grasp_control_client_never_retargets_verified_upload(self):
+        self.check_wrist_upload_binding(self.grasp_fixture())
+
+    def check_wrist_upload_binding(self, body):
         for mismatch in (dict(device_id='other'),dict(boot_id=32)):
             status=dict(protocol='dumbo_control_v1',device_id='test',boot_id=31,ready=True,revision=1)
             status.update(mismatch)
@@ -457,7 +652,7 @@ class FastMotionTests(unittest.TestCase):
             for send in (client.send,client.send_fast):
                 with self.assertRaises(BoardSessionChanged):send('/api/motion',body)
             ordinary=dict(body,water_task=dict(forward_pct=0))
-            self.assertEqual(client.arguments(ordinary,status),dict(ordinary,**mismatch))
+            with self.assertRaises(BoardSessionChanged):client.arguments(ordinary,status)
 
     def test_wrist_rejects_wrong_device_on_receipt_or_control_readback(self):
         body=self.wrist_fixture()
@@ -530,7 +725,7 @@ class FastMotionTests(unittest.TestCase):
             if command is launch:
                 self.link.command(body)
                 self.calls.clear()
-            for key,value in [('water_maneuver',None),('water_maneuver','r66-maneuver-v2'),
+            for key,value in [('water_controller','old'),('water_maneuver',None),('water_maneuver','r66-maneuver-v2'),
                               ('water_allocator','old'),('water_task_sha256','wrong'),('water_task_version',2),
                               ('device_id','other'),('boot_id',32),('session_id',3),('parameter_revision',5)]:
                 with self.subTest(key=key,action=command['action']):
@@ -616,6 +811,10 @@ class FastMotionTests(unittest.TestCase):
             with self.assertRaises(ValueError):self.link.command(dict(body,**changes))
         self.assertFalse(self.calls)
         self.app.server.stop_epoch=1
+        for trial in (10,11,15):
+            with self.assertRaisesRegex(RuntimeError,'自适应网络'):
+                self.link.command(dict(body,trial_id=trial))
+        self.state['water_controller']=PILOT9
         with self.assertRaises(RuntimeError):self.link.command(body,request_epoch=0)
         self.assertFalse(any(payload for _,payload in self.calls))
         self.link.command(body,request_epoch=1)
@@ -676,7 +875,14 @@ class FastMotionTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.link.command(dict(body,gain=1))
         self.assertFalse(any(data for _,data in self.calls))
         self.link.save=lambda _:self.fail('pool trials must not save')
-        for trial_id in [10,11,12,13,14]:
+        for trial_id in [10,11]:
+            with self.assertRaisesRegex(RuntimeError,'自适应网络'):self.link.command(dict(body,trial_id=trial_id))
+        self.state['water_controller']=PILOT9
+        for trial_id in [10,11]:
+            self.link.command(dict(body,trial_id=trial_id))
+            self.assertEqual(self.calls[-1][1],dict(wire,trial_id=trial_id,w4_extra_um=680))
+        del self.state['water_controller']
+        for trial_id in [12,13,14]:
             self.link.command(dict(body,trial_id=trial_id))
             self.assertEqual(self.calls[-1][1],dict(wire,trial_id=trial_id,w4_extra_um=680))
         self.link.command(dict(body,trial_id=14,w4_extra_mm=.5201))

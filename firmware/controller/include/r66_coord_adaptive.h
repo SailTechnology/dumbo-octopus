@@ -4,12 +4,12 @@
 #include <stdint.h>
 #include <math.h>
 
-/* Task 16 only. Supply the issued, post-slew commands, NOT a request or a
+/* Supply the issued, post-slew commands, NOT a request or a
  * prediction already multiplied by our correction. Depth is positive down. */
 typedef struct {
     uint64_t now_ms, pressure_ms;
     float effort_n, yaw_u, heading_deg, yaw_rate_dps, depth_error_m, balance_n;
-    bool beat_end, valid, depth_ok, yaw_ok, wrist_assist;
+    bool beat_end, valid, depth_ok, yaw_ok, wrist_assist, network;
 } r66_coord_sample_t;
 
 typedef struct {
@@ -160,8 +160,10 @@ static inline void r66_coord_response(r66_coord_adaptive_t *a,bool yaw,float x,f
     }
 }
 
-static inline void r66_coord_depth_end(r66_coord_adaptive_t *a,float balance,bool wrist_assist)
+static inline void r66_coord_depth_end(r66_coord_adaptive_t *a,const r66_coord_sample_t *s)
 {
+    bool wrist_assist=s->wrist_assist;
+    float balance=s->balance_n;
     const r66_coord_beat_t *p=&a->beat;
     r66_coord_heave_t prev=a->previous;
     float mt=p->t/p->samples,mz=p->z/p->samples;
@@ -186,7 +188,7 @@ static inline void r66_coord_depth_end(r66_coord_adaptive_t *a,float balance,boo
      * W4: nominal open disk added mass and projected vertical drag.
      * The legacy fixed-wrist experiments retain their original scaling. */
     float dt=prev.to_end_s+centroid;
-    if(!(dt>=.4f && dt<=1.6f)){
+    if(!(dt>=.4f && dt<=(s->network?5.1f:1.6f))){
         r66_coord_discard(&a->lift,&a->estimate.lift_confidence);
         return;
     }
@@ -195,12 +197,16 @@ static inline void r66_coord_depth_end(r66_coord_adaptive_t *a,float balance,boo
     float effect=wrist_assist?-5.969f*accel-24.90f*fabsf(mid_v)*mid_v:
                               -accel-(.31f+3.5f*fabsf(mid_v))*mid_v;
     float force=(prev.remaining_impulse+impulse)/dt;
-    r66_coord_response(a,false,force,effect);
+    /* A long or downward stroke can correct local balance, but it is
+     * not evidence for the positive-lift response slope. */
+    if(s->network && (dt>1.6f || force<=0))
+        r66_coord_discard(&a->lift,&a->estimate.lift_confidence);
+    else r66_coord_response(a,false,force,effect);
     if(wrist_assist){
         if(fabsf(mz)>.065f || fabsf(mid_v)>.035f ||
            (mz*mid_v<0 && fabsf(mid_v)>.004f))return;
         float estimate=force-effect/r66_coord_estimate(a).lift_scale;
-        float delta=r66_coord_bound(.48f*(estimate-balance),.012f*dt);
+        float delta=r66_coord_bound(.48f*(estimate-balance),.012f*fminf(dt,1.6f));
         if(fabsf(delta)>.00012f){
             a->estimate.trim_delta_n=delta;
             ++a->estimate.trim_updates;
@@ -246,7 +252,7 @@ static inline void r66_coord_adapt_step(r66_coord_adaptive_t *a,const r66_coord_
     bool fresh=!a->started || s->now_ms>a->last_ms;
     if(fresh)a->last_ms=s->now_ms;
     a->started=true;
-    bool command=isfinite(s->effort_n) && s->effort_n>0 && s->effort_n<.5f &&
+    bool command=isfinite(s->effort_n) && s->effort_n>(s->network?-.5f:0.f) && s->effort_n<.5f &&
         isfinite(s->yaw_u) && fabsf(s->yaw_u)<=1.0001f;
     if(command){
         a->filtered_u+=dt/(.35f+dt)*(s->yaw_u-a->filtered_u);
@@ -281,8 +287,8 @@ static inline void r66_coord_adapt_step(r66_coord_adaptive_t *a,const r66_coord_
     }
     if(s->pressure_ms<=s->now_ms && s->pressure_ms>a->pressure_ms)a->pressure_ms=s->pressure_ms;
     if(!s->beat_end || !fresh)return;
-    bool whole=p->seconds>=.62f && p->seconds<=1.32f;
-    if(whole && !p->bad_depth && p->samples>=5)r66_coord_depth_end(a,s->balance_n,s->wrist_assist);
+    bool whole=p->seconds>=.62f && p->seconds<=(s->network?5.1f:1.32f);
+    if(whole && !p->bad_depth && p->samples>=5)r66_coord_depth_end(a,s);
     else{
         a->previous.valid=false;
         r66_coord_discard(&a->lift,&a->estimate.lift_confidence);

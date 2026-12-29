@@ -25,6 +25,7 @@ static inline float water_effort(float hz)
 static inline float water_balance_limit(const water_result_t *r,float correction)
 {
     float prior=r->weight_mn*.001f;
+    if(r->network)return unified_clip(correction,-.10f-prior,.22f-prior);
     /* In the multi-parameter allocator f is not a force limit. Bound the
      * local balance in the admitted load interval even at fixed frequency. */
     if(r->id==WATER_COORD)return unified_clip(correction,.020f-prior,.150f-prior);

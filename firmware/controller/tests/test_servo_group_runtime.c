@@ -316,11 +316,14 @@ static void test_direct_hold(void)
     assert(s_motion.active && fabsf(s_motion.target_yaw_deg-25)<.01f);
     assert(fabsf(s_motion.depth_target_m-1.2f)<.001f);
     for(unsigned n=0;n<12000;n++){
-        float u=s_motion.unified.q[U_EQ]/YAW_K_EQ_DEG;
+        float u=s_motion.unified.wrench[5]/.012f;
         if(n){
-            assert(s_water_work.locked && !s_pool_trial.water.anchor && !s_pool_trial.water.updates);
+            assert(s_pool_trial.water.network && s_water_work.locked && !s_pool_trial.water.anchor);
+            assert(s_motion.unified.allocation_evaluations==1 && s_pool_trial.water.effective>0);
             assert(water_pulses_allowed(WATER_OPEN,false,&s_motion.config,s_group.pulse_us));
-            assert(s_motion.unified.q[U_A]==33.75f && s_motion.unified.q[U_B]==40);
+            pilot9_gait_t g=pilot9_unpack(s_motion.unified.q);
+            assert(pilot9_valid_gait(&g) && fabsf(g.a)<=33.75f && motion_range(g.b,0,40));
+            assert(fabsf(g.a)+fabsf(g.c)+fabsf(g.d)<=37.5f);
             assert(motion_range(s_motion.current_frequency_hz,.8f,1.5f));
         }
         float t=.005f*n;
@@ -335,7 +338,10 @@ static void test_direct_hold(void)
         probe_tick(5);
     }
     assert(s_pool_trial.sequence.state==POOL_TRIAL_RUNNING);
-    assert(peak>.25f && fabsf(yaw-25)<1 && top>1.05f);
+    fprintf(stderr,"Pilot9 yaw: peak %.3f, final %.3f deg, max %.3f Hz, updates %u\n",
+        peak,yaw,top,(unsigned)s_pool_trial.water.updates);
+    assert(peak>.25f && fabsf(yaw-25)<1 && top>1 && top<=1.5f);
+    assert(s_motion.unified.allocations>=2900 && s_pool_trial.water.beats>=45);
     for(unsigned i=0;i<460;i++)probe_tick(5);
     assert(s_pool_trial.sequence.state==POOL_TRIAL_RUNNING && s_motion.active);
     servo_test_stop("manual_stop");
@@ -497,22 +503,17 @@ static void test_pool_tasks(void)
             }
             if(s_group.pulse_us[1]!=1500)++changed;
             assert(water_pulses_allowed(wrist,true,&s_motion.config,s_group.pulse_us));
-            float eq=fabsf(s_motion.unified.q[U_EQ]);
-            if(id==WATER_COORD){
-                assert(s_motion.unified.allocation_evaluations>0 && s_motion.unified.allocation_evaluations<=WATER_COORD_MAX_EVAL);
-                assert(s_motion.unified.flags&U_MODEL_EXTRAPOLATED);
-                assert(s_motion.unified.q[U_B]<=t.b_deg);
-                assert(s_water_work.adaptive.last_ms==s_motion.updated_ms);
-                if(i==900)assert(s_pool_trial.water.beats>0);
-            }else{
-                assert(s_motion.unified.q[U_A]==fminf(t.a_deg,water_a_limit(wrist,true)-eq));
-                assert(s_motion.unified.q[U_B]==t.b_deg);
-            }
-            if(n==0 && i==900)assert(fabsf(s_motion.unified.q[U_A]-43)<.001f);
-            if(n==0 && i==1900)assert(s_motion.unified.q[U_A]==45);
+            assert(s_pool_trial.water.network && s_motion.unified.allocation_evaluations==1);
+            assert(s_motion.unified.flags&U_MODEL_EXTRAPOLATED);
+            pilot9_gait_t g=pilot9_unpack(s_motion.unified.q);
+            assert(pilot9_valid_gait(&g) && motion_range(g.b,0,t.b_deg) && fabsf(g.a)<=t.a_deg);
+            assert(fabsf(g.a)+fabsf(g.c)+fabsf(g.d)<=water_a_limit(wrist,id!=WATER_FORWARD));
+            assert(s_water_work.adaptive.last_ms==s_motion.updated_ms);
+            if(i==900)assert(s_pool_trial.water.beats>0 && s_motion.unified.allocations>180);
             assert(motion_range(s_motion.current_frequency_hz,t.min_hz,t.max_hz));
-            if(id==WATER_FORWARD)assert(fabsf(s_motion.unified.q[U_W]-.65f*water_warp(wrist,s_motion.current_frequency_hz))<.0001f);
-            if(id==WATER_DIRECT && i==900)assert(s_motion.unified.q[U_EQ]<-2.9f);
+            if(id==WATER_FORWARD)assert(fabsf(s_motion.unified.target[4]-.13f)<.0001f);
+            if(id==WATER_FORWARD && i==900)assert(s_motion.unified.wrench[0]>0);
+            if(id==WATER_DIRECT && i==900)assert(s_motion.unified.target[3]<0 && s_motion.unified.wrench[5]<0);
         }
         if(n<3 || id==WATER_COORD){
             assert(s_pool_trial.sequence.state==POOL_TRIAL_RUNNING && changed>1000);
@@ -534,16 +535,20 @@ static void test_pool_tasks(void)
     test_nav.attitude_quaternion[0]=1;
     for(unsigned i=1;i<4;i++)test_nav.attitude_quaternion[i]=0;
     test_depth.measured_rate_hz=10;
-    water_result_t fixed={.id=WATER_DIRECT,.effective=WATER_DIRECT_SCALE_DPS,
+    water_result_t fixed={.id=WATER_DIRECT,.network=true,.effective=WATER_DIRECT_SCALE_DPS,
         .task={.enabled=true,.yaw_kp=.054f,.yaw_pct=100}};
     motion_snapshot_t heading={.yaw_error_deg=179};
-    assert(water_yaw_demand(&fixed,&heading,true)>0);
+    water_work_t work={0};
+    pilot9_gait_t gait;
+    assert(pilot9_demand(&work,&fixed,&heading,1,&gait) && heading.unified.target[3]>0);
     heading.yaw_error_deg=-179;
-    assert(water_yaw_demand(&fixed,&heading,true)>0);
+    assert(pilot9_demand(&work,&fixed,&heading,1,&gait) && heading.unified.target[3]>0);
     heading.yaw_error_deg=-170;
-    assert(water_yaw_demand(&fixed,&heading,true)<0);
+    assert(pilot9_demand(&work,&fixed,&heading,1,&gait) && heading.unified.target[3]<0);
+    heading.unified.filtered_yaw_rate_dps=NAN;
+    assert(!pilot9_demand(&work,&fixed,&heading,1,&gait));
     assert(motion_wrap_deg(179-(-179))==-2 && motion_wrap_deg(-179-179)==2);
-    puts("PASS online pool task: 12000 cycles, A45/43/45, 20 cm heave, 50 deg yaw, roll 75/120, STOP, overcurrent, depth/gyro timeout, PWM faults");
+    puts("PASS Pilot9 #10/11/15/16: 12000 cycles, 20 cm heave, 50 deg yaw, roll 75/120, STOP, overcurrent, depth/gyro timeout, PWM faults");
 }
 
 static void test_wrist_launch(void)
@@ -613,6 +618,58 @@ static void test_wrist_launch(void)
         assert(parameter_equal(&original,&s_motion.config));
     }
     puts("PASS V1 S2 fixed and variable, absolute 20 cm, both directions, retained hold, manual stop and current trip");
+}
+
+static void test_grasp_launch(void)
+{
+    const motion_config_t original=s_motion.config;
+    for(unsigned trip=0;trip<2;trip++){
+        test_depth.valid=test_depth.zeroed=true;
+        test_depth.config.rate_hz=10;
+        test_depth.depth_m=.25f;
+        probe_tick(5);
+        water_plan_t plan={.id=WATER_COORD,.wrist=WATER_OPEN,.weight_mn=70,.w4_extra_um=680,
+            .revision=s_motion.parameter_revision,.session=s_motion.session_id,
+            .task={.enabled=true,.wait_s=1,.run_s=60,.min_hz=.2f,.start_hz=1,.max_hz=1.5f,
+                .a_deg=42,.b_deg=40,.depth_kp=1,.depth_ki=.05f,.depth_kd=3.8f,
+                .yaw_kp=.054f,.yaw_kd=.0233f,.yaw_pct=100,.wrist_grasp=true,.wrist_reverse=true,
+                .grasp_release_cm=20,.grasp_close_ms=2000,.grasp_travel_cm=80}};
+        assert(servo_water_upload(&plan)==ESP_OK);
+        assert(servo_water_launch(s_pool_trial.pending.plan_id,plan.revision,plan.session)==ESP_OK);
+        probe_tick(995);all_stopped();probe_tick(5);
+        assert(s_motion.active && s_group.pulse_us[2]==2500 && s_pool_trial.water.network);
+        bool down=false,close=false,up=false;
+        for(unsigned i=1;i<=2600;i++){
+            fresh(5);test_nav.updated_ms=test_now;
+            if(i%20==0){
+                float t=.005f*i;
+                test_depth.sample_time_ms=test_now;
+                test_depth.depth_m=.25f+.05f*fminf(t,4)-.1f*unified_clip(t-8,0,2.5f);
+            }
+            test_depth.age_ms=(i%20)*5;
+            if(trip && close){
+                test_power.channels[2].current_a=5.1f;
+                tick();all_stopped();assert(s_state.locked_out && !s_motion.active);
+                reset();break;
+            }
+            tick();
+            assert(s_motion.active && s_pool_trial.sequence.target_m==s_motion.depth_target_m);
+            assert(s_group.pulse_us[2]==s_pool_trial.water.wrist_pwm_us);
+            assert(water_fin_pulses_within(42,s_group.pulse_us));
+            down|=s_motion.unified.q[U_A]<-10 && s_motion.unified.target[2]<0 && s_group.pulse_us[2]==2500;
+            close|=s_group.pulse_us[2]>500 && s_group.pulse_us[2]<2400;
+            up|=s_group.pulse_us[2]==500 && s_motion.unified.wrench[2]>.1f;
+        }
+        assert(down && close);
+        if(!trip){
+            assert(up && s_water_work.grasp.stage==GR_ARRIVED && s_group.pulse_us[2]==500);
+            assert(fabsf(s_motion.depth_target_m-.20f)<.001f);
+            servo_test_stop("manual_stop");all_stopped();
+        }
+        test_depth.age_ms=0;
+        assert(parameter_equal(&original,&s_motion.config));
+    }
+    puts("PASS V1 Pilot9 GRASP16: active dive, changing target, S2 close, lift, hold, stop and current trip");
 }
 
 static void test_water_k(unsigned wrist)
@@ -703,7 +760,8 @@ static void test_water_k(unsigned wrist)
         unsigned n=0;
         for(;n<(direct?12000u:4000u) && s_motion.active;n++){
             const float *q=s_motion.unified.q;
-            float u=q[U_EQ]/YAW_K_EQ_DEG;
+            assert(r->network==water_trial(id));
+            float u=r->network?s_motion.unified.wrench[5]/.012f:q[U_EQ]/YAW_K_EQ_DEG;
             if(id==WATER_PAIR){
                 if(n<1400)assert(u==0 && p->step<2);
                 if(fabsf(u)>.95f && (u>0?1:-1)!=last){
@@ -714,14 +772,19 @@ static void test_water_k(unsigned wrist)
                 assert(n<3800);
             }
             if(n){
-                assert(fabsf(u)<=1.001f && fabsf(q[U_DW]-YAW_K_DW*u)<.0001f);
-                assert(q[U_W]==(id==WATER_FORWARD?water_warp(wrist,q[U_F]):0));
-                assert(q[U_A]==water_amplitude(wrist,id) && q[U_B]==40);
+                if(r->network){
+                    pilot9_gait_t g=pilot9_unpack(q);
+                    assert(pilot9_valid_gait(&g) && fabsf(g.a)<=water_amplitude(wrist,id) && motion_range(g.b,0,40));
+                    assert(s_motion.unified.allocation_evaluations==1 && isfinite(u));
+                    assert((s_motion.unified.target[4]>0)==(id==WATER_FORWARD));
+                }else{
+                    assert(fabsf(u)<=1.001f && fabsf(q[U_DW]-YAW_K_DW*u)<.0001f);
+                    assert(!q[U_W] && q[U_A]==water_amplitude(wrist,id) && q[U_B]==40);
+                }
                 assert(water_angles_allowed(wrist,false,s_motion.unified.angles_deg));
                 assert(motion_range(q[U_F],.8f,1.5f));
                 if(id!=WATER_PAIR && !water_heading(id))assert(u==0);
-                if(direct)assert(!r->updates && !r->bias && !s_motion.unified.yaw_cycle.updates &&
-                    !r->gain && !s_motion.unified.probe_active);
+                if(direct)assert(!s_motion.unified.probe_active && motion_range(r->effective,12,18));
                 peak_hz=fmaxf(peak_hz,q[U_F]);peak=fmaxf(peak,fabsf(u));
             }
             if(k==8 && n==300){servo_test_stop("manual_stop");break;}
@@ -755,7 +818,8 @@ static void test_water_k(unsigned wrist)
                 if(n>=600 && n<2200){omega=0;kick=n<800?90:0;}
                 if(n==2000){
                     assert(fabsf(s_motion.depth_target_m-1)<.001f && fabsf(s_motion.target_yaw_deg)<.01f);
-                    assert(q[U_F]>1.49f && u<-.90f && s_state.enabled);
+                    assert(s_motion.unified.target[2]>.19f && s_motion.unified.target[3]<-.011f);
+                    assert(q[U_F]>1 && u<0 && s_state.enabled);
                 }
                 assert(!(s_motion.unified.flags&(127u<<18)));
                 if(fabsf(s_motion.yaw_error_deg)>89 && s_motion.depth_error_m>.19f)++restrained;
@@ -810,11 +874,11 @@ static void test_water_k(unsigned wrist)
             }
             if(k==4)assert(fabsf(p->paired_response-10)<.5f);
             if(k==5)assert(fabsf(angle)<1 && peak>.35f && fabsf(r->anchor-10)<.5f);
-            if(k==19)assert(n==12000 && fabsf(angle)<1 && peak>.35f && !r->anchor && !r->updates && r->effective==WATER_DIRECT_SCALE_DPS);
-            if(k==19 || k==20)printf("fixed yaw wrist %u case %u settle +/-2 deg %u ms\n",wrist,k,last_outside*5);
+            if(k==19)assert(n==12000 && fabsf(angle)<1 && peak>.35f && !r->anchor && r->beats>0);
+            if(k==19 || k==20)printf("Pilot9 yaw wrist %u case %u settle +/-2 deg %u ms\n",wrist,k,last_outside*5);
             if(k==20){
-                assert(restrained>=1399 && n==12000 && fabsf(angle)<1 && !r->updates);
-                puts("PASS 60s fixed hold: forced 20 cm depth, 90 deg yaw, sustained restraint, release and return");
+                assert(restrained>=1399 && n==12000 && fabsf(angle)<1 && r->beats>0);
+                puts("PASS 60s Pilot9 hold: forced 20 cm depth, 90 deg yaw, sustained restraint, release and return");
             }
             if(k==7)assert(p->paired_response< -9 && !water_pair_ready(p));
         }else assert(s_pool_trial.sequence.state==POOL_TRIAL_FAILED ||
@@ -932,6 +996,7 @@ static void test_pool_forward(bool corrected)
         test_direct_hold();
         test_pool_tasks();
         test_wrist_launch();
+        test_grasp_launch();
         test_water_k(WATER_FOLDED);
         test_water_k(WATER_OPEN);
         fresh(10002);

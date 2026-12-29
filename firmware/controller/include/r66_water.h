@@ -31,13 +31,16 @@ typedef struct {
     float wrist_trim_mn;
     unsigned wrist_close_ms, wrist_cycle_ms;
     float wrist_stroke_pct; /* Latched command for the current / most recent stroke. */
+    bool network; /* Board-selected controller, never a task option. */
     water_task_t task;
 } water_result_t;
 #include "r66_online.h"
 #include "r66_wrist_front.h"
+#include "r66_grasp.h"
 typedef struct {
     r66_closed_t depth;
     wrist_front_t front;
+    grasp_work_t grasp;
     water_online_t online;
     r66_coord_adaptive_t adaptive;
     const r66_plant_t *plant;
@@ -84,7 +87,7 @@ static inline bool water_task_allowed(const water_task_t *t,unsigned id,unsigned
        weight_mn<20 || weight_mn>150)return false;
     if(t->maneuver && id!=WATER_DIRECT && id!=WATER_COORD)return false;
     if(t->fast_stroke && wrist!=WATER_OPEN)return false;
-    if(t->wrist_assist && (id!=WATER_COORD || wrist!=WATER_OPEN || t->forward_pct!=0 ||
+    if(water_wrist_active(t) && (id!=WATER_COORD || wrist!=WATER_OPEN || t->forward_pct!=0 ||
        t->b_deg!=40 || t->maneuver || t->fast_stroke))return false;
     if(id==WATER_COORD)
         return t->yaw_kp>0 && t->a_deg>=30 && t->b_deg>=30 &&
@@ -193,6 +196,52 @@ static inline float water_eq_unit(const water_task_t *t)
 
 #include "r66_coord.h"
 #include "r66_maneuver.h"
+#include "r66_pilot9.h"
+
+static inline const char *water_output(water_result_t *r,motion_snapshot_t *m,float dt,float limit)
+{
+    const water_task_t *t=&r->task;
+    unified_state_t *s=&m->unified;
+    const motion_config_t *c=&m->config;
+    bool coord=r->network || r->id==WATER_COORD;
+    bool winch=water_wrist_active(t),trial=water_trial(r->id);
+    uint16_t pulses[5]={0};
+    pulses[2]=winch?(uint16_t)r->wrist_pwm_us:(uint16_t)lroundf(m->output_us[2]);
+    for(unsigned i=0;i<4;++i){
+        unsigned ch=c->channel[i];
+        float scale=c->pwm_half_span_us[i]/(i%2?c->flap_total_deg*.5f:90.f);
+        float logical=s->ramp*s->angles_deg[i]*scale;
+        float step=scale*water_step_dps(t)*dt;
+        if(coord || t->maneuver)step=floorf(step);
+        if(trial && isfinite(logical) && fabsf(logical-m->logical_us[i])>step){
+            logical=m->logical_us[i]+copysignf(step,logical-m->logical_us[i]);
+            s->flags|=U_PWM_CLIPPED;
+        }
+        float pulse=c->center_us[ch]+c->trim_us[ch]+c->direction[i]*logical;
+        if(!motion_range(pulse,c->min_us[ch],c->max_us[ch]) ||
+           fabsf(logical)>c->pwm_half_span_us[i] ||
+           fabsf(logical-m->logical_us[i])>step+.0001f)return "water_pwm_limit";
+        float previous_us=(coord || t->maneuver)?roundf(m->output_us[ch]):0;
+        pulses[ch]=(uint16_t)lroundf(pulse);
+        if((coord || t->maneuver) && fabsf((float)pulses[ch]-previous_us)>step)return "water_pwm_limit";
+        m->logical_us[i]=logical;m->output_us[ch]=pulse;
+    }
+    if(winch){
+        if(!water_fin_pulses_within(limit,pulses) || pulses[2]<500 || pulses[2]>2500 ||
+           pulses[2]<c->min_us[2] || pulses[2]>c->max_us[2])return "water_clearance";
+        m->output_us[2]=pulses[2];
+    }else if(!water_pulses_within(limit,c,pulses))return "water_clearance";
+    return NULL;
+}
+
+static inline const char *water_tick_complete(motion_snapshot_t *m,uint64_t now)
+{
+    unified_state_t *s=&m->unified;
+    m->saturated=(s->flags&(U_FORCE_LIMITED|U_YAW_RESIDUAL|U_PWM_CLIPPED))!=0;
+    m->current_frequency_hz=s->q[U_F];m->phase_rad=s->phase;m->ramp=s->ramp;
+    m->updated_ms=now;++m->ticks;
+    return NULL;
+}
 
 /* R66-specific strict envelope. Use the common sensor transforms, trajectory
  * and installed PWM calibration; reject rather than clip any output. */
@@ -224,17 +273,18 @@ static inline const char *water_advance_core(water_work_t *w,water_result_t *r,m
     if(!amplitude || r->wrist!=w->wrist)return "water_wrist";
     /* The older host preview supplies synthetic feedback. The board path
      * uses the one open prior and a fixed swept envelope, even between beats. */
-    if(t->wrist_assist && (view || !online))return "water_task";
+    bool winch=water_wrist_active(t);
+    if(winch && (view || !online))return "water_task";
     if(assist){
         if(!coord || !view || view->endpoint!=WATER_OPEN || w->wrist!=WATER_OPEN ||
            t->fast_stroke)return "water_task";
     }else if(view && (!coord || t->maneuver))return "water_task";
-    bool assisted=assist || t->wrist_assist;
-    if(coord && s->initialized && (!w->plant || w->combined!=(view!=NULL) ||
+    bool assisted=assist || winch;
+    if(!r->network && coord && s->initialized && (!w->plant || w->combined!=(view!=NULL) ||
        w->wrist_assist!=assisted || (!view && w->plant->wrist!=w->wrist)))return "water_wrist";
     if(r->w4_extra_um!=w->w4_extra_um)return "water_clearance";
     float limit=water_a_limit(r->wrist,expanded);
-    if(t->wrist_assist)limit=fminf(limit,WRIST_SWEEP_DEG);
+    if(winch)limit=fminf(limit,WRIST_SWEEP_DEG);
     if(view){
         const r66_plant_t *p=r66_plant(view->endpoint);
         if(!p || (!s->initialized && p->wrist!=w->wrist) ||
@@ -262,9 +312,21 @@ static inline const char *water_advance_core(water_work_t *w,water_result_t *r,m
         unified_reset(s,c);s->initialized=true;
         memset(s->q,0,sizeof s->q);
         s->q[U_F]=b->hz_goal=tuned?t->start_hz:1;
-        s->q[U_W]=forward?forward_scale*water_warp(r->wrist,b->hz_goal):0;
-        s->q[U_A]=amplitude;s->q[U_AP]=-30;s->q[U_B]=flap;
+        if(!r->network){
+            s->q[U_W]=forward?forward_scale*water_warp(r->wrist,b->hz_goal):0;
+            s->q[U_A]=amplitude;s->q[U_AP]=-30;s->q[U_B]=flap;
+        }
     }
+    if(r->network){
+        if(!trial || view || assist)return "water_task";
+        if(s->allocations && fabsf(s->q[U_A])+fabsf(s->q[U_RB])+fabsf(s->q[U_EQ])>limit)
+            return "water_clearance";
+        if(!pilot9_step(w,r,m,now,dt,rate,limit,amplitude,flap,min_hz,max_hz))
+            return "water_network";
+        const char *error=water_output(r,m,dt,limit);
+        return error?error:water_tick_complete(m,now);
+    }
+    if(t->wrist_grasp)return "water_task";
     if(coord || t->maneuver){
         const r66_plant_t *p=r66_plant(view?view->endpoint:w->wrist);
         if(t->wrist_assist)wrist_front_step(&w->front,r,m,dt);
@@ -299,9 +361,9 @@ static inline const char *water_advance_core(water_work_t *w,water_result_t *r,m
         if(!online || !r->effective)r->effective=WATER_DIRECT_SCALE_DPS;
     }
     if(!w->gyro_clip_ms)s->filtered_yaw_rate_dps+=dt/(.15f+dt)*(rate-s->filtered_yaw_rate_dps);
-    b->next-=dt*(t->wrist_assist?1:s->q[U_F]);
+    b->next-=dt*(winch?1:s->q[U_F]);
     if(b->next<=0){
-        b->next+=t->wrist_assist?.020f:.1f;
+        b->next+=winch?.020f:.1f;
         s->flags=0;
         b->demand=YAW_K_DRIVE*(t->maneuver?water_maneuver_demand(w,r,m):
                                water_yaw_demand(r,m,w->locked));
@@ -335,32 +397,8 @@ static inline const char *water_advance_core(water_work_t *w,water_result_t *r,m
     if(!water_angles_within(limit,s->angles_deg) ||
        !motion_range(s->q[U_A],0,amplitude) || (coord?!motion_range(s->q[U_B],30,flap):s->q[U_B]!=flap) ||
        !motion_range(fabsf(b->drive),0,YAW_K_DRIVE))return "water_clearance";
-    uint16_t pulses[5]={0};
-    pulses[2]=t->wrist_assist?(uint16_t)r->wrist_pwm_us:(uint16_t)lroundf(m->output_us[2]);
-    for(unsigned i=0;i<4;++i){
-        unsigned ch=c->channel[i];
-        float scale=c->pwm_half_span_us[i]/(i%2?c->flap_total_deg*.5f:90.f);
-        float logical=s->ramp*s->angles_deg[i]*scale;
-        float step=scale*water_step_dps(t)*dt;
-        if(coord || t->maneuver)step=floorf(step);
-        if(trial && isfinite(logical) && fabsf(logical-m->logical_us[i])>step){
-            logical=m->logical_us[i]+copysignf(step,logical-m->logical_us[i]);
-            s->flags|=U_PWM_CLIPPED;
-        }
-        float pulse=c->center_us[ch]+c->trim_us[ch]+c->direction[i]*logical;
-        if(!motion_range(pulse,c->min_us[ch],c->max_us[ch]) ||
-           fabsf(logical)>c->pwm_half_span_us[i] ||
-           fabsf(logical-m->logical_us[i])>step+.0001f)return "water_pwm_limit";
-        float previous_us=(coord || t->maneuver)?roundf(m->output_us[ch]):0;
-        pulses[ch]=(uint16_t)lroundf(pulse);
-        if((coord || t->maneuver) && fabsf((float)pulses[ch]-previous_us)>step)return "water_pwm_limit";
-        m->logical_us[i]=logical;m->output_us[ch]=pulse;
-    }
-    if(t->wrist_assist){
-        if(!water_fin_pulses_within(limit,pulses) || pulses[2]<500 || pulses[2]>2500 ||
-           pulses[2]<c->min_us[2] || pulses[2]>c->max_us[2])return "water_clearance";
-        m->output_us[2]=pulses[2];
-    }else if(!water_pulses_within(limit,c,pulses))return "water_clearance";
+    const char *error=water_output(r,m,dt,limit);
+    if(error)return error;
     if(t->maneuver)water_maneuver_beat(w,m,rate,dt,s->phase<previous_phase);
     if((coord || t->maneuver) && !water_coord_observe(w,r,m))return "water_allocator";
     if(coord){
@@ -377,17 +415,14 @@ static inline const char *water_advance_core(water_work_t *w,water_result_t *r,m
             s->residual[2]=s->target[2]-s->wrench[2];
         }
     }
-    m->saturated=(s->flags&(U_FORCE_LIMITED|U_YAW_RESIDUAL|U_PWM_CLIPPED))!=0;
-    m->current_frequency_hz=s->q[U_F];m->phase_rad=s->phase;m->ramp=s->ramp;
-    m->updated_ms=now;++m->ticks;
-    return NULL;
+    return water_tick_complete(m,now);
 }
 
 static inline const char *water_advance_context(water_work_t *w,water_result_t *r,motion_snapshot_t *m,
         uint64_t now,bool fresh,const double q[4],const double gyro[3],const r66_plant_view_t *view)
 { return water_advance_core(w,r,m,now,fresh,q,gyro,view,false); }
 
-/* Board entry. Only an explicit, uploaded wrist-assist task drives S2. */
+/* Board entry. Only an explicitly uploaded wrist task drives S2. */
 static inline const char *water_advance(water_work_t *w,water_result_t *r,motion_snapshot_t *m,
         uint64_t now,bool fresh,const double q[4],const double gyro[3])
 { return water_advance_context(w,r,m,now,fresh,q,gyro,NULL); }

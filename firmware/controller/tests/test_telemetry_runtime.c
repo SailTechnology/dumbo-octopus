@@ -95,6 +95,12 @@ int main(void)
     assert(telemetry_get(&r)==ESP_OK && r.status==200 && strlen(r.response)<1152);
     assert(strstr(r.response,"\"wrist_timing\":[326,1126,51.8]"));
     if(getenv("R66_RECOVERY_FIXTURE"))puts(r.response);
+    s_pool_trial_snapshot.water=(water_result_t){.id=WATER_COORD,.wrist=WATER_OPEN,.session=31,
+        .network=true,.effective=16,.task={.wrist_grasp=true,.wrist_reverse=true},.wrist_phase="lift",
+        .wrist_strokes=1,.wrist_pwm_us=500,.wrist_trim_mn=85.5f};
+    assert(telemetry_get(&r)==ESP_OK && strlen(r.response)<1152);
+    assert(strstr(r.response,"\"wrist_progress\":[\"lift\",1,500,85.50]") && !strstr(r.response,"\"wrist_timing\""));
+    if(getenv("R66_RECOVERY_FIXTURE"))puts(r.response);
     s_motion_snapshot=idle;
     s_pool_trial_snapshot=(servo_pool_trial_snapshot_t){0};
     assert(telemetry_get(&r)==ESP_OK && !strstr(r.response,"\"yaw_recovery\""));

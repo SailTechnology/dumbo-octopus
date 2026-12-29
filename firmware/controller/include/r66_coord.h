@@ -324,7 +324,7 @@ static inline void water_coord_rebase(water_work_t *work,water_result_t *r,motio
 static inline void water_coord_commit(water_work_t *work,water_result_t *r,motion_snapshot_t *m)
 {
     unified_state_t *s=&m->unified;
-    if(r->task.wrist_assist)r->wrist_trim_mn=r->weight_mn+1000.f*s->depth_integral_force;
+    if(water_wrist_active(&r->task))r->wrist_trim_mn=r->weight_mn+1000.f*s->depth_integral_force;
     if(work->transient){
         if(work->beat_end)++r->beats;
         work->beat_end=false;
@@ -332,17 +332,18 @@ static inline void water_coord_commit(water_work_t *work,water_result_t *r,motio
     }
     r66_coord_sample_t sample={
         .now_ms=m->updated_ms,.pressure_ms=m->depth_sample_ms,
-        .effort_n=work->effort_scale*water_coord_dot(s->up,s->wrench),
-        .yaw_u=s->q[U_EQ]/water_eq_unit(&r->task),.heading_deg=m->body_rpy_deg[2],
+        .effort_n=r->network?s->wrench[2]:work->effort_scale*water_coord_dot(s->up,s->wrench),
+        .yaw_u=r->network?s->wrench[5]/.012f:s->q[U_EQ]/water_eq_unit(&r->task),
+        .heading_deg=m->body_rpy_deg[2],
         .yaw_rate_dps=unified_heading_rate_dps(m->body_rpy_deg,m->body_rate_dps),
         .depth_error_m=m->depth_error_m,.balance_n=m->config.unified_net_weight_n+s->depth_integral_force,
         .beat_end=work->beat_end,
-        .wrist_assist=r->task.wrist_assist,
+        .wrist_assist=r->network || r->task.wrist_assist,.network=r->network,
         .valid=s->ramp>=1 && !(s->flags&(U_PWM_CLIPPED|U_ALLOCATION_HELD|U_IMU_HELD)),
         .depth_ok=m->depth_valid && !m->depth_rejected && !(s->flags&U_FORCE_LIMITED),
         .yaw_ok=m->imu_valid && m->heading_valid && !(s->flags&U_YAW_RESIDUAL)
     };
-    if(r->task.maneuver){
+    if(r->task.maneuver && !r->network){
         sample.depth_ok&=!work->maneuver_turn && !(s->flags&U_DEPTH_RESIDUAL) && !s->q[U_AR];
         sample.yaw_ok&=!work->maneuver_turn && !s->yaw_cycle.lost;
     }
@@ -352,7 +353,7 @@ static inline void water_coord_commit(water_work_t *work,water_result_t *r,motio
     ++r->beats;
     r66_coord_estimate_t e=r66_coord_estimate(&work->adaptive);
     r->trim_n=s->depth_integral_force=water_balance_limit(r,s->depth_integral_force+e.trim_delta_n);
-    if(r->task.wrist_assist)r->wrist_trim_mn=r->weight_mn+1000.f*r->trim_n;
+    if(water_wrist_active(&r->task))r->wrist_trim_mn=r->weight_mn+1000.f*r->trim_n;
     r->effective=e.yaw_gain_dps;
     r->gain=e.yaw_updates?e.yaw_gain_dps:0;
     r->updates=e.yaw_updates;r->trim_updates=e.trim_updates;r->lift_updates=e.lift_updates;

@@ -264,6 +264,7 @@ static void logger_task(void *arg) {
                 if(trial.water.id && trial.water.session==m.session_id)
                     snprintf(envelope,sizeof envelope,"session=%lu water=%u wrist=%u w4_extra_um=%u map=%s prior_mN=%u pressure_hz=%u source=%u ref_hz=%.4g lag=%.4g anchor=%.4g task=%u",
                         (unsigned long)m.session_id,trial.water.id,trial.water.wrist,trial.water.w4_extra_um,
+                        trial.water.network?WATER_CONTROLLER_ID:
                         trial.water.task.fast_stroke?WATER_FAST_ID:trial.water.task.maneuver?WATER_MANEUVER_ID:
                         trial.water.id==WATER_COORD?WATER_COORD_ID:online?WATER_EFFORT_ID:R66_CFD_ID,trial.water.weight_mn,
                         trial.water_pressure_hz,trial.water.source_session,trial.water.reference_hz,trial.water.lag,trial.water.anchor,
@@ -281,7 +282,11 @@ static void logger_task(void *arg) {
                 }
                 movement_log_event("motion_config",detail,0);movement_log_event("motion_mapping",mapping,0);
                 movement_log_event("motion_load",load,0);
-                if(online && (trial.water.id==WATER_COORD || trial.water.task.maneuver)){
+                if(trial.water.network && trial.water.session==m.session_id){
+                    snprintf(detail,sizeof detail,"session=%lu model=sq35-nine-v1 sha=%s",
+                        (unsigned long)m.session_id,PILOT9_SHA);
+                    movement_log_event("water_network",detail,0);
+                }else if(online && (trial.water.id==WATER_COORD || trial.water.task.maneuver)){
                     bool maneuver=trial.water.task.maneuver;
                     snprintf(detail,sizeof detail,"session=%lu provider=%s source=%s sz=%.8g ref=%s",
                         (unsigned long)m.session_id,maneuver?R66_MNV_PROVIDER:R66_GAIT_PROVIDER,
@@ -322,8 +327,17 @@ static void logger_task(void *arg) {
                             t->wrist_close_pct,t->wrist_hold_pct,t->wrist_amp_pct,t->wrist_reverse?1u:0u,
                             water_wrist_aggression(t),t->wrist_variable?" variable=1":"");
                         movement_log_event("water_wrist",detail,0);
+                    }else if(t->wrist_grasp){
+                        snprintf(detail,sizeof detail,"session=%lu release_cm=%u close_ms=%u travel_cm=%u auto=%u reverse=%u",
+                            (unsigned long)m.session_id,t->grasp_release_cm,t->grasp_close_ms,t->grasp_travel_cm,
+                            t->grasp_auto_release?1u:0u,t->wrist_reverse?1u:0u);
+                        movement_log_event("water_grasp",detail,0);
                     }
-                    if(t->fast_stroke){
+                    if(t->fast_stroke && trial.water.network){
+                        snprintf(detail,sizeof detail,"session=%lu stroke_ratio=%.8g lift_ratio=%.8g timing=pilot9-rate-v1",
+                            (unsigned long)m.session_id,t->stroke_ratio,t->lift_ratio);
+                        movement_log_event("water_timing",detail,0);
+                    }else if(t->fast_stroke){
                         snprintf(detail,sizeof detail,"session=%lu stroke_ratio=%.8g lift_ratio=%.8g us_per_60=66000 timing=phase-v1",
                             (unsigned long)m.session_id,t->stroke_ratio,t->lift_ratio);
                         movement_log_event("water_timing",detail,0);

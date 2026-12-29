@@ -60,6 +60,8 @@ button.danger:hover, button.danger:focus-visible { background:#8f1723; color:#ff
 .trial-title span,.trial-foot,#running-task,#command-status,#reset-info{font-size:14px;overflow-wrap:anywhere}
 .trial-foot,#running-task,#command-status{text-wrap:balance}
 .trial-title span,.trial-foot,#last-reason{color:#4b6470}
+#trial-controller{margin-top:4px;font-size:14px;font-weight:600;line-height:1.5;overflow-wrap:anywhere}
+#trial-controller:not(.bad){color:#13564f}
 .trial-columns{display:grid;grid-template-columns:1fr 1fr;background:white;border-block:1px solid #cadade}
 .trial section{min-width:0;padding:16px 24px}
 .trial-columns section+section{border-left:1px solid #d3e0e3}
@@ -92,13 +94,26 @@ button.danger:hover, button.danger:focus-visible { background:#8f1723; color:#ff
 .trial-commands #trial-upload:enabled{border-color:#087666;color:#006354;background:#f4fffb}
 .trial-inputs .trial-log{display:flex;flex-direction:row;align-items:center;justify-content:center;gap:6px;min-height:40px;align-self:end;font-weight:600}
 .trial-log input{width:18px;height:18px;accent-color:#007965}
-.trial .wrist-preset,#wrist-gait label.trial-log{display:flex;flex-direction:row;align-items:center;gap:6px;cursor:pointer}
+.trial .wrist-preset,#wrist-gait label.trial-log,#grasp-settings label.trial-log{display:flex;flex-direction:row;align-items:center;gap:6px;cursor:pointer}
 .trial .wrist-preset{flex-wrap:wrap;padding:10px 8px;margin:12px 0 0;border:1px solid #b9d5d4;border-radius:6px;background:#f4faf9;font-size:15px;color:#13564f}
-.trial .wrist-preset input{flex:none}
+.trial .wrist-preset+.wrist-preset{margin-top:6px}
+.trial .wrist-preset input,#grasp_auto_release{flex:none}
 .trial .wrist-preset span{margin-left:auto;font-size:14px}
 .trial .wrist-preset:has(:checked){background:#dcf3ee;border-color:#007b71;color:#006057}
-#wrist-gait{color:#415e68;font-size:14px;line-height:1.5;border-bottom:1px solid #d3e0e3;padding-bottom:10px}
-#wrist-gait .trial-actions{gap:4px 12px}
+#wrist-gait,#grasp-settings{color:#415e68;font-size:14px;line-height:1.5;border-bottom:1px solid #d3e0e3;padding-bottom:10px}
+#wrist-gait .trial-actions,#grasp-settings .trial-actions{gap:4px 12px}
+#grasp-settings .trial-actions{font-size:13px;padding-block:6px}
+#grasp-status{font-size:inherit}
+#grasp-settings label.trial-log{min-height:42px;color:#13564f;font-size:14px;font-weight:600}
+#grasp-settings .trial-inputs{align-items:end;margin-top:8px}
+#grasp-settings label{min-width:0}
+#grasp-preview{font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+#grasp-destination{color:#006057;font-size:14px}
+#wrist-direction-warning,#grasp-live{margin-bottom:8px;font-size:13px}
+#grasp-live{color:#415e68}
+#grasp-live:not([hidden])+#wrist-live{grid-template-columns:repeat(3,minmax(0,1fr))}
+#grasp-live:not([hidden])+#wrist-live>div:first-child{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}
+#grasp-live:not([hidden])+#wrist-live #live-wrist-phase{font-size:18px}
 #wrist-gait .wrist-mode{min-height:36px;color:#13564f;font-size:14px}
 #wrist-gait .wrist-mode:has(:disabled){color:#526c75;cursor:default}
 #wrist-status{display:block;font-size:13px}
@@ -114,7 +129,7 @@ button.danger:hover, button.danger:focus-visible { background:#8f1723; color:#ff
 #wrist-gait .wrist-note:not([hidden]),#wrist-cycle:not([hidden]){display:block;margin-bottom:8px;font-size:13px}
 #wrist-cycle{color:#006057;font-weight:600}
 #wrist-gait .trial-inputs{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:0}
-#wrist-gait input:disabled{background:#edf4f5}
+#wrist-gait input:disabled,#grasp-settings input:disabled{background:#edf4f5}
 .wrist-timing{background:#f0f6f7;margin-bottom:4px}
 .trial .wrist-timing :is(th,td){padding:3px 8px;font-size:14px;border:0}
 .wrist-timing thead th{color:#145c54;white-space:nowrap}

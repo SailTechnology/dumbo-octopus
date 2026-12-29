@@ -551,6 +551,7 @@ async function checkPool(name,width,height,maneuverOnly=false,wristOnly=false){
     channels:Array.from({length:5},(_,i)=>({current_a:.12*i,valid:true,bus_v:7.9})),
     servo_group:{battery_valid:true,pack_v:7.95,cell1_v:3.93,cell2_v:4.02},
     motion:{fresh:true,device_id:'mock',boot_id:7,session_id:0,parameter_revision:1,
+      water_controller:'r66-pilot9-adaptive-v1',
       depth_sensor_valid:true,depth_sensor_m:1.2,pose_valid:true,body_rpy_deg:[0,0,25],servo_reason:'idle',
       active:false,pwm_enabled:false,pool_trial_state:'idle'}};
   const push=async patch=>{
@@ -703,8 +704,41 @@ async function checkPool(name,width,height,maneuverOnly=false,wristOnly=false){
       [...document.querySelectorAll('#wrist-variable-live output,#wrist-gait label')].every(e=>e.scrollWidth<=e.clientWidth+1)));
     await page.evaluate(()=>window.scrollTo(0,0));
     await page.screenshot({path:join(tmpdir(),'wrist-variable-'+name+'.png'),fullPage:true});
+    readback=null;
+    state.link.version='1.7.3-n8r8';
+    await push({boot_id:11,parameter_revision:6,pool_trial_id:0,pool_trial_state:'idle',
+      active:false,pwm_enabled:false,water_progress:null,water_controller:null,water_wrist_grasp:'r66-wrist-grasp-v1'});
+    await importWrist('water-grasp-16.json');
+    await page.waitForSelector('#wrist-grasp:checked');
+    assert.ok(await page.isDisabled('#trial-upload'));
+    await push({boot_id:12,water_controller:'r66-pilot9-adaptive-v1',water_wrist_grasp:null});
+    await page.waitForSelector('#trial-upload:disabled');
+    await push({boot_id:13,water_wrist_grasp:'r66-wrist-grasp-v1'});
+    await page.waitForSelector('#trial-upload:enabled');
+    assert.equal(await page.inputValue('#grasp_release_cm'),'20');
+    assert.ok(!await page.isChecked('#grasp_auto_release'));
+    await page.click('#trial-upload');
+    await page.waitForSelector('#trial-start:enabled');
+    await page.click('#trial-start');
+    await page.waitForFunction(()=>document.querySelector('#command-status').textContent.includes('已启动'));
+    assert.equal(sent.length,8);
+    for(const p of sent.slice(6)){
+      const t=p.water_task;
+      assert.ok(t.wrist_grasp && t.wrist_reverse && !t.wrist_assist && !t.grasp_auto_release);
+      assert.equal(t.min_hz,.2);assert.equal(t.grasp_close_ms,2000);assert.equal(t.forward_pct,0);
+    }
+    readback={water:readback.water};
+    await push({parameter_revision:7,session_id:3,pool_trial_id:16,pool_trial_state:'running',
+      active:true,pwm_enabled:true,water_progress:{wrist:2,wrist_phase:'lift',wrist_strokes:1,wrist_pwm_us:500,wrist_trim_mn:80}});
+    await page.waitForSelector('#grasp-live:visible');
+    assert.equal(await page.innerText('#live-wrist-phase'),'抓持上浮');
+    assert.equal(await page.innerText('#live-wrist-pwm'),'500');
+    assert.ok(await page.isHidden('#wrist-variable-live'));
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.evaluate(()=>window.scrollTo(0,0));
+    await page.screenshot({path:join(tmpdir(),'grasp-'+name+'.png'),fullPage:true});
     assert.deepEqual(errors,[]);
-    console.log(name,'offline: wrist legacy, aggression, variable readback, launch and per-stroke commands passed');
+    console.log(name,'offline: wrist legacy, aggression, variable, network gating, grasp launch and closed hold passed');
     await page.close();
     return;
   }
@@ -998,7 +1032,7 @@ async function checkPool(name,width,height,maneuverOnly=false,wristOnly=false){
   assert.equal(sent[0].water_task.max_hz,1.5);assert.equal(sent[0].prior_session,0);
   assert.equal(sent[0].water_task.a_deg,45);assert.ok(!('clearance_checked' in sent[0]));
   assert.equal(sent[0].clearance_sha256,taskProof);
-  assert.match(await page.innerText('#plan'),/42.25 至 45.00.*在线配平/);
+  assert.match(await page.innerText('#plan'),/A ≤ 45.00°.*在线配平/);
   assert.equal(sent[0].action,'water_upload');
   assert.equal(sent[0].water_task.log_enabled,true);
   assert.equal(sent[0].water_task.ballast_g,null);
@@ -1059,9 +1093,10 @@ async function checkPool(name,width,height,maneuverOnly=false,wristOnly=false){
   assert.equal(sent[4].water_task.run_s,12);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await push({pool_trial_state:'waiting_placement',parameter_revision:2});
+  readback=null;
   await push({pool_trial_state:'failed',parameter_revision:3,servo_reason:'water_pressure'});
   assert.ok(await page.isDisabled('#trial-start'));
-  assert.ok(await page.isEnabled('#trial-upload'));
+  await page.waitForSelector('#trial-upload:enabled');
   assert.match(await page.innerText('#command-status'),/异常停止/);
   assert.match(await page.innerText('#fault'),/压力/);
   await push({servo_reason:'idle',pool_trial_reason:'yaw_probe_power'});

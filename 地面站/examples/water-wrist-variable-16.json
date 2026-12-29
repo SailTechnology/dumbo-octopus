@@ -8,7 +8,7 @@
     "run_s": 60,
     "log_enabled": true,
     "ballast_g": null,
-    "min_hz": 0.8,
+    "min_hz": 0.2,
     "start_hz": 1,
     "max_hz": 1.5,
     "a_deg": 42,
@@ -26,6 +26,6 @@
     "wrist_close_pct": 20,
     "wrist_hold_pct": 9,
     "wrist_amp_pct": 85,
-    "wrist_reverse": false
+    "wrist_reverse": true
   }
 }

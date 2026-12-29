@@ -91,7 +91,7 @@ static esp_err_t telemetry_get(httpd_req_t *req)
         if(used<0 || (size_t)used>=sizeof progress)
             return httpd_resp_send_err(req,HTTPD_500_INTERNAL_SERVER_ERROR,"Water overflow");
         /* Preserve the 14-field layout for older compact1 readers. */
-        if(trial.water.task.wrist_assist && motion.active && trial.sequence.state==POOL_TRIAL_RUNNING){
+        if(water_wrist_active(&trial.water.task) && motion.active && trial.sequence.state==POOL_TRIAL_RUNNING){
             size_t left=sizeof progress-(size_t)used;
             int n=snprintf(progress+used,left,"\"wrist_progress\":[\"%s\",%u,%u,%.2f],",
                 trial.water.wrist_phase?trial.water.wrist_phase:"ready",trial.water.wrist_strokes,
