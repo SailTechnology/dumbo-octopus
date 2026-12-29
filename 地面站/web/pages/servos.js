@@ -11,7 +11,7 @@ const validPositions=p=>fields.every(k=>positionValid(p[k]))&&ordered(p);
 
 function wristBoard(){
  const {link,capabilities,motion}=store.state;
- const v1=link?.version?link.version.endsWith('-n8r8'):motion?.water_wrist_assist==='r66-wrist-v1';
+ const v1=link?.version?link.version.endsWith('-n8r8'):['r66-wrist-v1','r66-wrist-v2'].includes(motion?.water_wrist_assist);
  if(!link?.connected||!link.device_id||!v1)
   throw Error('请连接 V1 旧板（N8R8）再标定 S2');
  if(capabilities?.ptk_servos&&!capabilities.ptk_servos.includes(WRIST))
@@ -34,7 +34,7 @@ export async function mount(root){
   <h2 id="servo-title">行程整定与手动保持</h2>
   <div id="wrist-range" hidden>
     <strong>PTK 位置计数 · 目标输入 500–2500 μs</strong>
-    <p class="small">抓取固定、新建腕助默认：全展 2500 μs，全收 500 μs。旧任务若未勾选 S2 反向，方向相反。任务不改变舵机 EEPROM 反向位。</p>
+    <p class="small">抓取固定、新建腕助默认：全展 500 μs，全收 2500 μs。任务若勾选 S2 反向，方向相反。任务不改变舵机 EEPROM 反向位。</p>
     <div id="wrist-error" class="bad" role="alert"></div>
   </div>
   <div class="actions"><button id="read">读取当前舵机参数</button><button id="write">写入舵机 EEPROM</button><select id="backups"><option value="">历史备份</option></select><button id="restore">恢复备份</button></div>
@@ -305,7 +305,12 @@ bind(root,'reset',async()=>{await group('reset_fault');
 notify('解除请求已完成');
 });
 bind(root,'power-apply',()=>group('power_mode',{mode:root.querySelector('#power').value}));
-bind(root,'protection-apply',()=>group('current_protection',{enabled:root.querySelector('#protection').checked}));
+const protection=root.querySelector('#protection');
+let lastGuard;
+bind(root,'protection-apply',async()=>{
+  await group('current_protection',{enabled:protection.checked});
+  notify('电流保护设置已提交，请核对主板回读');
+});
 bind(root,'limits-apply',async()=>{const current_limit_a=root.querySelector('#limits').value.split(',').map(Number);
 if(current_limit_a.length!==5||current_limit_a.some(v=>!Number.isFinite(v)||v<=0))throw Error('请输入五个正数阈值');
 await group('configure',{current_limit_a,hold_ms:100});
@@ -322,7 +327,13 @@ bind(root,'identity',async()=>{await api('/gcs/api/servos/identity',{servo:selec
 notify('通道档案已保存');
 });
  const update=s=>{if(!root.isConnected)return;
-root.querySelector('#protect').textContent=s.servo_group?.fault_latched?`保护已锁定：${s.servo_group.reason||'请读取故障原因'}`:`保护状态：${s.servo_group?.reason||'等待主板回读'}`;
+const guard=s.protection||s.servo_group?.protection;
+const enabled=s.link?.connected?guard?.enabled:undefined;
+if(enabled!==lastGuard&&typeof enabled==='boolean')protection.checked=enabled;
+lastGuard=enabled;
+root.querySelector('#protect').textContent=guard?.latched||s.servo_group?.fault_latched?
+  '保护已锁定：'+(guard?.reason||s.servo_group?.reason||'请读取故障原因'):
+  '主板电流保护：'+(enabled===true?'开启':enabled===false?'关闭':'等待主板回读');
 root.querySelector('#sweep-status').textContent=`往复：${s.servo_live?.oscillating?'运行中':'未确认运行'} · 位置 ${s.servo_live?.position??'—'}`;
 };
 const unsub=subscribe(update);

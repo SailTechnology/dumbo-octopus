@@ -1,10 +1,10 @@
 import {waterAmplitude,maneuverTrial} from './water-review.js';
 
 export const schema='dumbo-water-task/v3';
-export const wristAssistId='r66-wrist-v1';
+export const wristAssistId='r66-wrist-v2';
 export const wristAggressionId='r66-wrist-aggression-v1';
 export const wristVariableId='r66-wrist-variable-v1';
-export const wristGraspId='r66-wrist-grasp-v1';
+export const wristGraspId='r66-wrist-grasp-v2';
 export const graspFields={
   grasp_release_cm:['释放深度 / cm',10,100,1,20],
   grasp_close_ms:['合拢时长 / ms',1000,6000,1,2000],
@@ -14,8 +14,8 @@ const graspKeys=['wrist_grasp',...Object.keys(graspFields),'grasp_auto_release']
 const graspTaskKeys=[...graspKeys,'wrist_reverse'];
 
 export function checkGrasp(t){
-  if(t.wrist_grasp!==true||t.wrist_reverse!==true||typeof t.grasp_auto_release!=='boolean')
-    throw Error('抓取和 S2 反向须为 true，自动释放须为布尔值');
+  if(t.wrist_grasp!==true||t.wrist_reverse!==false||typeof t.grasp_auto_release!=='boolean')
+    throw Error('抓取须开启且 S2 反向须关闭，自动释放须为布尔值');
   for(const [k,[name,min,max]] of Object.entries(graspFields)){
     if(!Number.isInteger(t[k])||t[k]<min||t[k]>max)
       throw Error(name+' 须为 '+min+' 至 '+max+' 的整数');
@@ -23,6 +23,7 @@ export function checkGrasp(t){
 }
 
 export const wristFields={
+  wrist_delay_s:['起拍不应期 / s',1,15,1,1],
   wrist_hz:['单拍内频率 / Hz',.2,1.5,.01,1],
   wrist_close_pct:['收拢 / %',10,70,1,20],
   wrist_hold_pct:['停留 / %',0,30,1,9],
@@ -34,7 +35,7 @@ const wristTaskKeys=[...wristKeys,...wristOptions];
 
 export function checkWrist(t){
   if(t.wrist_assist!==true||typeof t.wrist_reverse!=='boolean')
-    throw Error('扑腕任务需完整的六项参数，启用值须为 true，反向须为布尔值');
+    throw Error('扑腕任务需完整的步态参数，启用值须为 true，反向须为布尔值');
   for(const [k,[name,min,max,step]] of Object.entries(wristFields)){
     const n=t[k];
     if(!Number.isFinite(n)||n<min||n>max||(step===1?!Number.isInteger(n):n!==Math.round(100*n)/100))
@@ -70,6 +71,8 @@ export function checkPackage(pkg){
   if(!exact(pkg,['schema','trial_id','wrist','weight_mn','water_task']) || (!legacy&&pkg.schema!==schema) ||
      ![10,11,15,16].includes(pkg.trial_id) || (legacy&&pkg.trial_id===16) || ![1,2].includes(pkg.wrist))throw Error('任务包版本、项目或腕态不正确');
   const coord=pkg.trial_id===16;
+  if(pkg.water_task?.wrist_assist===true&&!Object.hasOwn(pkg.water_task,'wrist_delay_s'))
+    pkg={...pkg,water_task:{...pkg.water_task,wrist_delay_s:1}};
   const t=pkg.water_task;
   const keys=Object.keys(fields).filter(k=>k!=='weight_mn');
   // Only wrist_reverse is shared. A partial grasp must never become an assist task.

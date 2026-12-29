@@ -21,7 +21,7 @@
     "yaw_pct": 100,
     "forward_pct": 0,
     "wrist_grasp": true,
-    "wrist_reverse": true,
+    "wrist_reverse": false,
     "grasp_release_cm": 20,
     "grasp_close_ms": 2000,
     "grasp_travel_cm": 80,

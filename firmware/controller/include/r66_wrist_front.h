@@ -130,6 +130,18 @@ static inline void wrist_front_step(wrist_front_t *a,water_result_t *r,
     r->wrist_pwm_us=wrist_pulse_us(t,a->position);
 }
 
+/* Use the PWM start clock, not placement time or the per-stroke phase. */
+static inline void wrist_assist_update(wrist_front_t *a,water_result_t *r,
+        const motion_snapshot_t *m,uint64_t now,float dt)
+{
+    if(now<m->started_ms || now-m->started_ms<1000u*r->task.wrist_delay_s){
+        r->wrist_phase="delay";
+        r->wrist_pwm_us=wrist_pulse_us(&r->task,0);
+        return;
+    }
+    wrist_front_step(a,r,m,dt);
+}
+
 static inline bool wrist_transient(const wrist_front_t *a,const water_task_t *t)
 {
     if(!t->wrist_variable)return a->stage!=WR_READY;

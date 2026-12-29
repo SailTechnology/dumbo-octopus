@@ -329,7 +329,7 @@ static inline const char *water_advance_core(water_work_t *w,water_result_t *r,m
     if(t->wrist_grasp)return "water_task";
     if(coord || t->maneuver){
         const r66_plant_t *p=r66_plant(view?view->endpoint:w->wrist);
-        if(t->wrist_assist)wrist_front_step(&w->front,r,m,dt);
+        if(t->wrist_assist)wrist_assist_update(&w->front,r,m,now,dt);
         /* Variable pulls can hover at the demand threshold. During prepare
          * S2 has not moved; keep collecting full fin beats until contraction. */
         bool moving=t->wrist_assist?wrist_transient(&w->front,t):view && view->transient;

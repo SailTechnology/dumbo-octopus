@@ -48,6 +48,7 @@ static void report_task(cJSON *parent,const water_task_t *t)
         cJSON_AddNumberToObject(task,"wrist_hold_pct",t->wrist_hold_pct);
         cJSON_AddNumberToObject(task,"wrist_amp_pct",t->wrist_amp_pct);
         cJSON_AddBoolToObject(task,"wrist_reverse",t->wrist_reverse);
+        cJSON_AddNumberToObject(task,"wrist_delay_s",t->wrist_delay_s);
         if(t->wrist_aggression_set)cJSON_AddNumberToObject(task,"wrist_aggression",t->wrist_aggression);
         if(t->wrist_variable)cJSON_AddBoolToObject(task,"wrist_variable",true);
     }else if(t->wrist_grasp){
@@ -161,7 +162,7 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON_AddNumberToObject(o,"water_s2_us",lroundf(s.config.center_us[2]+s.config.trim_us[2]));
     cJSON_AddNumberToObject(o,"water_rest_ms",trial.rest_until_ms>now?trial.rest_until_ms-now:0);
     cJSON_AddBoolToObject(o,"water_battery_ready",group.battery_valid && !group.external_supply_mode &&
-        group.protection.enabled && !group.protection.latched && !single.locked_out);
+        !group.protection.latched && !single.locked_out);
     if(water->id){
         bool controlled=water->network;
         cJSON *v=cJSON_AddObjectToObject(o,"water");

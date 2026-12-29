@@ -566,8 +566,9 @@ static void test_wrist_launch(void)
             .task={.enabled=true,.wait_s=1,.run_s=3,.min_hz=.8f,.start_hz=1,.max_hz=1.5f,
                 .a_deg=45,.b_deg=40,.depth_kp=.68f,.depth_ki=.13f,.depth_kd=.95f,
                 .yaw_kp=.054f,.yaw_kd=.0233f,.yaw_pct=100,.wrist_assist=true,
-                .wrist_hz=1,.wrist_close_pct=20,.wrist_hold_pct=9,.wrist_amp_pct=85,.wrist_reverse=reverse,
+                .wrist_delay_s=variable?15:1,.wrist_hz=1,.wrist_close_pct=20,.wrist_hold_pct=9,.wrist_amp_pct=85,.wrist_reverse=reverse,
                 .wrist_variable=variable}};
+        assert(servo_group_set_current_protection(trip)==ESP_OK);
         assert(servo_water_upload(&plan)==ESP_OK);
         all_stopped();
         assert(servo_water_launch(s_pool_trial.pending.plan_id,plan.revision,plan.session)==ESP_OK);
@@ -576,7 +577,8 @@ static void test_wrist_launch(void)
         assert(s_pool_trial.sequence.reference_m==(float)test_depth.depth_m);
         assert(s_pool_trial.sequence.target_m==.20f && s_motion.depth_target_m==.20f);
         unsigned peak=0;
-        for(unsigned i=1;i<=(variable?1000u:820u);i++){
+        unsigned delay=200u*plan.task.wrist_delay_s;
+        for(unsigned i=1;i<=delay+(variable?1000u:820u);i++){
             fresh(5);test_nav.updated_ms=test_now;
             if(i%20==0)test_depth.sample_time_ms=test_now;
             test_depth.age_ms=(i%20)*5;
@@ -594,7 +596,11 @@ static void test_wrist_launch(void)
             unsigned travel=reverse?2500-s_group.pulse_us[2]:s_group.pulse_us[2]-500;
             assert(travel<=1700);
             if(travel>peak)peak=travel;
-            if(i==255 && !variable)assert(!travel);
+            if(i<delay){
+                assert(!travel && !strcmp(s_pool_trial.water.wrist_phase,"delay"));
+                if(i==150)assert(s_motion.unified.ramp>.9f);
+            }
+            if(i==delay+255 && !variable)assert(!travel);
             if(variable && travel){
                 const water_result_t *r=&s_pool_trial.water;
                 assert(r->wrist_close_ms>200 && r->wrist_close_ms<=400);
@@ -617,6 +623,7 @@ static void test_wrist_launch(void)
         test_depth.age_ms=0;
         assert(parameter_equal(&original,&s_motion.config));
     }
+    assert(servo_group_set_current_protection(true)==ESP_OK);
     puts("PASS V1 S2 fixed and variable, absolute 20 cm, both directions, retained hold, manual stop and current trip");
 }
 
@@ -632,12 +639,12 @@ static void test_grasp_launch(void)
             .revision=s_motion.parameter_revision,.session=s_motion.session_id,
             .task={.enabled=true,.wait_s=1,.run_s=60,.min_hz=.2f,.start_hz=1,.max_hz=1.5f,
                 .a_deg=42,.b_deg=40,.depth_kp=1,.depth_ki=.05f,.depth_kd=3.8f,
-                .yaw_kp=.054f,.yaw_kd=.0233f,.yaw_pct=100,.wrist_grasp=true,.wrist_reverse=true,
+                .yaw_kp=.054f,.yaw_kd=.0233f,.yaw_pct=100,.wrist_grasp=true,.wrist_reverse=false,
                 .grasp_release_cm=20,.grasp_close_ms=2000,.grasp_travel_cm=80}};
         assert(servo_water_upload(&plan)==ESP_OK);
         assert(servo_water_launch(s_pool_trial.pending.plan_id,plan.revision,plan.session)==ESP_OK);
         probe_tick(995);all_stopped();probe_tick(5);
-        assert(s_motion.active && s_group.pulse_us[2]==2500 && s_pool_trial.water.network);
+        assert(s_motion.active && s_group.pulse_us[2]==500 && s_pool_trial.water.network);
         bool down=false,close=false,up=false;
         for(unsigned i=1;i<=2600;i++){
             fresh(5);test_nav.updated_ms=test_now;
@@ -656,13 +663,13 @@ static void test_grasp_launch(void)
             assert(s_motion.active && s_pool_trial.sequence.target_m==s_motion.depth_target_m);
             assert(s_group.pulse_us[2]==s_pool_trial.water.wrist_pwm_us);
             assert(water_fin_pulses_within(42,s_group.pulse_us));
-            down|=s_motion.unified.q[U_A]<-10 && s_motion.unified.target[2]<0 && s_group.pulse_us[2]==2500;
+            down|=s_motion.unified.q[U_A]<-10 && s_motion.unified.target[2]<0 && s_group.pulse_us[2]==500;
             close|=s_group.pulse_us[2]>500 && s_group.pulse_us[2]<2400;
-            up|=s_group.pulse_us[2]==500 && s_motion.unified.wrench[2]>.1f;
+            up|=s_group.pulse_us[2]==2500 && s_motion.unified.wrench[2]>.1f;
         }
         assert(down && close);
         if(!trip){
-            assert(up && s_water_work.grasp.stage==GR_ARRIVED && s_group.pulse_us[2]==500);
+            assert(up && s_water_work.grasp.stage==GR_ARRIVED && s_group.pulse_us[2]==2500);
             assert(fabsf(s_motion.depth_target_m-.20f)<.001f);
             servo_test_stop("manual_stop");all_stopped();
         }

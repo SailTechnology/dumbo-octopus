@@ -10,7 +10,7 @@ static water_result_t task(bool release)
         .plan_id=1,.session=1,.task={.enabled=true,.wait_s=2,.run_s=60,.log_enabled=true,
         .min_hz=.2f,.start_hz=1,.max_hz=1.5f,.a_deg=42,.b_deg=40,.depth_kp=1,
         .depth_ki=.05f,.depth_kd=3.8f,.yaw_kp=.054f,.yaw_kd=.0233f,.yaw_pct=100,
-        .wrist_grasp=true,.wrist_reverse=true,.grasp_close_ms=2000,.grasp_release_cm=20,
+        .wrist_grasp=true,.wrist_reverse=false,.grasp_close_ms=2000,.grasp_release_cm=20,
         .grasp_travel_cm=80,.grasp_auto_release=release}};
 }
 
@@ -24,7 +24,7 @@ static void check_contact(void)
         m.depth_sample_ms=i-i%100;
         m.depth_rejected=i>=3500 && i<3600;
         grasp_step(&g,&r,&m,i,.005f);
-        assert(!g.position && !r.wrist_strokes && r.wrist_pwm_us==2500);
+        assert(!g.position && !r.wrist_strokes && r.wrist_pwm_us==500);
     }
     assert(g.stage==GR_MISSED);
     g=(grasp_work_t){.stage=GR_TOUCH,.sample_ms=2000,.moving_ms=1800,.stable_ms=2000,
@@ -42,7 +42,7 @@ static void check_contact(void)
         m.depth_sample_ms=2400+i*100;
         m.depth_rate_mps=i==10?-.04f:0;
         grasp_step(&g,&r,&m,m.depth_sample_ms,.005f);
-        assert(g.stage==GR_LIFT && r.wrist_pwm_us==500);
+        assert(g.stage==GR_LIFT && r.wrist_pwm_us==2500);
     }
     m.depth_sample_ms+=100;
     grasp_step(&g,&r,&m,m.depth_sample_ms,.005f);
@@ -70,7 +70,7 @@ static void tank(unsigned period,bool release,float floor_m,float load_mn,float 
     m.depth_sample_ms=m.depth_raw_ms=1000;
     const double q[]={1,0,0,0},gyro[]={0,0,0};
     assert(motion_advance(&m,1000,true,q,gyro));
-    m.output_us[2]=2500;
+    m.output_us[2]=500;
     bool touched=false,negative=false,positive=false;
     float hit=0,close=0,secured=0,lift=0,arrived=0;
     for(unsigned i=1;i<=18000;i++){
@@ -95,10 +95,10 @@ static void tank(unsigned period,bool release,float floor_m,float load_mn,float 
             }
         }
         assert(motion_range(m.output_us[2],500,2500) && fabsf(m.output_us[2]-pwm)<=8);
-        if(state==GR_CLOSE)assert(m.output_us[2]<=pwm);
-        if(grasp_searching(&w.grasp) || state==GR_MISSED || state==GR_DONE)assert(m.output_us[2]==2500);
-        if(state==GR_SECURE || state==GR_LIFT || state==GR_ARRIVED)assert(m.output_us[2]==500);
-        if(state==GR_RELEASE)assert(release && m.output_us[2]>=pwm);
+        if(state==GR_CLOSE)assert(m.output_us[2]>=pwm);
+        if(grasp_searching(&w.grasp) || state==GR_MISSED || state==GR_DONE)assert(m.output_us[2]==500);
+        if(state==GR_SECURE || state==GR_LIFT || state==GR_ARRIVED)assert(m.output_us[2]==2500);
+        if(state==GR_RELEASE)assert(release && m.output_us[2]<=pwm);
         pilot9_gait_t gait=pilot9_unpack(m.unified.q);
         assert(fabsf(gait.d)+fabsf(gait.c)+fabsf(gait.a)<=42.0001f && !m.unified.forward_request_n);
         if(state==GR_SEEK && m.ramp==1 && m.unified.target[2]<0 && gait.a<-10 &&

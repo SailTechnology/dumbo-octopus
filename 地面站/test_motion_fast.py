@@ -268,19 +268,19 @@ class FastMotionTests(unittest.TestCase):
         body=dict(self.staged_request(),trial_id=16)
         task=body['water_task']
         task.update(forward_pct=0,wrist_assist=True,wrist_hz=1.0,wrist_close_pct=20,wrist_hold_pct=9,
-                    wrist_amp_pct=85,wrist_reverse=False)
+                    wrist_amp_pct=85,wrist_delay_s=1,wrist_reverse=False)
         task.update(options)
-        self.state['water_wrist_assist']='r66-wrist-v1'
+        self.state['water_wrist_assist']='r66-wrist-v2'
         return self.wrist_plan_fixture(body,'1.7.0-n8r8')
 
     def grasp_fixture(self, **options):
         body=dict(self.staged_request(),trial_id=16)
         task=body['water_task']
         task.update(wait_s=20,run_s=60,min_hz=.2,a_deg=42,depth_kp=1,depth_ki=.05,depth_kd=3.8,forward_pct=0,
-                    wrist_grasp=True,wrist_reverse=True,grasp_release_cm=20,grasp_close_ms=2000,
+                    wrist_grasp=True,wrist_reverse=False,grasp_release_cm=20,grasp_close_ms=2000,
                     grasp_travel_cm=80,grasp_auto_release=False)
         task.update(options)
-        self.state['water_wrist_grasp']='r66-wrist-grasp-v1'
+        self.state['water_wrist_grasp']='r66-wrist-grasp-v2'
         return self.wrist_plan_fixture(body,'1.7.3-n8r8')
 
     def wrist_plan_fixture(self, body, version):
@@ -306,7 +306,7 @@ class FastMotionTests(unittest.TestCase):
             for value in (low-1,high+1,float(low),low+.5,False,None,str(low)):
                 with self.subTest(key=key,value=value),self.assertRaises(ValueError):
                     self.link.command(dict(body,water_task=dict(task,**{key:value})))
-        for patch in (dict(wrist_grasp=False),dict(wrist_grasp=1),dict(wrist_reverse=False),dict(wrist_reverse=1),
+        for patch in (dict(wrist_grasp=False),dict(wrist_grasp=1),dict(wrist_reverse=True),dict(wrist_reverse=1),
                       dict(grasp_auto_release=0),dict(grasp_auto_release=1),dict(grasp_auto_release=None),
                       dict(grasp_auto_release='false'),dict(forward_pct=1),dict(b_deg=39),dict(maneuver=False),
                       dict(maneuver=True),dict(fast_stroke=True,stroke_ratio=1,lift_ratio=1),dict(wrist_assist=False),
@@ -322,7 +322,7 @@ class FastMotionTests(unittest.TestCase):
         body=self.grasp_fixture()
         self.state['depth_sensor_m']=.45
         self.assertNotIn('water_wrist_assist',self.state)
-        self.assertEqual(self.link.trial_readback()['water_wrist_grasp'],'r66-wrist-grasp-v1')
+        self.assertEqual(self.link.trial_readback()['water_wrist_grasp'],'r66-wrist-grasp-v2')
         upload=self.link.command(body,request_epoch=8)
         self.assertEqual(upload['water_plan'],self.next_plan)
         self.assertIs(upload['water_plan']['task']['grasp_auto_release'],False)
@@ -347,7 +347,7 @@ class FastMotionTests(unittest.TestCase):
 
     def test_grasp_requires_own_capability_and_bound_plan(self):
         body=self.grasp_fixture(grasp_auto_release=True)
-        self.state.update(water_wrist_assist='r66-wrist-v1',water_wrist_variable='r66-wrist-variable-v1')
+        self.state.update(water_wrist_assist='r66-wrist-v2',water_wrist_variable='r66-wrist-variable-v1')
         launch=dict(body,action='water_launch',plan_id=9)
         for command in (body,launch):
             self.state.pop('water_controller')
@@ -355,7 +355,7 @@ class FastMotionTests(unittest.TestCase):
             self.state['water_controller']=PILOT9
             capability=self.state.pop('water_wrist_grasp')
             with self.assertRaisesRegex(RuntimeError,'抓取'):self.link.command(command)
-            self.state['water_wrist_grasp']='r66-wrist-v1'
+            self.state['water_wrist_grasp']='r66-wrist-v2'
             with self.assertRaisesRegex(RuntimeError,'抓取'):self.link.command(command)
             self.state['water_wrist_grasp']=capability
             self.app.board['version']='1.7.3-s3-tiny'
@@ -376,7 +376,7 @@ class FastMotionTests(unittest.TestCase):
     def test_grasp_exact_readbacks_and_no_retry(self):
         body=self.grasp_fixture(grasp_auto_release=True)
         good=self.next_plan
-        for patch in (dict(wrist_grasp=1),dict(wrist_reverse=False),dict(grasp_release_cm=20.0),
+        for patch in (dict(wrist_grasp=1),dict(wrist_reverse=True),dict(grasp_release_cm=20.0),
                       dict(grasp_close_ms=2000.0001),dict(grasp_travel_cm=81),dict(grasp_auto_release=1),
                       dict(maneuver=False),dict(wrist_assist=False),dict(b_deg=39.99999),dict(forward_pct=False)):
             self.next_plan=dict(good,task=dict(good['task'],**patch))
@@ -395,6 +395,15 @@ class FastMotionTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):self.link.command(launch)
         self.assertEqual([p['action'] for _,p in self.calls if p],['water_launch'])
 
+    def test_wrist_delay_without_current_guard(self):
+        body=self.wrist_fixture(wrist_delay_s=15)
+        self.state.update(protection_enabled=False,protection_latched=False)
+        self.link.command(body)
+        self.assertEqual(self.state['water_plan']['task']['wrist_delay_s'],15)
+        self.state.update(protection_latched=True)
+        with self.assertRaisesRegex(RuntimeError,'保护锁定'):
+            self.link.command(dict(body,action='water_launch',plan_id=9))
+
     def test_wrist_fields_are_exact_staged_and_exclusive(self):
         body=self.wrist_fixture()
         task=body['water_task']
@@ -403,6 +412,7 @@ class FastMotionTests(unittest.TestCase):
                 self.link.command(dict(body,water_task={k:v for k,v in task.items() if k!=key}))
             with self.assertRaises(ValueError):self.link.command(dict(action='start',config=defaults(),**{key:task[key]}))
         for patch in (dict(wrist_assist=False),dict(wrist_assist=1),dict(wrist_reverse=0),dict(wrist_reverse='false'),
+                      dict(wrist_delay_s=0),dict(wrist_delay_s=16),dict(wrist_delay_s=True),dict(wrist_delay_s=1.5),
                       dict(wrist_close_pct=9),dict(wrist_close_pct=71),dict(wrist_close_pct=20.5),
                       dict(wrist_hold_pct=-1),dict(wrist_hold_pct=31),dict(wrist_hold_pct=True),
                       dict(wrist_close_pct=70,wrist_hold_pct=21),dict(wrist_amp_pct=0),dict(wrist_amp_pct=101),
@@ -537,7 +547,7 @@ class FastMotionTests(unittest.TestCase):
         self.assertEqual(upload['water_plan'],self.next_plan)
         self.assertNotIn('wrist_variable',upload['water_plan']['task'])
         data=self.link.trial_readback()
-        self.assertEqual(data['water_wrist_assist'],'r66-wrist-v1')
+        self.assertEqual(data['water_wrist_assist'],'r66-wrist-v2')
         self.assertEqual(data['water_plan'],self.next_plan)
         launch=dict(body,action='water_launch',plan_id=9,water_task=dict(body['water_task'],
                     yaw_kd=data['water_plan']['task']['yaw_kd']))

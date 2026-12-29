@@ -12,7 +12,7 @@ static water_result_t settings(void)
         .plan_id=1,.session=1,.task={.enabled=true,.wait_s=2,.run_s=60,
         .min_hz=.8f,.start_hz=1,.max_hz=1.5f,.a_deg=42,.b_deg=40,.depth_kp=1.0f,
         .depth_ki=.05f,.depth_kd=3.8f,.yaw_kp=.054f,.yaw_kd=.0233f,.yaw_pct=100,
-        .wrist_assist=true,.wrist_hz=1,.wrist_close_pct=20,.wrist_hold_pct=9,.wrist_amp_pct=85}};
+        .wrist_assist=true,.wrist_delay_s=1,.wrist_hz=1,.wrist_close_pct=20,.wrist_hold_pct=9,.wrist_amp_pct=85}};
 }
 
 typedef struct {

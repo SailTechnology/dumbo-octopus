@@ -40,6 +40,7 @@ static bool has_wrist_options(const cJSON *o)
     return cJSON_GetObjectItemCaseSensitive(o,"wrist_assist") || cJSON_GetObjectItemCaseSensitive(o,"wrist_hz") ||
            cJSON_GetObjectItemCaseSensitive(o,"wrist_close_pct") || cJSON_GetObjectItemCaseSensitive(o,"wrist_hold_pct") ||
            cJSON_GetObjectItemCaseSensitive(o,"wrist_amp_pct") || cJSON_GetObjectItemCaseSensitive(o,"wrist_reverse") ||
+           cJSON_GetObjectItemCaseSensitive(o,"wrist_delay_s") ||
            cJSON_GetObjectItemCaseSensitive(o,"wrist_aggression") || cJSON_GetObjectItemCaseSensitive(o,"wrist_variable") ||
            cJSON_GetObjectItemCaseSensitive(o,"wrist_grasp") || cJSON_GetObjectItemCaseSensitive(o,"grasp_auto_release") ||
            cJSON_GetObjectItemCaseSensitive(o,"grasp_release_cm") || cJSON_GetObjectItemCaseSensitive(o,"grasp_close_ms") ||
@@ -91,7 +92,10 @@ static bool decode_water_task(const cJSON *o,water_task_t *t,bool upload)
             expected+=2;
         }
         if(assist){
-            uint32_t close,hold,amp;
+            uint32_t close,hold,amp,delay;
+            if(!integer(o,"wrist_delay_s",&delay,15) || !delay)return false;
+            t->wrist_delay_s=(uint8_t)delay;
+            ++expected;
             if(!real(o,"wrist_hz",&v) || v!=water_wrist_hz_rounded(v) ||
                !integer(o,"wrist_close_pct",&close,UINT32_MAX) ||
                !integer(o,"wrist_hold_pct",&hold,UINT32_MAX) ||

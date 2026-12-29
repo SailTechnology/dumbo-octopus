@@ -48,7 +48,7 @@ export function mountTopbar(host, navigate) {
     const link = store.state?.link || {};
     const input = host.querySelector('#board-url');
     if (!input.value && link.url) input.value = link.url;
-    dialog.showModal();
+    dialog.show();
   };
   host.addEventListener('keydown',e=>{if(e.key==='Escape'&&dialog.open)dialog.close();});
   host.querySelector('#close').onclick = () => dialog.close();

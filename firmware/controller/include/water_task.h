@@ -6,10 +6,10 @@
 #define WATER_CONTROLLER_ID "r66-pilot9-adaptive-v1"
 #define WATER_MANEUVER_ID "r66-maneuver-v1"
 #define WATER_FAST_ID "r66-fast-v1"
-#define WATER_WRIST_ASSIST_ID "r66-wrist-v1"
+#define WATER_WRIST_ASSIST_ID "r66-wrist-v2"
 #define WATER_WRIST_AGGRESSION_ID "r66-wrist-aggression-v1"
 #define WATER_WRIST_VARIABLE_ID "r66-wrist-variable-v1"
-#define WATER_WRIST_GRASP_ID "r66-wrist-grasp-v1"
+#define WATER_WRIST_GRASP_ID "r66-wrist-grasp-v2"
 
 /* One immutable RAM snapshot per run. Angles are requested half-strokes,
  * before differential yaw. Hard geometric and electrical limits stay local. */
@@ -32,9 +32,9 @@ typedef struct {
     bool wrist_variable; /* Wrist assist only; lock duration and amplitude per stroke. */
     bool wrist_grasp;
     float stroke_ratio, lift_ratio;
-    bool wrist_assist, wrist_reverse; /* S2: true = 2500 us open, 500 us closed; false swaps them. */
+    bool wrist_assist, wrist_reverse; /* S2: 500 us open, 2500 us closed. Reverse is opt-in for assist only. */
     bool wrist_aggression_set;
-    uint8_t wrist_aggression;
+    uint8_t wrist_aggression, wrist_delay_s;
     float wrist_hz, wrist_close_pct, wrist_hold_pct, wrist_amp_pct;
     bool grasp_auto_release;
     unsigned grasp_release_cm, grasp_close_ms, grasp_travel_cm;
@@ -70,9 +70,10 @@ static inline bool water_task_valid(const water_task_t *t)
 #define CHECK_TASK_FIELD(k,lo,hi) if(!isfinite(t->k) || t->k<(lo) || t->k>(hi))return false;
     WATER_TASK_FIELDS(CHECK_TASK_FIELD)
 #undef CHECK_TASK_FIELD
+    if(t->wrist_assist?(t->wrist_delay_s<1 || t->wrist_delay_s>15):t->wrist_delay_s!=0)return false;
     if(t->wrist_aggression_set?(!t->wrist_assist || t->wrist_aggression>100):t->wrist_aggression!=0)return false;
     if(t->wrist_grasp){
-        if(t->wrist_assist || !t->wrist_reverse || t->maneuver || t->fast_stroke ||
+        if(t->wrist_assist || t->wrist_reverse || t->maneuver || t->fast_stroke ||
            t->forward_pct!=0 || t->b_deg!=40 ||
            t->grasp_release_cm<10 || t->grasp_release_cm>100 ||
            t->grasp_close_ms<1000 || t->grasp_close_ms>6000 ||

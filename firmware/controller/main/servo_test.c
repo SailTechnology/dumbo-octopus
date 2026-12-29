@@ -734,7 +734,8 @@ static const char *water_capture_locked(const power_snapshot_t *power,const navi
     if(s_gpio8_claimed)return "servo_uart_busy";
     if(!s_state.ready || s_state.enabled || s_state.locked_out || s_ota_locked ||
        s_motion.active || s_program.active || s_group.test_active || s_group.external_supply_mode ||
-       !s_group.battery_valid || !s_group.protection.enabled || s_group.protection.latched ||
+       !s_group.battery_valid || (!water_trial(s_pool_trial.water.id) && !s_group.protection.enabled) ||
+       s_group.protection.latched ||
        s_state.pwm_frequency_hz!=200 || fin_bench_live() || fin_bench_replay_enabled_locked())
         return "water_output_busy";
     float mount[3],rpy[3],rate[3];
@@ -884,8 +885,8 @@ static esp_err_t water_start_checked(unsigned id,unsigned wrist,unsigned weight_
     if(s_state.enabled || !s_state.ready || s_state.locked_out || s_gpio8_claimed || s_ota_locked ||
        s_motion.active || s_program.active || s_group.test_active || yaw_experiment_locked() ||
        fin_bench_live() || fin_bench_replay_enabled_locked() ||
-       (!water_trial(id) && now<s_identification_ready_ms) ||
-       !s_group.protection.enabled || s_group.protection.latched || s_group.external_supply_mode ||
+       (!water_trial(id) && (now<s_identification_ready_ms || !s_group.protection.enabled)) ||
+       s_group.protection.latched || s_group.external_supply_mode ||
        !s_group.battery_valid || s_state.pwm_frequency_hz!=200 ||
        seq->state==POOL_TRIAL_WAIT_PLACEMENT || seq->state==POOL_TRIAL_RUNNING ||
        seq->state==POOL_TRIAL_CENTERING)goto done;
@@ -1106,7 +1107,8 @@ static void servo_task(void *argument)
             pool_trial_fail(&s_pool_trial.sequence,"water_clearance");
             stop_locked("water_clearance");
         }
-        if((s_yaw_probe_owner || s_water_owner) && (!s_group.protection.enabled ||
+        const bool current_required=!(s_water_owner && water_trial(s_pool_trial.water.id));
+        if((s_yaw_probe_owner || s_water_owner) && ((current_required && !s_group.protection.enabled) ||
            !(s_group.external_supply_mode?s_group.supply_valid:s_group.battery_valid))){
             if(s_yaw_probe_owner)yaw_probe_abort(&s_pool_trial.yaw_probe,YP_SENSOR);
             pool_trial_fail(&s_pool_trial.sequence,"yaw_probe_power");
@@ -1180,7 +1182,7 @@ static void servo_task(void *argument)
                ((!hold && !water_pressure_ready(&trial_depth,ordinary)) ||
                trial_depth.config.rate_hz!=s_pool_trial.water_pressure_hz))
                 pool_trial_fail(&s_pool_trial.sequence,"water_pressure");
-            if(yaw_experiment_locked() && !s_group.protection.enabled)
+            if(yaw_experiment_locked() && current_required && !s_group.protection.enabled)
                 pool_trial_fail(&s_pool_trial.sequence,"yaw_check_guard");
             if(s_pool_trial.sequence.state==POOL_TRIAL_RUNNING && !motion_imu_fresh(&nav,now))
                 pool_trial_fail(&s_pool_trial.sequence,"imu_invalid");

@@ -6,6 +6,7 @@ import {readWaterLog,forwardTrial} from './web/water-review.js';
 const cases={
   PILOT16F:{trial:16,wrist:2,forward:80},
   GRASP16:{trial:16,wrist:2,forward:0},
+  LEGACY_GRASP16:{trial:16,wrist:2,forward:0},
   WRIST16:{trial:16,wrist:2,forward:0},
   VARIABLE16:{trial:16,wrist:2,forward:0},
   MNV15:  {trial:15,wrist:2,forward:100},
@@ -43,28 +44,29 @@ function checkReview(name,input){
     console.log('PASS',name,run.frames,'network maneuver frames');
     return;
   }
-  if(name==='GRASP16'){
+  if(name==='GRASP16'||name==='LEGACY_GRASP16'){
+    const reverse=name==='LEGACY_GRASP16',open=reverse?2500:500,shut=3000-open;
     const t=run.task,{samples}=sessions.get(run.session);
     assert.equal(t.network.controller,'r66-pilot9-adaptive-v1');
     assert.equal(t.network.model,'sq35-nine-v1');
     assert.equal(t.min_hz,.2);
     assert.equal(t.wrist_grasp,true);
-    assert.equal(t.wrist_reverse,true);
+    assert.equal(t.wrist_reverse,reverse);
     assert.equal(t.wrist_assist,undefined);
     assert.equal(t.maneuver,undefined);
     assert.deepEqual([t.grasp_release_cm,t.grasp_close_ms,t.grasp_travel_cm,t.grasp_auto_release],[20,2000,80,false]);
     assert.equal(run.manual_stop,true);
     assert.deepEqual(run.wrist_range_us,[500,2500]);
     const rows=samples.filter(r=>r.control_ticks>0);
-    const closed=rows.findIndex(r=>r.pwm_us[2]===500);
+    const closed=rows.findIndex(r=>r.pwm_us[2]===shut);
     assert.ok(closed>0&&closed<rows.length-1);
-    assert.equal(rows[0].pwm_us[2],2500);
-    assert.ok(rows.slice(0,closed).some(r=>r.pwm_us[2]<2500),'missing slow close');
-    assert.ok(rows.slice(closed).every(r=>r.pwm_us[2]===500),'unexpected release');
+    assert.equal(rows[0].pwm_us[2],open);
+    assert.ok(rows.slice(0,closed).some(r=>r.pwm_us[2]>500&&r.pwm_us[2]<2500),'missing slow close');
+    assert.ok(rows.slice(closed).every(r=>r.pwm_us[2]===shut),'unexpected release');
     assert.ok(rows.slice(0,closed).some(r=>r.gait_parameters[8]<0),'missing signed downstroke');
     assert.ok(rows[0].depth_target_m[0]>.2);
     assert.ok(Math.abs(rows.at(-1).depth_target_m[0]-.2)<.0001);
-    for(const tag of ['water_network','water_grasp','reverse=1','auto=0']){
+    for(const tag of ['water_network','water_grasp',`reverse=${Number(reverse)}`,'auto=0']){
       assert.ok(readWaterLog(input.replace(tag,'missing')).report.runs[0].error,tag);
     }
     console.log('PASS',name,run.frames,'network grasp frames');
@@ -73,6 +75,7 @@ function checkReview(name,input){
   if(name==='WRIST16'||name==='VARIABLE16'){
     assert.equal(run.task.wrist_assist,true);
     assert.equal(run.task.wrist_hz,1);
+    assert.equal(run.task.wrist_delay_s,name==='VARIABLE16'?3:1);
     assert.equal(run.task.wrist_aggression,75);
     assert.equal(run.task.wrist_variable,name==='VARIABLE16');
     if(run.task.wrist_variable){

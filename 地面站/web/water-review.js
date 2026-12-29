@@ -150,6 +150,7 @@ function taskSettings(run,envelope,trial,wrist,version){
   if(run.events.some(e=>e.action==='water_wrist')){
     const w=event(run,'water_wrist');
     const hz=Number(w.hz),close=Number(w.close),hold=Number(w.hold),amp=Number(w.amp);
+    if(w.delay_s!==undefined)check(/^(?:[1-9]|1[0-5])$/.test(w.delay_s),'起拍不应期不符');
     const level=w.aggression??'50';
     check(['0','1'].includes(w.variable??'0'),'无级收腕标记不符');
     check(/^(?:100|[1-9]?[0-9])$/.test(level),'腕部介入激进度不符');
@@ -157,17 +158,17 @@ function taskSettings(run,envelope,trial,wrist,version){
       w.session===String(run.id)&&inRange(hz,.2,1.5)&&[close,hold,amp].every(Number.isInteger)&&
       inRange(close,10,70)&&inRange(hold,0,30)&&close+hold<=90&&inRange(amp,1,100)&&
       ['0','1'].includes(w.reverse),'腕部步态、会话或定深目标不符');
-    wristTask={wrist_assist:true,wrist_hz:hz,wrist_close_pct:close,wrist_hold_pct:hold,
+    wristTask={wrist_assist:true,...(w.delay_s?{wrist_delay_s:Number(w.delay_s)}:{}),wrist_hz:hz,wrist_close_pct:close,wrist_hold_pct:hold,
       wrist_amp_pct:amp,wrist_reverse:w.reverse==='1',wrist_aggression:Number(level),wrist_variable:w.variable==='1'};
   }
   if(run.events.some(e=>e.action==='water_grasp')){
     const g=event(run,'water_grasp');
     const integer=(s,lo,hi)=>/^[1-9]\d*$/.test(s)&&inRange(Number(s),lo,hi);
     check(network&&coord&&wrist===2&&forward_pct===0&&b_deg===40&&!wristTask&&!maneuver&&
-      Object.keys(g).length===6&&g.session===String(run.id)&&g.reverse==='1'&&['0','1'].includes(g.auto)&&
+      Object.keys(g).length===6&&g.session===String(run.id)&&['0','1'].includes(g.reverse)&&['0','1'].includes(g.auto)&&
       integer(g.release_cm,10,100)&&integer(g.close_ms,1000,6000)&&integer(g.travel_cm,10,200),
       '抓取任务、腕向、会话或参数不符');
-    wristTask={wrist_grasp:true,wrist_reverse:true,grasp_release_cm:Number(g.release_cm),
+    wristTask={wrist_grasp:true,wrist_reverse:g.reverse==='1',grasp_release_cm:Number(g.release_cm),
       grasp_close_ms:Number(g.close_ms),grasp_travel_cm:Number(g.travel_cm),grasp_auto_release:g.auto==='1'};
   }
   check(Number.isInteger(wait_ms)&&inRange(wait_ms,1000,60000)&&Number.isInteger(run_s)&&inRange(run_s,3,120)&&
@@ -887,8 +888,8 @@ export function verdict(run){
   if(run.log_enabled===false)return '运动日志关闭 · 仅有事件记录';
   if(run.error)return run.error+(run.stop_reason&&run.stop_reason!=='motion_complete'?' · '+run.stop_reason:'');
   if(run.grasp){
-    const s2=run.grasp.last_s2_us;
-    return '抓取演示 · 末帧'+(s2===500?'闭合':s2===2500?'展开':'中间位置')+'指令 · 不能确认接触或抓牢';
+    const s2=run.grasp.last_s2_us,open=run.task.wrist_reverse?2500:500;
+    return '抓取演示 · 末帧'+(s2===3000-open?'闭合':s2===open?'展开':'中间位置')+'指令 · 不能确认接触或抓牢';
   }
   const p=run.probe,e=run.evidence;
   if(run.trial===14){

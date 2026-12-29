@@ -24,8 +24,8 @@ const releaseMode=t=>t.grasp_auto_release===true?'到位稳定 1 s 后慢展释�
 const boardTaskName=w=>w.task?.wrist_grasp===true?
   `#16 抓取演示 · 主动双鳍下推 · 最多下沉 ${w.task.grasp_travel_cm} cm · 合拢 ${w.task.grasp_close_ms} ms · 水面下 ${w.task.grasp_release_cm} cm · ${releaseMode(w.task)}`:
   w.task?.wrist_assist===true?
-  `#16 池底起浮 · 水面下 0.20 m · ${w.task.wrist_variable===true?'无级收腕 · 最快单拍':'固定收腕 · 扑腕单拍'} ${number(w.task.wrist_hz)} Hz · 幅度上限 ${w.task.wrist_amp_pct}% · 介入激进度 ${w.task.wrist_aggression??50}`+
-  (w.task.wrist_reverse===false?' · 注意：旧方向，500 µs 展开':''):
+  `#16 池底起浮 · 水面下 0.20 m · ${w.task.wrist_variable===true?'无级收腕 · 最快单拍':'固定收腕 · 扑腕单拍'} ${number(w.task.wrist_hz)} Hz · 起拍不应期 ${w.task.wrist_delay_s??0} s · 幅度上限 ${w.task.wrist_amp_pct}% · 介入激进度 ${w.task.wrist_aggression??50}`+
+  (w.task.wrist_reverse===true?' · 注意：S2 反向，2500 µs 展开':''):
   taskName(w.id,w.task?.forward_pct)+
   (w.task?.maneuver===true?' · 机动优先（试验）':'')+(w.task?.fast_stroke===true?
     ' · 快拍慢回（试验） · 相位最高 '+ratioText(w.task.stroke_ratio)+' · 上浮双程 '+ratioText(w.task.lift_ratio):'');
@@ -54,7 +54,7 @@ const hasStroke=p=>Number.isInteger(p?.wrist_close_ms)&&p.wrist_close_ms>=0&&
   Number.isInteger(p.wrist_cycle_ms)&&p.wrist_cycle_ms>=p.wrist_close_ms&&
   Number.isFinite(p.wrist_stroke_pct)&&p.wrist_stroke_pct>=0&&p.wrist_stroke_pct<=100;
 const wristDefaults={run_s:60,a_deg:42,depth_kp:1,depth_ki:.05,depth_kd:3.8};
-const phases={ready:'就绪',prepare:'准备',close:'收拢',hold:'停留',open:'复展',recover:'恢复'};
+const phases={delay:'起拍不应期',ready:'就绪',prepare:'准备',close:'收拢',hold:'停留',open:'复展',recover:'恢复'};
 const graspPhases={seek:'展腕下沉',touch:'疑似接触',grasp:'缓慢合拢',secure:'闭合保持',lift:'抓持上浮',
   arrived:'到位保持',release:'慢展释放',done:'已发释放指令并定深',missed:'未接触或过浅，展腕返回或保持'};
 const timingLabels={close:'收拢',hold:'停留',open:'复展'};
@@ -108,7 +108,7 @@ export function mount(root){
       <div id="grasp-settings" hidden>
         <div class="trial-actions">
           <small id="grasp-status" role="status"></small>
-          <span id="grasp-direction">S2 固定：全展 2500 µs · 全收 500 µs</span>
+          <span id="grasp-direction">S2 固定：全展 500 µs · 全收 2500 µs</span>
         </div>
         <div>在目标正上方入水，展腕后主动双鳍下推。释放位置仅按深度控制，无水平导航。</div>
         <div class="trial-inputs">${Object.keys(graspFields).map(k=>inputs[k]).join('')}</div>
@@ -145,7 +145,7 @@ export function mount(root){
           <label class="trial-log"><input type="checkbox" id="wrist_reverse" autocomplete="off" aria-describedby="wrist-direction wrist-direction-warning">S2 反向</label>
           <span id="wrist-direction"></span>
         </div>
-        <div id="wrist-direction-warning" class="bad" role="alert" hidden>注意：当前为旧方向，与 2500 µs 全展、500 µs 全收相反。请核对实际安装。</div>
+        <div id="wrist-direction-warning" class="bad" role="alert" hidden>注意：已勾选 S2 反向，2500 µs 全展、500 µs 全收。请核对实际安装。</div>
         <div id="wrist-preview">
           <small id="wrist-cycle" hidden></small>
           <table class="wrist-timing" aria-label="幅度上限时的单拍 PWM 指令">
@@ -235,7 +235,7 @@ export function mount(root){
   };
   const key=()=>`r66.task.v3.${kind}.${wrist}${grasp.checked?'.grasp':assist.checked?'.wrist':''}`;
   const values=(defs=fields)=>Object.fromEntries(Object.keys(defs).map(k=>[k,el(k).valueAsNumber]));
-  const graspValues=()=>({wrist_grasp:true,wrist_reverse:true,grasp_auto_release:autoRelease.checked,...values(graspFields)});
+  const graspValues=()=>({wrist_grasp:true,wrist_reverse:false,grasp_auto_release:autoRelease.checked,...values(graspFields)});
   const wristValues=()=>({wrist_assist:true,wrist_reverse:reverse.checked,
     ...(variable.checked?{wrist_variable:true}:{}),
     ...(aggression.valueAsNumber===50?{}:{wrist_aggression:aggression.valueAsNumber}),
@@ -288,7 +288,7 @@ export function mount(root){
     const valid=['weight_mn','depth_kp','max_hz'].every(k=>el(k).validity.valid);
     el('wrist-depth-line').textContent='初始静止偏深参考线 '+(valid&&Number.isFinite(cm)?cm.toFixed(2)+' cm':'--');
     el('wrist-direction').textContent=`展开 ${open} · 收拢 ${close} µs`;
-    el('wrist-direction-warning').hidden=t.wrist_reverse;
+    el('wrist-direction-warning').hidden=!t.wrist_reverse;
     try{checkWrist(t);}
     catch(e){
       el('wrist-error').textContent=e.message;
@@ -377,7 +377,7 @@ export function mount(root){
     for(const [k,def] of Object.entries(fields))el(k).value=Number.isFinite(saved?.[k])?saved[k]:base[k]??def[4];
     if(aided)forward.value=0;
     variable.checked=assist.checked&&saved?.wrist_variable===true;
-    reverse.checked=grasp.checked||(assist.checked&&saved?.wrist_reverse!==false);
+    reverse.checked=assist.checked&&pkg?.water_task.wrist_reverse===true;
     // Reopening a local draft never arms a release. Only an explicit package can preselect it.
     autoRelease.checked=grasp.checked&&pkg?.water_task.grasp_auto_release===true;
     if(grasp.checked){
@@ -541,7 +541,7 @@ export function mount(root){
     const blocked=busy||!available(m);
     const controllerOK=live&&controllerCapable(last,m);
     el('trial-controller').textContent=!live?'控制器：'+controllerName+'（离线草稿）':
-      controllerOK?'控制器：'+controllerName:controllerWarning;
+      controllerOK?'控制器：'+controllerName+((s.protection?.enabled??last?.protection_enabled)===false?' · 电流保护关闭':''):controllerWarning;
     el('trial-controller').classList.toggle('bad',live&&!controllerOK);
     const ready=live&&maneuverReady(last,m);
     maneuver.disabled=wristMode()||!maneuverTrial(kind)||(live&&!ready&&!maneuver.checked);
@@ -575,7 +575,7 @@ export function mount(root){
       (variableReady?'主板支持无级收腕':'主板仅确认固定收腕')+(aggressionCapable(last)?' · 激进度可调':' · 仅支持标准档 50');
     el('wrist-status').classList.toggle('bad',live&&!assistedReady);
     const graspReady=controllerOK&&wristReady(last,m,{wrist_grasp:true});
-    el('grasp-status').textContent=!live?'离线草稿 · 需 1.7.3-n8r8':
+    el('grasp-status').textContent=!live?'离线草稿 · 需 1.7.4-n8r8':
       !controllerOK?'未确认网络控制器 · 不可上传':
       graspReady?'主板支持抓取':'未确认主板抓取能力或任务上下文 · 不可上传';
     el('grasp-status').classList.toggle('bad',live&&!graspReady);

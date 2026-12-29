@@ -136,7 +136,7 @@ static inline bool pilot9_step(water_work_t *w,water_result_t *r,motion_snapshot
     bool transient=false;
     float wrist=r->wrist==WATER_OPEN?1:-1;
     if(t->wrist_assist){
-        wrist_front_step(&w->front,r,m,dt);
+        wrist_assist_update(&w->front,r,m,now,dt);
         transient=wrist_transient(&w->front,t);
         wrist=1-2*w->front.position;
     }else if(t->wrist_grasp){

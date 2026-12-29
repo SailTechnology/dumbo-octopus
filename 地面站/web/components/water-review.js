@@ -47,9 +47,9 @@ export function mountWaterReview(section,names){
     const r=run;
     const metrics=get('metrics');
     metrics.replaceChildren();
-    const reversed=r?.task?.wrist_assist&&r.task.wrist_reverse===false;
+    const reversed=(r?.task?.wrist_assist||r?.task?.wrist_grasp)&&r.task.wrist_reverse===true;
     const status=r?verdict(r):'';
-    display(get('status'),status+(reversed?' · 注意：本轮为旧腕向，500 µs 展、2500 µs 收':''));
+    display(get('status'),status+(reversed?' · 注意：本轮为反向，2500 µs 展、500 µs 收':''));
     get('status').classList.toggle('review-alert',!!r&&(!!r.error||reversed||/超标|冲突|未持续|后退|不足|贴限|余量小|仍在/.test(status)));
     if(!r)return;
     function metric(name,value){
@@ -100,6 +100,7 @@ export function mountWaterReview(section,names){
         metric('腕部介入激进度',String(p.wrist_aggression));
         metric((p.wrist_variable?'基准':'')+'收 / 停 / 展占比',[p.wrist_close_pct,p.wrist_hold_pct,100-p.wrist_close_pct-p.wrist_hold_pct].join(' / ')+' %');
       }
+      if(p.wrist_assist&&p.wrist_delay_s)metric('起拍不应期',p.wrist_delay_s+' s');
       if(p.wrist_assist||p.wrist_grasp)metric('S2 展 / 收',p.wrist_reverse?'2500 / 500 µs':'500 / 2500 µs');
       if(r.wrist_range_us)metric('S2 指令',r.wrist_range_us.join(' 至 ')+' µs');
     }

@@ -26,6 +26,7 @@
     "wrist_close_pct": 20,
     "wrist_hold_pct": 9,
     "wrist_amp_pct": 85,
-    "wrist_reverse": true
+    "wrist_delay_s": 1,
+    "wrist_reverse": false
   }
 }

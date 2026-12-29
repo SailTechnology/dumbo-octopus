@@ -12,7 +12,7 @@ RECOVERY_NAMES=('yaw_recovery_enabled','yaw_recovery_state','yaw_lost','yaw_loss
 RECHECK_NAMES=('yaw_recheck_state','yaw_recheck_step','yaw_recheck_reason',
                'yaw_recheck_ratio','yaw_recheck_drive_dps')
 GRASP_PHASES=('seek','touch','grasp','secure','lift','arrived','release','done','missed')
-WRIST_PHASES=('ready','prepare','close','hold','open','recover')+GRASP_PHASES
+WRIST_PHASES=('delay','ready','prepare','close','hold','open','recover')+GRASP_PHASES
 
 
 def normalize_compact1(data):
