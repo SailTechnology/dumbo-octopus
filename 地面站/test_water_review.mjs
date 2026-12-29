@@ -254,15 +254,29 @@ test('GRASP16 tracks changing targets and closed S2 commands, not measured conta
   assert.ok(Number.isFinite(run.depth_trace.last_second_error_cm));
   assert.match(verdict(run),/闭合指令.*不能确认/);
   assert.throws(()=>noteEvidence(run,rows,{video:'clip',contact_free:true}),/抓取/);
-  const output=execFileSync(process.execPath,['test_water_maneuver_pipeline.mjs','--board-pages','LEGACY_GRASP16'],
+  const output=execFileSync(process.execPath,['test_water_maneuver_pipeline.mjs','--board-pages','GRASP16'],
     {cwd:new URL('.',import.meta.url),input:jsonl(),encoding:'utf8'});
-  assert.match(output,/PASS LEGACY_GRASP16/);
+  assert.match(output,/PASS GRASP16/);
   for(const us of [499,2501,1500.5,null]){
     rows[1].pwm_us[2]=us;assert.match(read().error,/S2/);
   }
   rows[1].pwm_us[2]=2500;
   rows[5].gait_parameters[8]=35;assert.match(read().error,/包络/);rows[5].gait_parameters[8]=-22;
   rows[9].depth_error_m=[0];assert.match(read().error,/深差/);rows[9].depth_error_m=[rows[9].depth_m[0]-1.1];
+  g.detail=graspDetail.replace('reverse=1','reverse=0');
+  for(const r of rows)r.pwm_us[2]=3000-r.pwm_us[2];
+  assert.equal(read().task.wrist_reverse,false);
+  assert.match(verdict(read()),/闭合指令/);
+  const detail='session=1 min_cm=3 recent_ms=1500 down_mm_s=12 stop_mm_s=6 dwell_ms=800 band_mm=5 drift_mm=3 break_mm_s=20 margin_cm=3';
+  const contact=add('water_contact',detail);
+  assert.equal(read().task.grasp_dwell_ms,800);
+  assert.equal(read().task.grasp_break_mm_s,20);
+  assert.match(execFileSync(process.execPath,['test_water_maneuver_pipeline.mjs','--board-pages','GRASP16'],
+    {cwd:new URL('.',import.meta.url),input:jsonl(),encoding:'utf8'}),/PASS GRASP16/);
+  contact.detail=detail.replace('dwell_ms=800','dwell_ms=0');
+  assert.match(read().error,/接触判定/);
+  contact.detail=detail;
+  for(const r of rows)r.pwm_us[2]=3000-r.pwm_us[2];
   g.detail=graspDetail.replace('auto=0','auto=1');
   assert.equal(read().task.grasp_auto_release,true);
   for(const [from,to] of [['auto=0',''],['auto=0','auto=2'],['reverse=1','reverse=2'],['cm=20','cm=9'],

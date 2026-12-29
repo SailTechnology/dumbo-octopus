@@ -122,11 +122,11 @@ def load(path, session, trial, contract):
         n = samples[i+1]['control_ticks'] - s['control_ticks'] if i+1 < len(samples) else 1
         s['ms'] = 5 * (s['control_ticks'] - samples[0]['control_ticks'])
         skew = s['uptime_ms'] - samples[0]['uptime_ms'] - s['ms']
-        # Enabled, active, IMU fresh, protection enabled/not latched and depth valid.
+        # Enabled, active, IMU fresh, no latched fault and depth valid.
         # Bits 3 (saturation) and 7 (rejected conversion) are observations, not failures.
         if (s['water_id'] != trial or s['water_wrist'] != int(e['wrist']) or s['controller_id'] != 3 or
                 s['seq'] != samples[0]['seq'] + i or s['revision'] != samples[0]['revision'] or
-                s['flags'] & 0x77 != 0x67 or s['missed_deadlines'] or not 1 <= n <= 30 or abs(skew) > 5):
+                s['flags'] & 0x57 != 0x47 or s['missed_deadlines'] or not 1 <= n <= 30 or abs(skew) > 5):
             raise ValueError(f"{path.name}: invalid timing, state or sequence at {s['seq']}")
         lines.append(sensor_line(s, n))
     meta = dict(sha256=digest, session=session, trial=trial, samples=len(samples),

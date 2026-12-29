@@ -705,15 +705,15 @@ async function checkPool(name,width,height,maneuverOnly=false,wristOnly=false){
     await page.evaluate(()=>window.scrollTo(0,0));
     await page.screenshot({path:join(tmpdir(),'wrist-variable-'+name+'.png'),fullPage:true});
     readback=null;
-    state.link.version='1.7.3-n8r8';
+    state.link.version='1.7.5-n8r8';
     await push({boot_id:11,parameter_revision:6,pool_trial_id:0,pool_trial_state:'idle',
-      active:false,pwm_enabled:false,water_progress:null,water_controller:null,water_wrist_grasp:'r66-wrist-grasp-v2'});
+      active:false,pwm_enabled:false,water_progress:null,water_controller:null,water_wrist_grasp:'r66-wrist-grasp-v3'});
     await importWrist('water-grasp-16.json');
     await page.waitForSelector('#wrist-grasp:checked');
     assert.ok(await page.isDisabled('#trial-upload'));
     await push({boot_id:12,water_controller:'r66-pilot9-adaptive-v1',water_wrist_grasp:null});
     await page.waitForSelector('#trial-upload:disabled');
-    await push({boot_id:13,water_wrist_grasp:'r66-wrist-grasp-v2'});
+    await push({boot_id:13,water_wrist_grasp:'r66-wrist-grasp-v3'});
     await page.waitForSelector('#trial-upload:enabled');
     assert.equal(await page.inputValue('#grasp_release_cm'),'20');
     assert.ok(!await page.isChecked('#grasp_auto_release'));
@@ -725,7 +725,7 @@ async function checkPool(name,width,height,maneuverOnly=false,wristOnly=false){
     for(const p of sent.slice(6)){
       const t=p.water_task;
       assert.ok(t.wrist_grasp && !t.wrist_reverse && !t.wrist_assist && !t.grasp_auto_release);
-      assert.equal(t.min_hz,.2);assert.equal(t.grasp_close_ms,2000);assert.equal(t.forward_pct,0);
+      assert.equal(t.min_hz,.2);assert.equal(t.grasp_close_ms,1200);assert.equal(t.grasp_dwell_ms,100);assert.equal(t.forward_pct,0);
     }
     readback={water:readback.water};
     await push({parameter_revision:7,session_id:3,pool_trial_id:16,pool_trial_state:'running',

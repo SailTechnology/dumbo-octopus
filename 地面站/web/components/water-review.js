@@ -49,7 +49,7 @@ export function mountWaterReview(section,names){
     metrics.replaceChildren();
     const reversed=(r?.task?.wrist_assist||r?.task?.wrist_grasp)&&r.task.wrist_reverse===true;
     const status=r?verdict(r):'';
-    display(get('status'),status+(reversed?' · 注意：本轮为反向，2500 µs 展、500 µs 收':''));
+    display(get('status'),status+(reversed?' · 注意：本轮旧指令方向与实物相反，2500 µs 在本机实际为收拢端':''));
     get('status').classList.toggle('review-alert',!!r&&(!!r.error||reversed||/超标|冲突|未持续|后退|不足|贴限|余量小|仍在/.test(status)));
     if(!r)return;
     function metric(name,value){
@@ -87,6 +87,12 @@ export function mountWaterReview(section,names){
         metric('释放深度','水面下 '+p.grasp_release_cm+' cm');
         metric('最大下沉行程',p.grasp_travel_cm+' cm');
         metric('合拢时长',p.grasp_close_ms+' ms');
+        if(p.grasp_dwell_ms){
+          metric('最少下沉 / 释放余量',p.grasp_min_cm+' / '+p.grasp_margin_cm+' cm');
+          metric('回看 / 确认',p.grasp_recent_ms+' / '+p.grasp_dwell_ms+' ms');
+          metric('下沉 / 进入 / 期间速度',[p.grasp_down_mm_s,p.grasp_stop_mm_s,p.grasp_break_mm_s].join(' / ')+' mm/s');
+          metric('期间 / 结束偏移',p.grasp_band_mm+' / '+p.grasp_drift_mm+' mm');
+        }
         metric('到位设置',p.grasp_auto_release?'稳定 1 s 后慢展':'保持闭合');
         if(r.grasp){
           metric('目标深度范围',r.grasp.target_range_cm.map(v=>v.toFixed(1)).join(' 至 ')+' cm');
@@ -97,10 +103,10 @@ export function mountWaterReview(section,names){
       if(p.wrist_assist){
         if(r.wrist_range_us)metric('定深目标 / 首次进入 ±2 cm','20 cm / '+(r.wrist_entry_s==null?'未进入':r.wrist_entry_s.toFixed(2)+' s'));
         metric(p.wrist_variable?'无级收腕 · 频率 / 幅度上限':'腕部单拍频率 / 幅度上限',p.wrist_hz+' Hz / '+p.wrist_amp_pct+'%');
+        if(p.wrist_delay_s)metric('腕部启动不应期',p.wrist_delay_s+' s');
         metric('腕部介入激进度',String(p.wrist_aggression));
         metric((p.wrist_variable?'基准':'')+'收 / 停 / 展占比',[p.wrist_close_pct,p.wrist_hold_pct,100-p.wrist_close_pct-p.wrist_hold_pct].join(' / ')+' %');
       }
-      if(p.wrist_assist&&p.wrist_delay_s)metric('起拍不应期',p.wrist_delay_s+' s');
       if(p.wrist_assist||p.wrist_grasp)metric('S2 展 / 收',p.wrist_reverse?'2500 / 500 µs':'500 / 2500 µs');
       if(r.wrist_range_us)metric('S2 指令',r.wrist_range_us.join(' 至 ')+' µs');
     }

@@ -48,11 +48,14 @@ static void report_task(cJSON *parent,const water_task_t *t)
         cJSON_AddNumberToObject(task,"wrist_hold_pct",t->wrist_hold_pct);
         cJSON_AddNumberToObject(task,"wrist_amp_pct",t->wrist_amp_pct);
         cJSON_AddBoolToObject(task,"wrist_reverse",t->wrist_reverse);
-        cJSON_AddNumberToObject(task,"wrist_delay_s",t->wrist_delay_s);
         if(t->wrist_aggression_set)cJSON_AddNumberToObject(task,"wrist_aggression",t->wrist_aggression);
+        if(t->wrist_delay_s)cJSON_AddNumberToObject(task,"wrist_delay_s",t->wrist_delay_s);
         if(t->wrist_variable)cJSON_AddBoolToObject(task,"wrist_variable",true);
     }else if(t->wrist_grasp){
         cJSON_AddBoolToObject(task,"wrist_grasp",true);
+#define REPORT_CONTACT(k,lo,hi,def) cJSON_AddNumberToObject(task,#k,t->k);
+        GRASP_CONTACT_FIELDS(REPORT_CONTACT)
+#undef REPORT_CONTACT
         cJSON_AddBoolToObject(task,"wrist_reverse",t->wrist_reverse);
         cJSON_AddNumberToObject(task,"grasp_release_cm",t->grasp_release_cm);
         cJSON_AddNumberToObject(task,"grasp_close_ms",t->grasp_close_ms);
@@ -134,6 +137,7 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON_AddStringToObject(o,"water_fast_stroke",WATER_FAST_ID);
     cJSON_AddStringToObject(o,"water_wrist_assist",WATER_WRIST_ASSIST_ID);
     cJSON_AddStringToObject(o,"water_wrist_aggression",WATER_WRIST_AGGRESSION_ID);
+    cJSON_AddStringToObject(o,"water_wrist_delay",WATER_WRIST_DELAY_ID);
     cJSON_AddStringToObject(o,"water_wrist_variable",WATER_WRIST_VARIABLE_ID);
     cJSON_AddStringToObject(o,"water_wrist_grasp",WATER_WRIST_GRASP_ID);
     cJSON_AddNumberToObject(o,"water_task_version",3);
@@ -154,6 +158,7 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON_AddBoolToObject(o,"external_supply_mode",group.external_supply_mode);
     cJSON_AddBoolToObject(o,"protection_latched",group.protection.latched || single.locked_out);
     cJSON_AddBoolToObject(o,"protection_enabled",group.protection.enabled);
+    cJSON_AddTrueToObject(o,"overcurrent_stop_supported");
     cJSON_AddStringToObject(o,"servo_reason",single.reason?single.reason:"idle");
     cJSON_AddStringToObject(o,"water_clearance_sha256",WATER_CLEARANCE_SHA256);
     cJSON_AddNumberToObject(o,"water_max_hz",YAW_K_MAX_HZ);

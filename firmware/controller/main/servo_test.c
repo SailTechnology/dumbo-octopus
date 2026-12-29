@@ -707,6 +707,7 @@ static esp_err_t motion_output_begin_locked(const motion_config_t *config,const 
         if(assist){
             s_motion.output_us[2]=initial[2];
             s_pool_trial.water.wrist_pwm_us=initial[2];
+            if(s_pool_trial.water.task.wrist_delay_s)s_pool_trial.water.wrist_phase="delay";
             s_pool_trial.water.wrist_trim_mn=s_pool_trial.water.weight_mn;
         }
         for(unsigned i=0;i<5;i++)s_group.pulse_us[i]=initial[i];

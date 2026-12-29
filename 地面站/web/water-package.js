@@ -4,10 +4,22 @@ export const schema='dumbo-water-task/v3';
 export const wristAssistId='r66-wrist-v2';
 export const wristAggressionId='r66-wrist-aggression-v1';
 export const wristVariableId='r66-wrist-variable-v1';
-export const wristGraspId='r66-wrist-grasp-v2';
+export const wristGraspId='r66-wrist-grasp-v3';
+export const contactFields={
+  grasp_min_cm:['最少下沉 / cm',1,30,1,3],
+  grasp_recent_ms:['下沉回看 / ms',300,5000,1,1500],
+  grasp_down_mm_s:['下沉速度至少 / mm/s',3,100,1,16],
+  grasp_stop_mm_s:['进入停滞速度上限 / mm/s',1,30,1,14],
+  grasp_dwell_ms:['停滞确认 / ms',100,3000,1,100],
+  grasp_band_mm:['期间最大偏移 / mm',1,20,1,5],
+  grasp_drift_mm:['结束净偏移上限 / mm',1,15,1,4],
+  grasp_break_mm_s:['期间速度上限 / mm/s',3,80,1,20],
+  grasp_margin_cm:['比释放位置深至少 / cm',1,30,1,3],
+};
 export const graspFields={
+  ...contactFields,
   grasp_release_cm:['释放深度 / cm',10,100,1,20],
-  grasp_close_ms:['合拢时长 / ms',1000,6000,1,2000],
+  grasp_close_ms:['合拢时长 / ms',1000,6000,1,1200],
   grasp_travel_cm:['最大下沉 / cm',10,200,1,80],
 };
 const graspKeys=['wrist_grasp',...Object.keys(graspFields),'grasp_auto_release'];
@@ -15,27 +27,31 @@ const graspTaskKeys=[...graspKeys,'wrist_reverse'];
 
 export function checkGrasp(t){
   if(t.wrist_grasp!==true||t.wrist_reverse!==false||typeof t.grasp_auto_release!=='boolean')
-    throw Error('抓取须开启且 S2 反向须关闭，自动释放须为布尔值');
+    throw Error('抓取须用本机方向（500 µs 展开、2500 µs 收拢），自动释放须为布尔值。旧任务请重新生成');
   for(const [k,[name,min,max]] of Object.entries(graspFields)){
     if(!Number.isInteger(t[k])||t[k]<min||t[k]>max)
       throw Error(name+' 须为 '+min+' 至 '+max+' 的整数');
   }
+  if(t.grasp_min_cm>=t.grasp_travel_cm)throw Error('最少下沉必须小于最大下沉行程');
+  if(t.grasp_stop_mm_s>=t.grasp_down_mm_s)throw Error('进入停滞速度上限必须低于下沉速度门槛');
+  if(t.grasp_stop_mm_s>t.grasp_break_mm_s)throw Error('期间速度上限不能小于进入停滞速度上限');
+  if(t.grasp_drift_mm>t.grasp_band_mm)throw Error('结束净偏移不能超过期间最大偏移');
 }
 
 export const wristFields={
-  wrist_delay_s:['起拍不应期 / s',1,15,1,1],
   wrist_hz:['单拍内频率 / Hz',.2,1.5,.01,1],
   wrist_close_pct:['收拢 / %',10,70,1,20],
   wrist_hold_pct:['停留 / %',0,30,1,9],
   wrist_amp_pct:['幅度上限 / %',1,100,1,85],
 };
 const wristKeys=['wrist_assist',...Object.keys(wristFields),'wrist_reverse'];
-const wristOptions=['wrist_aggression','wrist_variable'];
+export const wristDelayId='r66-wrist-delay-v1';
+const wristOptions=['wrist_aggression','wrist_variable','wrist_delay_s'];
 const wristTaskKeys=[...wristKeys,...wristOptions];
 
 export function checkWrist(t){
   if(t.wrist_assist!==true||typeof t.wrist_reverse!=='boolean')
-    throw Error('扑腕任务需完整的步态参数，启用值须为 true，反向须为布尔值');
+    throw Error('扑腕任务需完整的六项参数，启用值须为 true，反向须为布尔值');
   for(const [k,[name,min,max,step]] of Object.entries(wristFields)){
     const n=t[k];
     if(!Number.isFinite(n)||n<min||n>max||(step===1?!Number.isInteger(n):n!==Math.round(100*n)/100))
@@ -44,6 +60,8 @@ export function checkWrist(t){
   if(t.wrist_close_pct+t.wrist_hold_pct>90)throw Error('收拢与停留之和不能超过 90%');
   if(Object.hasOwn(t,'wrist_aggression')&&(!Number.isInteger(t.wrist_aggression)||t.wrist_aggression<0||t.wrist_aggression>100))
     throw Error('腕部介入激进度须为 0 至 100 的整数');
+  if(Object.hasOwn(t,'wrist_delay_s')&&(!Number.isInteger(t.wrist_delay_s)||t.wrist_delay_s<1||t.wrist_delay_s>15))
+    throw Error('腕部启动不应期须为 1 至 15 的整数秒');
   if(Object.hasOwn(t,'wrist_variable')&&t.wrist_variable!==true)
     throw Error('无级收腕仅可为 true，固定收腕须省略此字段');
 }
@@ -71,8 +89,6 @@ export function checkPackage(pkg){
   if(!exact(pkg,['schema','trial_id','wrist','weight_mn','water_task']) || (!legacy&&pkg.schema!==schema) ||
      ![10,11,15,16].includes(pkg.trial_id) || (legacy&&pkg.trial_id===16) || ![1,2].includes(pkg.wrist))throw Error('任务包版本、项目或腕态不正确');
   const coord=pkg.trial_id===16;
-  if(pkg.water_task?.wrist_assist===true&&!Object.hasOwn(pkg.water_task,'wrist_delay_s'))
-    pkg={...pkg,water_task:{...pkg.water_task,wrist_delay_s:1}};
   const t=pkg.water_task;
   const keys=Object.keys(fields).filter(k=>k!=='weight_mn');
   // Only wrist_reverse is shared. A partial grasp must never become an assist task.

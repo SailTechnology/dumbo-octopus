@@ -640,7 +640,8 @@ static void test_grasp_launch(void)
             .task={.enabled=true,.wait_s=1,.run_s=60,.min_hz=.2f,.start_hz=1,.max_hz=1.5f,
                 .a_deg=42,.b_deg=40,.depth_kp=1,.depth_ki=.05f,.depth_kd=3.8f,
                 .yaw_kp=.054f,.yaw_kd=.0233f,.yaw_pct=100,.wrist_grasp=true,.wrist_reverse=false,
-                .grasp_release_cm=20,.grasp_close_ms=2000,.grasp_travel_cm=80}};
+                .grasp_release_cm=20,.grasp_close_ms=1200,.grasp_travel_cm=80}};
+        grasp_contact_defaults(&plan.task);
         assert(servo_water_upload(&plan)==ESP_OK);
         assert(servo_water_launch(s_pool_trial.pending.plan_id,plan.revision,plan.session)==ESP_OK);
         probe_tick(995);all_stopped();probe_tick(5);

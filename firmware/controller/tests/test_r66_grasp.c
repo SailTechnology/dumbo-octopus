@@ -6,12 +6,43 @@
 
 static water_result_t task(bool release)
 {
-    return (water_result_t){.network=true,.id=WATER_COORD,.wrist=WATER_OPEN,.weight_mn=70,.w4_extra_um=680,
+    water_result_t r={.network=true,.id=WATER_COORD,.wrist=WATER_OPEN,.weight_mn=70,.w4_extra_um=680,
         .plan_id=1,.session=1,.task={.enabled=true,.wait_s=2,.run_s=60,.log_enabled=true,
         .min_hz=.2f,.start_hz=1,.max_hz=1.5f,.a_deg=42,.b_deg=40,.depth_kp=1,
         .depth_ki=.05f,.depth_kd=3.8f,.yaw_kp=.054f,.yaw_kd=.0233f,.yaw_pct=100,
-        .wrist_grasp=true,.wrist_reverse=false,.grasp_close_ms=2000,.grasp_release_cm=20,
+        .wrist_grasp=true,.wrist_reverse=false,.grasp_close_ms=1200,.grasp_release_cm=20,
         .grasp_travel_cm=80,.grasp_auto_release=release}};
+    grasp_contact_defaults(&r.task);
+    return r;
+}
+
+static void check_fast_grasp(void)
+{
+    water_result_t r=task(false);
+    assert(r.task.grasp_dwell_ms==100 && water_task_valid(&r.task));
+    grasp_work_t g={.start_m=.30f};
+    motion_snapshot_t m={.depth_m=.880f,.depth_sample_ms=1000,.depth_rate_mps=.030f};
+    grasp_pressure(&g,&r.task,&m,.2f);
+    m.depth_m=.883f;m.depth_sample_ms=1100;m.depth_rate_mps=.011f;
+    grasp_pressure(&g,&r.task,&m,.2f);
+    assert(g.stage==GR_TOUCH);
+    m.depth_sample_ms=1199;m.depth_rate_mps=.007f;
+    grasp_pressure(&g,&r.task,&m,.2f);
+    assert(g.stage==GR_TOUCH);
+    grasp_work_t drifting=g;
+    m.depth_sample_ms=1200;m.depth_rate_mps=.012f;
+    grasp_pressure(&drifting,&r.task,&m,.2f);
+    assert(drifting.stage==GR_SEEK);
+    m.depth_rate_mps=.006f;
+    grasp_pressure(&g,&r.task,&m,.2f);
+    assert(g.stage==GR_CLOSE);
+    assert(grasp_close_position(0)==0 && grasp_close_position(1)==1);
+    assert(fabsf(grasp_close_position(.375f)-.5f)<1e-6f);
+    assert(grasp_close_position(.2f)>2*wrist_cosine(.2f));
+    for(int i=1;i<=240;i++){
+        float step=grasp_close_position(i/240.f)-grasp_close_position((i-1)/240.f);
+        assert(step>=0 && step<=1.f/(.65f*240)+1e-6f);
+    }
 }
 
 static void check_contact(void)
@@ -36,6 +67,27 @@ static void check_contact(void)
     grasp_step(&g,&r,&m,2300,.005f);
     assert(g.stage==GR_SEEK && !g.moving_ms);
     m.depth_rejected=false;
+    /* Replay the historical 800 ms task with its original thresholds. */
+    r.task.grasp_dwell_ms=800;
+    r.task.grasp_stop_mm_s=6;
+    r.task.grasp_down_mm_s=12;
+    r.task.grasp_drift_mm=3;
+    /* 10 Hz pressure samples from S3. Velocity changes sign over
+     * millimetres of ripple. A steady descent must not count as a stop. */
+    const float mm[]={843.3,842.9,841.9,842.0,843.0,845.4,845.4,842.8,841.4,840.2};
+    const float vel[]={21.2,2.5,-11.8,-10.2,-1.5,6.2,10.6,4.0,-5.9,-14.5};
+    for(unsigned mode=0;mode<3;mode++){
+        g=(grasp_work_t){.start_m=.09f};
+        for(unsigned i=0;i<10;i++){
+            m.depth_sample_ms=1000+100*i;
+            m.depth_m=mode==1?.840f+.0005f*i:mm[i]*.001f;
+            m.depth_rate_mps=mode==1 && i?.005f:vel[i]*.001f;
+            m.depth_rejected=mode==2 && i==5;
+            grasp_pressure(&g,&r.task,&m,.2f);
+            if(i<9 || mode)assert(grasp_searching(&g));
+        }
+        if(!mode)assert(g.stage==GR_CLOSE);
+    }
     g=(grasp_work_t){.stage=GR_LIFT,.position=1};
     m.depth_m=.2f;
     for(unsigned i=0;i<=20;i++){
@@ -87,14 +139,14 @@ static void tank(unsigned period,bool release,float floor_m,float load_mn,float 
         grasp_stage_t state=w.grasp.stage;
         if(prev!=state){
             if(state==GR_CLOSE){assert(touched && !close);close=i*dt;}
-            if(state==GR_SECURE){secured=i*dt;assert(fabsf(secured-close-2)<.011f);}
+            if(state==GR_SECURE){secured=i*dt;assert(fabsf(secured-close-1.2f)<.011f);}
             if(state==GR_LIFT){lift=i*dt;assert(secured && lift-secured>=.499f);}
             if(state==GR_RELEASE || state==GR_ARRIVED){
                 assert(lift && fabsf(m.depth_m-.20f)<=.0201f);
                 arrived=i*dt;
             }
         }
-        assert(motion_range(m.output_us[2],500,2500) && fabsf(m.output_us[2]-pwm)<=8);
+        assert(motion_range(m.output_us[2],500,2500) && fabsf(m.output_us[2]-pwm)<=14);
         if(state==GR_CLOSE)assert(m.output_us[2]>=pwm);
         if(grasp_searching(&w.grasp) || state==GR_MISSED || state==GR_DONE)assert(m.output_us[2]==500);
         if(state==GR_SECURE || state==GR_LIFT || state==GR_ARRIVED)assert(m.output_us[2]==2500);
@@ -135,6 +187,9 @@ static void disturbed_hold(unsigned id,float weight_mn)
     water_result_t r=task(false);
     r.id=id;
     r.task.wrist_grasp=r.task.wrist_reverse=false;
+#define CLEAR_CONTACT(k,lo,hi,def) r.task.k=0;
+    GRASP_CONTACT_FIELDS(CLEAR_CONTACT)
+#undef CLEAR_CONTACT
     r.task.grasp_close_ms=r.task.grasp_release_cm=r.task.grasp_travel_cm=0;
     r.task.forward_pct=40;
     if(id==WATER_FORWARD)r.task.a_deg=35;
@@ -180,6 +235,7 @@ static void disturbed_hold(unsigned id,float weight_mn)
 int main(void)
 {
     setvbuf(stdout,NULL,_IONBF,0);
+    check_fast_grasp();
     check_contact();
     disturbed_hold(WATER_HOLD,-15);
     disturbed_hold(WATER_DIRECT,0);
@@ -193,7 +249,7 @@ int main(void)
     }
     tank(50,true,.65f,70,200,GR_LIFT);
     tank(50,false,.65f,0,50,GR_ARRIVED);
-    tank(50,false,.65f,-15,65,GR_ARRIVED);
-    puts("PASS grasp: seek, contact, slow close, hold, lift, optional release, miss and excess load");
+    for(unsigned j=0;j<3;j++)tank(periods[j],false,.65f,-15,65,GR_ARRIVED);
+    puts("PASS grasp: seek, contact, fast close, hold, lift, optional release, miss and excess load");
     return 0;
 }

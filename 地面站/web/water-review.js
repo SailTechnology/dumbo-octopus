@@ -65,7 +65,7 @@ const scalar=a=>Array.isArray(a)&&a.length===1?a[0]:null;
 function event(run,action){
   const matches=run.events.filter(e=>e.action===action);
   check(matches.length===1&&matches[0].result===0,'事件缺失或冲突：'+action);
-  if(['motion_envelope','water_setup','water_task','water_timing','water_wrist','water_grasp','water_network',
+  if(['motion_envelope','water_setup','water_task','water_timing','water_wrist','water_grasp','water_contact','water_network',
       'coord_model','coord_data','coord_reference','coord_assets','maneuver_cfd'].includes(action)){
     // readExport maps pairs to an object, so check the original text for shadowed values.
     const pairs=matches[0].detail.split(' ').filter(Boolean).map(k=>k.split('='));
@@ -150,7 +150,7 @@ function taskSettings(run,envelope,trial,wrist,version){
   if(run.events.some(e=>e.action==='water_wrist')){
     const w=event(run,'water_wrist');
     const hz=Number(w.hz),close=Number(w.close),hold=Number(w.hold),amp=Number(w.amp);
-    if(w.delay_s!==undefined)check(/^(?:[1-9]|1[0-5])$/.test(w.delay_s),'起拍不应期不符');
+    check(/^(?:[0-9]|1[0-5])$/.test(w.delay_s??'0'),'腕部启动不应期不符');
     const level=w.aggression??'50';
     check(['0','1'].includes(w.variable??'0'),'无级收腕标记不符');
     check(/^(?:100|[1-9]?[0-9])$/.test(level),'腕部介入激进度不符');
@@ -158,7 +158,7 @@ function taskSettings(run,envelope,trial,wrist,version){
       w.session===String(run.id)&&inRange(hz,.2,1.5)&&[close,hold,amp].every(Number.isInteger)&&
       inRange(close,10,70)&&inRange(hold,0,30)&&close+hold<=90&&inRange(amp,1,100)&&
       ['0','1'].includes(w.reverse),'腕部步态、会话或定深目标不符');
-    wristTask={wrist_assist:true,...(w.delay_s?{wrist_delay_s:Number(w.delay_s)}:{}),wrist_hz:hz,wrist_close_pct:close,wrist_hold_pct:hold,
+    wristTask={wrist_assist:true,wrist_delay_s:Number(w.delay_s??0),wrist_hz:hz,wrist_close_pct:close,wrist_hold_pct:hold,
       wrist_amp_pct:amp,wrist_reverse:w.reverse==='1',wrist_aggression:Number(level),wrist_variable:w.variable==='1'};
   }
   if(run.events.some(e=>e.action==='water_grasp')){
@@ -170,6 +170,14 @@ function taskSettings(run,envelope,trial,wrist,version){
       '抓取任务、腕向、会话或参数不符');
     wristTask={wrist_grasp:true,wrist_reverse:g.reverse==='1',grasp_release_cm:Number(g.release_cm),
       grasp_close_ms:Number(g.close_ms),grasp_travel_cm:Number(g.travel_cm),grasp_auto_release:g.auto==='1'};
+  }
+  if(run.events.some(e=>e.action==='water_contact')){
+    const c=event(run,'water_contact');
+    check(wristTask?.wrist_grasp&&c.session===String(run.id)&&Object.keys(c).length===10,'接触判定会话不符');
+    for(const k of ['min_cm', 'recent_ms', 'down_mm_s', 'stop_mm_s', 'dwell_ms', 'band_mm', 'drift_mm', 'break_mm_s', 'margin_cm']){
+      check(/^[1-9]\d*$/.test(c[k]),'接触判定参数无效');
+      wristTask['grasp_'+k]=Number(c[k]);
+    }
   }
   check(Number.isInteger(wait_ms)&&inRange(wait_ms,1000,60000)&&Number.isInteger(run_s)&&inRange(run_s,3,120)&&
     inRange(min_hz,network?0.2:0.8,1.5)&&inRange(start_hz,Math.max(.8,min_hz),max_hz)&&max_hz<=1.5&&
@@ -263,7 +271,7 @@ function checkEnvelope(rows,run,trial,wrist,version,task){
     const u=r.pwm_us,q=r.gait_parameters,prev=rows[i-1];
     check(r.water_id===trial&&r.water_wrist===wrist&&r.revision===rows[0].revision&&
       r.controller_id===3&&r.bench_force_frame===true&&r.identification_mode===0,'腕态、动作或修订中途变化');
-    check(Number.isInteger(r.flags)&&(r.flags&119)===103,'传感器、运动或保护状态异常');
+    check(Number.isInteger(r.flags)&&(r.flags&87)===71,'传感器、运动或保护状态异常');
     check(!prev||(r.seq===prev.seq+1&&inRange(r.uptime_ms-prev.uptime_ms,1,35)&&r.control_ticks>prev.control_ticks),
       '采样间断或控制时钟停滞');
     if(task?.wrist_grasp){
@@ -888,8 +896,8 @@ export function verdict(run){
   if(run.log_enabled===false)return '运动日志关闭 · 仅有事件记录';
   if(run.error)return run.error+(run.stop_reason&&run.stop_reason!=='motion_complete'?' · '+run.stop_reason:'');
   if(run.grasp){
-    const s2=run.grasp.last_s2_us,open=run.task.wrist_reverse?2500:500;
-    return '抓取演示 · 末帧'+(s2===3000-open?'闭合':s2===open?'展开':'中间位置')+'指令 · 不能确认接触或抓牢';
+    const s2=run.grasp.last_s2_us;
+    return '抓取演示 · 末帧'+(s2===(run.task.wrist_reverse?500:2500)?'闭合':s2===(run.task.wrist_reverse?2500:500)?'展开':'中间位置')+'指令 · 不能确认接触或抓牢';
   }
   const p=run.probe,e=run.evidence;
   if(run.trial===14){

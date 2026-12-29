@@ -37,6 +37,9 @@ static bool boolean(const cJSON *o,const char *key,bool *v)
 
 static bool has_wrist_options(const cJSON *o)
 {
+#define HAS_CONTACT(k,lo,hi,def) if(cJSON_GetObjectItemCaseSensitive(o,#k))return true;
+    GRASP_CONTACT_FIELDS(HAS_CONTACT)
+#undef HAS_CONTACT
     return cJSON_GetObjectItemCaseSensitive(o,"wrist_assist") || cJSON_GetObjectItemCaseSensitive(o,"wrist_hz") ||
            cJSON_GetObjectItemCaseSensitive(o,"wrist_close_pct") || cJSON_GetObjectItemCaseSensitive(o,"wrist_hold_pct") ||
            cJSON_GetObjectItemCaseSensitive(o,"wrist_amp_pct") || cJSON_GetObjectItemCaseSensitive(o,"wrist_reverse") ||
@@ -92,10 +95,7 @@ static bool decode_water_task(const cJSON *o,water_task_t *t,bool upload)
             expected+=2;
         }
         if(assist){
-            uint32_t close,hold,amp,delay;
-            if(!integer(o,"wrist_delay_s",&delay,15) || !delay)return false;
-            t->wrist_delay_s=(uint8_t)delay;
-            ++expected;
+            uint32_t close,hold,amp;
             if(!real(o,"wrist_hz",&v) || v!=water_wrist_hz_rounded(v) ||
                !integer(o,"wrist_close_pct",&close,UINT32_MAX) ||
                !integer(o,"wrist_hold_pct",&hold,UINT32_MAX) ||
@@ -113,6 +113,12 @@ static bool decode_water_task(const cJSON *o,water_task_t *t,bool upload)
                 t->wrist_aggression=(uint8_t)level;
                 ++expected;
             }
+            if(cJSON_GetObjectItemCaseSensitive(o,"wrist_delay_s")){
+                uint32_t seconds;
+                if(!integer(o,"wrist_delay_s",&seconds,15) || seconds<1)return false;
+                t->wrist_delay_s=(uint8_t)seconds;
+                ++expected;
+            }
             const cJSON *variable=cJSON_GetObjectItemCaseSensitive(o,"wrist_variable");
             if(variable){
                 if(!cJSON_IsTrue(variable))return false;
@@ -125,6 +131,10 @@ static bool decode_water_task(const cJSON *o,water_task_t *t,bool upload)
                !integer(o,"grasp_close_ms",&close_ms,UINT32_MAX) ||
                !integer(o,"grasp_travel_cm",&travel_cm,UINT32_MAX) ||
                !boolean(o,"grasp_auto_release",&t->grasp_auto_release))return false;
+            uint32_t value;
+#define READ_CONTACT(k,lo,hi,def) if(!integer(o,#k,&value,hi) || value<lo)return false; t->k=(uint16_t)value; ++expected;
+            GRASP_CONTACT_FIELDS(READ_CONTACT)
+#undef READ_CONTACT
             t->wrist_grasp=true;
             t->grasp_release_cm=release_cm;
             t->grasp_close_ms=close_ms;

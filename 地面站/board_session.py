@@ -35,6 +35,8 @@ def normalize_compact1(data):
         if not isinstance(values, list) or len(values) != len(fields):
             raise ValueError(f'compact1 遥测字段 {key} 长度错误')
         result[key] = dict(zip(fields, values))
+    if data.get('ocp') == 0:
+        result['protection']['overcurrent_stop_supported'] = False
     for group, field, length in (('power','current_a',5), ('power','bus_v',5),
                                  ('protection','limit_a',5), ('imu','rpy_deg',3),
                                  ('imu','rate_dps',3), ('actuators','pulse_us',5),

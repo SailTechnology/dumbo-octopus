@@ -1,0 +1,68 @@
+[
+  {
+    "time": "2026-12-29T12:10:29.902+00:00",
+    "title": "已启动板端任务",
+    "level": "info",
+    "detail": "项目 16，抓取，grasp_release_cm=20, grasp_close_ms=1200, grasp_travel_cm=80, grasp_min_cm=3, grasp_recent_ms=1500, grasp_down_mm_s=16, grasp_stop_mm_s=14, grasp_dwell_ms=100, grasp_band_mm=5, grasp_drift_mm=4, grasp_break_mm_s=20, grasp_margin_cm=3，配重 None g，日志 True"
+  },
+  {
+    "time": "2026-12-29T12:10:27.511+00:00",
+    "title": "池试任务已上传",
+    "level": "info",
+    "detail": "项目 16，抓取，grasp_release_cm=20, grasp_close_ms=1200, grasp_travel_cm=80, grasp_min_cm=3, grasp_recent_ms=1500, grasp_down_mm_s=16, grasp_stop_mm_s=14, grasp_dwell_ms=100, grasp_band_mm=5, grasp_drift_mm=4, grasp_break_mm_s=20, grasp_margin_cm=3，配重 None g，日志 True"
+  },
+  {
+    "time": "2026-12-29T12:07:40.164+00:00",
+    "title": "已连接主板",
+    "level": "info",
+    "detail": "ac276ed30abc · 1.7.3-grasp3-n8r8"
+  },
+  {
+    "time": "2026-12-29T12:07:39.956+00:00",
+    "title": "舵机草稿已保存",
+    "level": "info",
+    "detail": "本机保存；未下发舵机"
+  },
+  {
+    "time": "2026-12-29T12:05:53.241+00:00",
+    "title": "已启动板端任务",
+    "level": "info",
+    "detail": "项目 16，抓取，grasp_release_cm=20, grasp_close_ms=1200, grasp_travel_cm=80, grasp_min_cm=3, grasp_recent_ms=1500, grasp_down_mm_s=16, grasp_stop_mm_s=14, grasp_dwell_ms=100, grasp_band_mm=5, grasp_drift_mm=4, grasp_break_mm_s=20, grasp_margin_cm=3，配重 None g，日志 True"
+  },
+  {
+    "time": "2026-12-29T12:05:50.865+00:00",
+    "title": "池试任务已上传",
+    "level": "info",
+    "detail": "项目 16，抓取，grasp_release_cm=20, grasp_close_ms=1200, grasp_travel_cm=80, grasp_min_cm=3, grasp_recent_ms=1500, grasp_down_mm_s=16, grasp_stop_mm_s=14, grasp_dwell_ms=100, grasp_band_mm=5, grasp_drift_mm=4, grasp_break_mm_s=20, grasp_margin_cm=3，配重 None g，日志 True"
+  },
+  {
+    "time": "2026-12-29T12:05:02.583+00:00",
+    "title": "已启动板端任务",
+    "level": "info",
+    "detail": "项目 16，抓取，grasp_release_cm=20, grasp_close_ms=1200, grasp_travel_cm=80, grasp_min_cm=3, grasp_recent_ms=1500, grasp_down_mm_s=16, grasp_stop_mm_s=14, grasp_dwell_ms=100, grasp_band_mm=5, grasp_drift_mm=4, grasp_break_mm_s=20, grasp_margin_cm=3，配重 None g，日志 True"
+  },
+  {
+    "time": "2026-12-29T12:04:40.025+00:00",
+    "title": "池试任务已上传",
+    "level": "info",
+    "detail": "项目 16，抓取，grasp_release_cm=20, grasp_close_ms=1200, grasp_travel_cm=80, grasp_min_cm=3, grasp_recent_ms=1500, grasp_down_mm_s=16, grasp_stop_mm_s=14, grasp_dwell_ms=100, grasp_band_mm=5, grasp_drift_mm=4, grasp_break_mm_s=20, grasp_margin_cm=3，配重 None g，日志 True"
+  },
+  {
+    "time": "2026-12-29T12:01:47.436+00:00",
+    "title": "已连接主板",
+    "level": "info",
+    "detail": "ac276ed30abc · 1.7.3-grasp3-n8r8"
+  },
+  {
+    "time": "2026-12-29T12:01:47.387+00:00",
+    "title": "舵机草稿已保存",
+    "level": "info",
+    "detail": "本机保存；未下发舵机"
+  },
+  {
+    "time": "2026-12-29T12:01:46.961+00:00",
+    "title": "工作区就绪",
+    "level": "info",
+    "detail": "未连接设备；连接后显示真实回读数据"
+  }
+]

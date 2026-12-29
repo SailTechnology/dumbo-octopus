@@ -1,7 +1,7 @@
 import {api,bind} from '../api.js';
 import {store,subscribe,fresh} from '../store.js';
-import {fields,fastRatios,wristFields,wristAssistId,wristAggressionId,wristVariableId,checkWrist,
-  graspFields,wristGraspId,checkGrasp,schema,checkPackage,matchesTask} from '../water-package.js';
+import {fields,fastRatios,wristFields,wristAssistId,wristAggressionId,wristVariableId,wristDelayId,checkWrist,
+  graspFields,contactFields,wristGraspId,checkGrasp,schema,checkPackage,matchesTask} from '../water-package.js';
 import {waterAmplitude,wrists,protocol,taskProof,coordMap,maneuverId,maneuverTrial,fastStrokeId} from '../water-review.js';
 import {mountWaterReview} from '../components/water-review.js';
 import {downloadBoardLog} from './logs.js';
@@ -24,8 +24,8 @@ const releaseMode=t=>t.grasp_auto_release===true?'到位稳定 1 s 后慢展释�
 const boardTaskName=w=>w.task?.wrist_grasp===true?
   `#16 抓取演示 · 主动双鳍下推 · 最多下沉 ${w.task.grasp_travel_cm} cm · 合拢 ${w.task.grasp_close_ms} ms · 水面下 ${w.task.grasp_release_cm} cm · ${releaseMode(w.task)}`:
   w.task?.wrist_assist===true?
-  `#16 池底起浮 · 水面下 0.20 m · ${w.task.wrist_variable===true?'无级收腕 · 最快单拍':'固定收腕 · 扑腕单拍'} ${number(w.task.wrist_hz)} Hz · 起拍不应期 ${w.task.wrist_delay_s??0} s · 幅度上限 ${w.task.wrist_amp_pct}% · 介入激进度 ${w.task.wrist_aggression??50}`+
-  (w.task.wrist_reverse===true?' · 注意：S2 反向，2500 µs 展开':''):
+  `#16 池底起浮 · 水面下 0.20 m · ${w.task.wrist_variable===true?'无级收腕 · 最快单拍':'固定收腕 · 扑腕单拍'} ${number(w.task.wrist_hz)} Hz · 幅度上限 ${w.task.wrist_amp_pct}% · 介入激进度 ${w.task.wrist_aggression??50}${w.task.wrist_delay_s?' · 不应期 '+w.task.wrist_delay_s+' s':''}`+
+  (w.task.wrist_reverse===true?' · 注意：与本机腕向相反，2500 µs 展开':''):
   taskName(w.id,w.task?.forward_pct)+
   (w.task?.maneuver===true?' · 机动优先（试验）':'')+(w.task?.fast_stroke===true?
     ' · 快拍慢回（试验） · 相位最高 '+ratioText(w.task.stroke_ratio)+' · 上浮双程 '+ratioText(w.task.lift_ratio):'');
@@ -54,7 +54,7 @@ const hasStroke=p=>Number.isInteger(p?.wrist_close_ms)&&p.wrist_close_ms>=0&&
   Number.isInteger(p.wrist_cycle_ms)&&p.wrist_cycle_ms>=p.wrist_close_ms&&
   Number.isFinite(p.wrist_stroke_pct)&&p.wrist_stroke_pct>=0&&p.wrist_stroke_pct<=100;
 const wristDefaults={run_s:60,a_deg:42,depth_kp:1,depth_ki:.05,depth_kd:3.8};
-const phases={delay:'起拍不应期',ready:'就绪',prepare:'准备',close:'收拢',hold:'停留',open:'复展',recover:'恢复'};
+const phases={delay:'启动不应期',ready:'就绪',prepare:'准备',close:'收拢',hold:'停留',open:'复展',recover:'恢复'};
 const graspPhases={seek:'展腕下沉',touch:'疑似接触',grasp:'缓慢合拢',secure:'闭合保持',lift:'抓持上浮',
   arrived:'到位保持',release:'慢展释放',done:'已发释放指令并定深',missed:'未接触或过浅，展腕返回或保持'};
 const timingLabels={close:'收拢',hold:'停留',open:'复展'};
@@ -68,15 +68,20 @@ const maneuverCapable=(b,id,fast)=>b?.water_maneuver===maneuverId && b.water_tas
 const wristBase={water_task_version:3,water_task_sha256:taskProof,water_allocator:coordMap};
 const assistCapability={...wristBase,water_wrist_assist:wristAssistId};
 const graspCapability={...wristBase,water_wrist_grasp:wristGraspId};
-const wristCapability=t=>t.wrist_grasp?graspCapability:assistCapability;
+const legacyAssist={...wristBase,water_wrist_assist:'r66-wrist-v1'};
+const wristCapability=(t,b)=>t.wrist_grasp?graspCapability:
+  b?.water_wrist_assist===legacyAssist.water_wrist_assist?legacyAssist:assistCapability;
 const aggressionCapable=b=>b?.water_wrist_aggression===wristAggressionId;
 const variableCapable=b=>b?.water_wrist_variable===wristVariableId;
-const wristCapable=(b,t={})=>Object.entries(wristCapability(t)).every(([k,v])=>b?.[k]===v)&&
+const delayCapable=b=>b?.water_wrist_assist===wristAssistId||b?.water_wrist_delay===wristDelayId;
+const wristCapable=(b,t={})=>Object.entries(wristCapability(t,b)).every(([k,v])=>b?.[k]===v)&&
+  (t.wrist_delay_s===undefined||delayCapable(b))&&
   (t.wrist_aggression===undefined||aggressionCapable(b))&&(!t.wrist_variable||variableCapable(b));
 const wristReady=(b,m,t)=>wristCapable(b,t)&&sameContext(b,m)&&
+  (t.wrist_delay_s===undefined||m.water_wrist_delay===undefined||delayCapable(m))&&
   (t.wrist_aggression===undefined||m.water_wrist_aggression===undefined||aggressionCapable(m))&&
   (!t.wrist_variable||m.water_wrist_variable===undefined||variableCapable(m))&&
-  Object.entries(wristCapability(t)).every(([k,v])=>m[k]===undefined||m[k]===v);
+  Object.entries(wristCapability(t,b)).every(([k,v])=>m[k]===undefined||m[k]===v);
 const optionName=t=>t.wrist_grasp?'抓取':t.wrist_variable?'无级收腕':t.wrist_assist?'扑腕':t.maneuver?'机动':'池试';
 const idleReadback=b=>['idle','complete','cancelled','failed'].includes(b?.pool_trial_state);
 const currentPlan=(p,b)=>p?.parameter_revision===b.parameter_revision && p.prior_session===b.session_id;
@@ -91,7 +96,7 @@ const trialReady=(b,m,id)=>controllerCapable(b,m)&&sameContext(b,m)&&idleReadbac
 
 export function mount(root){
   root.className='trial';
-  root.innerHTML=`<div class="trial-title"><h1>池试控制</h1><span id="device-info"></span><a class="button" href="#wrist">腕部预演</a><button id="trial-zero">水面归零</button></div>
+  root.innerHTML=`<div class="trial-title"><h1>池试控制</h1><span id="device-info"></span><small id="trial-power"></small><a class="button" href="#wrist">腕部预演</a><button id="trial-zero">水面归零</button></div>
     <div class="trial-columns">
     <section><div class="trial-heading"><h2>下轮任务</h2><div class="trial-actions"><button id="import-task">导入</button><button id="export-task">导出</button><button id="defaults">重置</button></div></div>
     <div id="trial-controller" role="status"></div>
@@ -111,7 +116,14 @@ export function mount(root){
           <span id="grasp-direction">S2 固定：全展 500 µs · 全收 2500 µs</span>
         </div>
         <div>在目标正上方入水，展腕后主动双鳍下推。释放位置仅按深度控制，无水平导航。</div>
-        <div class="trial-inputs">${Object.keys(graspFields).map(k=>inputs[k]).join('')}</div>
+        <div class="trial-inputs">${Object.keys(graspFields).filter(k=>!Object.hasOwn(contactFields,k)).map(k=>inputs[k]).join('')}</div>
+        <details class="grasp-contact-settings">
+          <summary>接触判定 · 调节下沉与停滞门槛</summary>
+          <p class="small">先达到下沉条件，再观察停滞。深度偏移相对开始停滞时计算，速度上限看绝对值。任一条件超限会重新搜索。</p>
+          <div class="trial-inputs">${Object.keys(contactFields).map(k=>inputs[k]).join('')}</div>
+          <button type="button" id="contact-reset">恢复接触判定默认值</button>
+          <p class="small">停住却未收腕时，先查看深度波动和速度。收腕过早时，可增加最少下沉距离或延长确认时间。</p>
+        </details>
         <label class="trial-log"><input type="checkbox" id="grasp_auto_release" autocomplete="off">
           自动释放（到位稳定 1 s 后慢展）</label>
         <div id="grasp-preview">
@@ -119,6 +131,7 @@ export function mount(root){
           <div id="grasp-contact"></div>
           <div>触碰过浅、达到下沉上限或搜索 60 s 未接触时，不抓取，展腕返回释放深度。</div>
         </div>
+        <small id="contact-readback"></small>
         <div id="grasp-error" class="bad" role="alert"></div>
       </div>
       <div id="trial-modes">
@@ -126,6 +139,10 @@ export function mount(root){
         ${segment('wrist',[2,1],wrists)}
       </div>
       <div id="wrist-gait" hidden>
+        <div class="trial-inputs" id="wrist-delay-row">
+          <label>腕部启动不应期 / s<input id="wrist_delay_s" type="number" min="1" max="15" step="1" value="1" required></label>
+        </div>
+        <small id="wrist-delay-note" class="wrist-note"></small>
         <div class="trial-actions">
           <label class="trial-log wrist-mode"><input type="checkbox" id="wrist_variable" autocomplete="off" aria-describedby="wrist-status">
             <strong>无级收腕</strong></label>
@@ -145,7 +162,7 @@ export function mount(root){
           <label class="trial-log"><input type="checkbox" id="wrist_reverse" autocomplete="off" aria-describedby="wrist-direction wrist-direction-warning">S2 反向</label>
           <span id="wrist-direction"></span>
         </div>
-        <div id="wrist-direction-warning" class="bad" role="alert" hidden>注意：已勾选 S2 反向，2500 µs 全展、500 µs 全收。请核对实际安装。</div>
+        <div id="wrist-direction-warning" class="bad" role="alert" hidden>注意：当前方向与本机标定相反。整机请取消 S2 反向，500 µs 全展、2500 µs 全收。</div>
         <div id="wrist-preview">
           <small id="wrist-cycle" hidden></small>
           <table class="wrist-timing" aria-label="幅度上限时的单拍 PWM 指令">
@@ -233,10 +250,14 @@ export function mount(root){
     el('command-status').textContent=text;
     el('command-status').classList.toggle('bad',error);
   };
-  const key=()=>`r66.task.v3.${kind}.${wrist}${grasp.checked?'.grasp':assist.checked?'.wrist':''}`;
+  const key=()=>`r66.task.v3.${kind}.${wrist}${grasp.checked?'.grasp3':assist.checked?'.wrist':''}`;
   const values=(defs=fields)=>Object.fromEntries(Object.keys(defs).map(k=>[k,el(k).valueAsNumber]));
   const graspValues=()=>({wrist_grasp:true,wrist_reverse:false,grasp_auto_release:autoRelease.checked,...values(graspFields)});
+  const delay=el('wrist_delay_s');
+  let delayExplicit=false;
+  const useDelay=()=>delayExplicit||!last||delayCapable(last);
   const wristValues=()=>({wrist_assist:true,wrist_reverse:reverse.checked,
+    ...(useDelay()?{wrist_delay_s:delay.valueAsNumber}:{}),
     ...(variable.checked?{wrist_variable:true}:{}),
     ...(aggression.valueAsNumber===50?{}:{wrist_aggression:aggression.valueAsNumber}),
     ...values(wristFields)});
@@ -270,7 +291,9 @@ export function mount(root){
     el('grasp-error').textContent='';
     el('grasp-preview').hidden=false;
     el('grasp-destination').textContent=`释放位置：水面下 ${t.grasp_release_cm} cm · ${releaseMode(t)}`;
-    el('grasp-contact').textContent=`从放置处最多下沉 ${t.grasp_travel_cm} cm。压力计检测到先下沉后停滞，且深度至少 ${t.grasp_release_cm+3} cm，才用 ${t.grasp_close_ms} ms 合拢。疑似接触不代表抓牢。`;
+    el('grasp-contact').textContent=`从放置处最多下沉 ${t.grasp_travel_cm} cm。压力计检测到先下沉后停滞至少 ${t.grasp_dwell_ms} ms，且深度至少 ${t.grasp_release_cm+t.grasp_margin_cm} cm，才用 ${t.grasp_close_ms} ms 合拢。前段快速包覆，末段减速，约 ${Math.round(t.grasp_close_ms*.375)} ms 时指令过半。疑似接触不代表抓牢。`;
+    if(t.grasp_dwell_ms<300)el('grasp-contact').textContent+=
+      ` 短确认按新压力帧计时，结束时下沉速度须 ≤ ${t.grasp_stop_mm_s/2} mm/s。回看期内未达到 ${2*t.grasp_stop_mm_s} mm/s 时，进入停滞也须满足此限速。`;
   }
   function previewWrist(v){
     const t=wristValues(),open=t.wrist_reverse?2500:500,close=3000-open;
@@ -371,6 +394,17 @@ export function mount(root){
     let saved;
     if(pkg)saved={...pkg.water_task,weight_mn:pkg.weight_mn};
     else try{if(reset)localStorage.removeItem(key());else saved=JSON.parse(localStorage.getItem(key()));}catch{}
+    // Copy the previous local setup once. Explicit imports retain their own timings.
+    if(grasp.checked&&!pkg&&!reset&&!saved){
+      try{
+        const prior=JSON.parse(localStorage.getItem(key().replace(/grasp3$/,'grasp')));
+        if(prior){
+          saved={...prior,grasp_close_ms:graspFields.grasp_close_ms[4],
+            grasp_dwell_ms:contactFields.grasp_dwell_ms[4]};
+          localStorage.setItem(key(),JSON.stringify(saved));
+        }
+      }catch{}
+    }
     // Older drafts may contain full thrust even when the operator never edited this field.
     cachedFull=!aided&&!pkg&&kind===16&&saved?.forward_pct===100;
     confirmForward.checked=false;
@@ -385,6 +419,8 @@ export function mount(root){
     }
     if(assist.checked){
       for(const [k,def] of Object.entries(wristFields))el(k).value=saved?.[k]??def[4];
+      delayExplicit=saved?.wrist_delay_s!==undefined;
+      delay.value=saved?.wrist_delay_s??1;
       aggression.value=saved?.wrist_aggression??50;
       // A legacy cache carries tuning, not a mode choice. Imported packages are explicit.
       autoVariable=!pkg&&!variable.checked&&!saved?.fixedWrist;
@@ -402,6 +438,11 @@ export function mount(root){
   el('defaults').onclick=()=>{
     load(true);changed();inform('已恢复本项目默认值');
   };
+  el('contact-reset').onclick=()=>{
+    if(el('contact-reset').disabled)return;
+    for(const [k,def] of Object.entries(contactFields))el(k).value=def[4];
+    el('trial-fields').oninput({target:el('grasp_dwell_ms')});
+  };
   el('wrist-standard').onclick=()=>{
     if(aggression.disabled||aggression.valueAsNumber===50)return;
     aggression.value=50;
@@ -418,6 +459,7 @@ export function mount(root){
       changed();return;
     }
     if(!maneuver.checked||!logging.checked)fast.checked=false;
+    if(e.target===delay)delayExplicit=true;
     if(e.target===variable)autoVariable=false;
     if(e.target===fast)loadRatios();
     if(e.target===slider)forward.value=slider.value;
@@ -429,6 +471,7 @@ export function mount(root){
        (!grasp.checked||!el('grasp-preview').hidden)){
       const saved=assist.checked?{...values(),...wristValues()}:values();
       if(grasp.checked)Object.assign(saved,values(graspFields));
+      if(!delayExplicit)delete saved.wrist_delay_s;
       if(assist.checked&&!variable.checked&&!autoVariable)saved.fixedWrist=true;
       try{localStorage.setItem(key(),JSON.stringify(saved));}catch{}
     }
@@ -541,7 +584,7 @@ export function mount(root){
     const blocked=busy||!available(m);
     const controllerOK=live&&controllerCapable(last,m);
     el('trial-controller').textContent=!live?'控制器：'+controllerName+'（离线草稿）':
-      controllerOK?'控制器：'+controllerName+((s.protection?.enabled??last?.protection_enabled)===false?' · 电流保护关闭':''):controllerWarning;
+      controllerOK?'控制器：'+controllerName:controllerWarning;
     el('trial-controller').classList.toggle('bad',live&&!controllerOK);
     const ready=live&&maneuverReady(last,m);
     maneuver.disabled=wristMode()||!maneuverTrial(kind)||(live&&!ready&&!maneuver.checked);
@@ -556,7 +599,14 @@ export function mount(root){
       activeStages.includes(last?.pool_trial_state)||m.active||m.pwm_enabled;
     for(const k of Object.keys(fastRatios))el(k).disabled=!fast.checked||!!tuningLocked;
     for(const k of [...Object.keys(wristFields),'wrist_reverse','wrist_aggression','wrist-standard'])el(k).disabled=!assist.checked||!!tuningLocked;
-    for(const k of [...Object.keys(graspFields),'grasp_auto_release'])el(k).disabled=!grasp.checked||!!tuningLocked;
+    for(const k of [...Object.keys(graspFields),'grasp_auto_release','contact-reset'])el(k).disabled=!grasp.checked||!!tuningLocked;
+    delay.disabled=!assist.checked||!!tuningLocked||!useDelay();
+    el('wrist-delay-row').hidden=!useDelay();
+    el('wrist-delay-note').textContent=useDelay()?
+      '1–15 秒，从鱼鳍起拍计时。期间保持展腕，鱼鳍正常定深，到期后按需收腕。':'当前主板不支持启动不应期，沿用原时序。';
+    el('trial-power').textContent=live&&last?.overcurrent_stop_supported===false?
+      (last.protection_enabled?'电源保护开 · 电流仅记录':'电源保护关 · 电流、低压、供电异常仅记录'):
+      live&&(s.protection?.enabled??last?.protection_enabled)===false?'电流保护关闭 · 低压保护仍生效':'';
     const variableReady=live&&wristReady(last,m,{wrist_variable:true});
     // The first full read can arrive after the operator selected V1. Never auto-disable a draft.
     if(assist.checked&&autoVariable&&!variable.checked&&variableReady&&!tuningLocked&&!staged){
@@ -569,15 +619,20 @@ export function mount(root){
     el('fast-stroke-status').classList.toggle('bad',!!(live&&fast.checked&&!fastReady));
     const assistedReady=live&&wristReady(last,m,wristValues());
     el('wrist-status').textContent=!live?'离线草稿 · 需主板确认腕部能力':
+      delayExplicit&&!delayCapable(last)?'未确认主板支持腕部启动不应期 · 不可上传':
       variable.checked&&!variableReady?'未确认主板无级收腕能力 · 不可上传':
       !wristCapable(last)?'未确认 V1 扑腕能力':
       aggressionCapable(last)&&!assistedReady?'未确认 V1 扑腕任务上下文':
       (variableReady?'主板支持无级收腕':'主板仅确认固定收腕')+(aggressionCapable(last)?' · 激进度可调':' · 仅支持标准档 50');
     el('wrist-status').classList.toggle('bad',live&&!assistedReady);
+    const observed=live&&last&&sameContext(last,m)?(graspRunning?last.water:last.water_plan)?.task:null;
+    el('contact-readback').textContent=observed?.wrist_grasp?
+      '板端'+(graspRunning?'执行中':'已上传')+' · '+Object.keys(contactFields).map(k=>
+        contactFields[k][0].replace(' / ',' '+(observed[k]??'—')+' ')).join(' · '):'';
     const graspReady=controllerOK&&wristReady(last,m,{wrist_grasp:true});
-    el('grasp-status').textContent=!live?'离线草稿 · 需 1.7.4-n8r8':
+    el('grasp-status').textContent=!live?'离线草稿 · 需抓取 v3 固件':
       !controllerOK?'未确认网络控制器 · 不可上传':
-      graspReady?'主板支持抓取':'未确认主板抓取能力或任务上下文 · 不可上传';
+      graspReady?'主板支持抓取 v3':'未确认主板抓取能力或任务上下文 · 不可上传';
     el('grasp-status').classList.toggle('bad',live&&!graspReady);
     const selectedReady=live&&trialReady(last,m,kind)&&
       (grasp.checked?graspReady:assist.checked?assistedReady:fast.checked?fastReady:!maneuver.checked||ready);

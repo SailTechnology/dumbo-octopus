@@ -34,7 +34,7 @@ export async function mount(root){
   <h2 id="servo-title">行程整定与手动保持</h2>
   <div id="wrist-range" hidden>
     <strong>PTK 位置计数 · 目标输入 500–2500 μs</strong>
-    <p class="small">抓取固定、新建腕助默认：全展 500 μs，全收 2500 μs。任务若勾选 S2 反向，方向相反。任务不改变舵机 EEPROM 反向位。</p>
+    <p class="small">抓取固定、新建腕助默认：全展 500 μs，全收 2500 μs。勾选 S2 反向将颠倒腕助方向。任务不改变舵机 EEPROM 反向位。</p>
     <div id="wrist-error" class="bad" role="alert"></div>
   </div>
   <div class="actions"><button id="read">读取当前舵机参数</button><button id="write">写入舵机 EEPROM</button><select id="backups"><option value="">历史备份</option></select><button id="restore">恢复备份</button></div>
@@ -42,7 +42,7 @@ export async function mount(root){
   <div id="servo-edit"><div class="actions"><button id="hold" class="primary">▶ 开启保持测试（中位）</button><button id="minus">−20 小幅试动</button><button id="plus">+20 小幅试动</button></div>
   <div id="position"></div><p id="preview-status" class="notice">当前正在编辑草稿；点击【开启保持测试】可驱动舵机实时跟随</p><div class="actions"><label>整体平移<input type="number" id="offset" value="0"></label><button id="shift">平移草稿</button><button id="symmetric">按较短侧对称收拢</button></div>
   <details id="servo-advanced"><summary>其他内部参数</summary><div id="advanced" class="actions"></div></details></div></section>
-  <section class="card" id="servo-sweep"><h2>板载往复与五路自检</h2><div class="actions"><label>单程时间 / 秒<input id="seconds" type="number" value="2" min="0.1" step="0.1"></label><button id="sweep">▶ 开始板载往复</button><button id="sweep-speed">调整运行速度</button><button id="group-test">五路空载小幅联动测试</button></div><p id="sweep-status">等待状态</p></section></div><div><section class="card"><h2>电气保护与供电</h2><p id="protect" class="notice">等待保护状态</p><div class="actions"><button id="reset">解除故障锁定</button><label>供电模式<select id="power"><option value="battery">电池供电</option><option value="external_supply">外接稳压电源</option></select></label><button id="power-apply">应用供电模式</button><span id="pwm-frequency">PWM 200 Hz</span></div><div class="actions"><label><input type="checkbox" id="protection" checked>软件过流保护</label><button id="protection-apply">应用开关</button><label>五路限流 A<input id="limits" value="5,5,5,5,5"></label><button id="limits-apply">应用电流阈值</button></div><p class="small">停止 PWM 不等于切断舵机电源。</p></section><section class="card"><h2>IMU 安装方向角</h2><div class="actions"><label>Roll °<input id="imu0" type="number" value="0"></label><label>Pitch °<input id="imu1" type="number" value="0"></label><label>Yaw °<input id="imu2" type="number" value="0"></label><button id="imu-read">读取</button><button id="imu-write">写入并读回</button></div><p id="imu-status">尚未读取</p></section>
+  <section class="card" id="servo-sweep"><h2>板载往复与五路自检</h2><div class="actions"><label>单程时间 / 秒<input id="seconds" type="number" value="2" min="0.1" step="0.1"></label><button id="sweep">▶ 开始板载往复</button><button id="sweep-speed">调整运行速度</button><button id="group-test">五路空载小幅联动测试</button></div><p id="sweep-status">等待状态</p></section></div><div><section class="card"><h2>电气保护与供电</h2><p id="protect" class="notice">等待保护状态</p><div class="actions"><button id="reset">解除故障锁定</button><label>供电模式<select id="power"><option value="battery">电池供电</option><option value="external_supply">外接稳压电源</option></select></label><button id="power-apply">应用供电模式</button><span id="pwm-frequency">PWM 200 Hz</span></div><div class="actions"><label><input type="checkbox" id="protection" disabled><span id="protection-name">保护开关</span></label><button id="protection-apply">应用开关</button><label id="limits-label">五路限流 A<input id="limits" value="5,5,5,5,5"></label><button id="limits-apply">应用电流阈值</button></div><p class="small">停止 PWM 不等于切断舵机电源。</p></section><section class="card"><h2>IMU 安装方向角</h2><div class="actions"><label>Roll °<input id="imu0" type="number" value="0"></label><label>Pitch °<input id="imu1" type="number" value="0"></label><label>Yaw °<input id="imu2" type="number" value="0"></label><button id="imu-read">读取</button><button id="imu-write">写入并读回</button></div><p id="imu-status">尚未读取</p></section>
   <section class="card" id="servo-identity"><h2>通道名称与角色</h2><div class="actions"><label>名称<input id="label"></label><label>角色<input id="role"></label><button id="identity">保存主板档案</button></div></section></div></div>`;
  let selected=heldSession?.servo??0, snapshots={}, drafts={}, ws={}, imu=null;
  // 腕部入口必须显式整块读取；不套用普通 S2 的缓存、草稿或反向设置。
@@ -306,11 +306,37 @@ notify('解除请求已完成');
 });
 bind(root,'power-apply',()=>group('power_mode',{mode:root.querySelector('#power').value}));
 const protection=root.querySelector('#protection');
-let lastGuard;
+let protectionDirty=false;
+protection.onchange=()=>{protectionDirty=true;};
 bind(root,'protection-apply',async()=>{
-  await group('current_protection',{enabled:protection.checked});
-  notify('电流保护设置已提交，请核对主板回读');
+ if(protection.disabled)throw Error('请等待主板回读');
+ const enabled=protection.checked;
+ const result=await group('current_protection',{enabled});
+ let actual=result.protection;
+ if(!actual){
+   // The fast command receipt carries no servo group. Read the board once, without resending.
+   const board=await api('/gcs/api/trial');
+   if(board.device_id!==result.device_id||board.boot_id!==result.boot_id)throw Error('保护开关回读会话已变化');
+   actual={enabled:board.protection_enabled,latched:board.protection_latched,
+     reason:board.servo_reason,overcurrent_stop_supported:board.overcurrent_stop_supported};
+ }
+ protectionDirty=false;
+ showProtection(actual);
+ if(actual.enabled!==enabled)throw Error('保护开关读回不一致');
+ notify(enabled?'已读回保护开启':'已读回保护关闭');
 });
+function showProtection(p){
+ const modern=p?.overcurrent_stop_supported===false;
+ const known=typeof p?.enabled==='boolean';
+ if(!known)protectionDirty=false;
+ if(!protectionDirty)protection.checked=p?.enabled===true;
+ protection.disabled=!known;
+ root.querySelector('#protection-name').textContent=modern?'电源保护':known?'软件过流保护':'保护开关';
+ root.querySelector('#limits-label').hidden=root.querySelector('#limits-apply').hidden=modern||!known;
+ const mode=modern?(p.enabled?'电源保护已开启，过流仅记录':'电源保护已关闭，电流、低压和供电采样异常仅记录，不拦启动也不停机'):
+   known?'软件过流保护'+(p.enabled?'已开启':'已关闭'):'等待主板回读';
+ root.querySelector('#protect').textContent=(p?.latched?'保护已锁定 · '+p.reason+' · ':'')+mode;
+}
 bind(root,'limits-apply',async()=>{const current_limit_a=root.querySelector('#limits').value.split(',').map(Number);
 if(current_limit_a.length!==5||current_limit_a.some(v=>!Number.isFinite(v)||v<=0))throw Error('请输入五个正数阈值');
 await group('configure',{current_limit_a,hold_ms:100});
@@ -327,13 +353,7 @@ bind(root,'identity',async()=>{await api('/gcs/api/servos/identity',{servo:selec
 notify('通道档案已保存');
 });
  const update=s=>{if(!root.isConnected)return;
-const guard=s.protection||s.servo_group?.protection;
-const enabled=s.link?.connected?guard?.enabled:undefined;
-if(enabled!==lastGuard&&typeof enabled==='boolean')protection.checked=enabled;
-lastGuard=enabled;
-root.querySelector('#protect').textContent=guard?.latched||s.servo_group?.fault_latched?
-  '保护已锁定：'+(guard?.reason||s.servo_group?.reason||'请读取故障原因'):
-  '主板电流保护：'+(enabled===true?'开启':enabled===false?'关闭':'等待主板回读');
+showProtection(s.servo_group?.protection??s.protection);
 root.querySelector('#sweep-status').textContent=`往复：${s.servo_live?.oscillating?'运行中':'未确认运行'} · 位置 ${s.servo_live?.position??'—'}`;
 };
 const unsub=subscribe(update);
