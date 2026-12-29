@@ -2,7 +2,7 @@
 
 ## 1.7.3-grasp3-n8r8 配套版本
 
-[抓取 v3 加密固件与校验说明](docs/experiments/pool-20261229/1.7.3-grasp3/README.md)
+[抓取 v3 加密固件与校验说明](docs/experiments/pool-20261229/1.7.3-grasp3/README.md) · [12 月 29 日试验记录](docs/experiments/pool-20261229/README.md)
 
 本分支保存 2026 年 12 月 29 日已刷入整机的 [主控源码](firmware/controller) 和 [8883 地面站](地面站)。主板已确认 OTA 启动，未以此认定水下抓取成功。抓取 v3 默认停滞确认 100 ms，合拢 1200 ms，前段快速包覆，末段减速。确认时间受有效压力帧间隔和下沉速度限制。原任务包中的显式时长仍然生效。
 
