@@ -17,6 +17,8 @@ typedef struct {
     wrist_stage_t stage;
     wrist_pull_t pull;
     float elapsed, start_error, position, recovery_s, settle_s;
+    float trend_mps;
+    uint64_t observed_ms;
     unsigned burst;
 } wrist_front_t;
 
@@ -58,6 +60,35 @@ static inline wrist_pull_t wrist_request(const water_task_t *t,const motion_snap
     return (wrist_pull_t){cap*fade*sqrtf(drive),slow-(slow-fast)*drive*fade};
 }
 
+/* A pull can produce a short rise followed by a rebound. Use the pressure
+ * trend as well as the instantaneous rate before scheduling another pull. */
+static inline void wrist_observe(wrist_front_t *a,const motion_snapshot_t *m)
+{
+    if(m->depth_rejected || m->depth_sample_ms<=a->observed_ms)return;
+    float dt=.001f*(m->depth_sample_ms-a->observed_ms);
+    float gain=(!a->observed_ms || dt>.45f)?1.f:dt/(.55f+dt);
+    a->trend_mps+=gain*(m->depth_rate_mps-a->trend_mps);
+    a->observed_ms=m->depth_sample_ms;
+}
+
+static inline wrist_pull_t wrist_assist_request(const wrist_front_t *a,const water_task_t *t,
+        const motion_snapshot_t *m)
+{
+    wrist_pull_t pull=wrist_request(t,m);
+    if(!pull.amplitude)return pull;
+    float level=.01f*water_wrist_aggression(t);
+    float up=fmaxf(0,-a->trend_mps);
+    float left=m->depth_error_m-fmaxf(1.4f,1.f/t->wrist_hz)*up;
+    if(left<=.05f || up>=.025f+.025f*level)return (wrist_pull_t){0};
+    if(t->wrist_variable){
+        /* Reduce the impulse near target without shortening the return. */
+        float fade=unified_clip((left-.05f)/.12f,0,1);
+        pull.amplitude*=sqrtf(fade);
+        if(pull.amplitude<.001f*t->wrist_amp_pct)return (wrist_pull_t){0};
+    }
+    return pull;
+}
+
 static inline void wrist_front_step(wrist_front_t *a,water_result_t *r,
         const motion_snapshot_t *m,float dt)
 {
@@ -68,7 +99,7 @@ static inline void wrist_front_step(wrist_front_t *a,water_result_t *r,
         a->elapsed=0;
     }
     if(a->stage==WR_READY || a->stage==WR_PREPARE){
-        wrist_pull_t pull=wrist_request(t,m);
+        wrist_pull_t pull=r->network?wrist_assist_request(a,t,m):wrist_request(t,m);
         if(pull.amplitude<.001f){
             a->stage=WR_READY;
             a->elapsed=0;
@@ -114,6 +145,15 @@ static inline void wrist_front_step(wrist_front_t *a,water_result_t *r,
             if(t->wrist_variable && fabsf(m->depth_error_m)<.09f && fabsf(m->depth_rate_mps)<.02f)
                 a->recovery_s=fmaxf(a->recovery_s,5*beat);
             a->settle_s=t->wrist_variable?fminf(beat,a->recovery_s):a->recovery_s;
+            if(r->network){
+                float level=.01f*water_wrist_aggression(t);
+                /* Slow cycles need a proportionally longer observation
+                 * window. Do not shorten it for a fast winch. */
+                float rest=(1.65f-level)*fmaxf(1,1.f/t->wrist_hz);
+                if(m->depth_error_m<.15f)rest=fmaxf(rest,4*beat);
+                a->recovery_s=fmaxf(a->recovery_s,rest);
+                a->settle_s=fminf(beat,a->recovery_s);
+            }
         }else if(u<close){
             a->stage=WR_CLOSE;
             a->position=a->pull.amplitude*wrist_cosine(u/close);
@@ -134,6 +174,7 @@ static inline void wrist_front_step(wrist_front_t *a,water_result_t *r,
 static inline void wrist_assist_update(wrist_front_t *a,water_result_t *r,
         const motion_snapshot_t *m,uint64_t now,float dt)
 {
+    if(r->network)wrist_observe(a,m);
     if(now<m->started_ms || now-m->started_ms<1000u*r->task.wrist_delay_s){
         r->wrist_phase="delay";
         r->wrist_pwm_us=wrist_pulse_us(&r->task,0);

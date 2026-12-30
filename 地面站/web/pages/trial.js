@@ -2,7 +2,7 @@ import {api,bind} from '../api.js';
 import {store,subscribe,fresh} from '../store.js';
 import {fields,fastRatios,wristFields,wristAssistId,wristAggressionId,wristVariableId,wristDelayId,checkWrist,
   graspFields,contactFields,wristGraspId,checkGrasp,schema,checkPackage,matchesTask} from '../water-package.js';
-import {waterAmplitude,wrists,protocol,taskProof,coordMap,maneuverId,maneuverTrial,fastStrokeId} from '../water-review.js';
+import {waterAmplitude,wrists,protocol,taskProof,coordMap,maneuverId,maneuverTrial,fastStrokeId,c5Id,c5Sha,c5Proof} from '../water-review.js';
 import {mountWaterReview} from '../components/water-review.js';
 import {downloadBoardLog} from './logs.js';
 
@@ -27,6 +27,7 @@ const boardTaskName=w=>w.task?.wrist_grasp===true?
   `#16 池底起浮 · 水面下 0.20 m · ${w.task.wrist_variable===true?'无级收腕 · 最快单拍':'固定收腕 · 扑腕单拍'} ${number(w.task.wrist_hz)} Hz · 幅度上限 ${w.task.wrist_amp_pct}% · 介入激进度 ${w.task.wrist_aggression??50}${w.task.wrist_delay_s?' · 不应期 '+w.task.wrist_delay_s+' s':''}`+
   (w.task.wrist_reverse===true?' · 注意：与本机腕向相反，2500 µs 展开':''):
   taskName(w.id,w.task?.forward_pct)+
+  (w.task?.c5_beta_pct!==undefined?' · C5 展腕 · 爆发度 '+w.task.c5_beta_pct+'%':'')+
   (w.task?.maneuver===true?' · 机动优先（试验）':'')+(w.task?.fast_stroke===true?
     ' · 快拍慢回（试验） · 相位最高 '+ratioText(w.task.stroke_ratio)+' · 上浮双程 '+ratioText(w.task.lift_ratio):'');
 const stages={idle:'待机',waiting_placement:'放置倒计时',running:'运行中',centering:'回中保持',
@@ -82,16 +83,19 @@ const wristReady=(b,m,t)=>wristCapable(b,t)&&sameContext(b,m)&&
   (t.wrist_aggression===undefined||m.water_wrist_aggression===undefined||aggressionCapable(m))&&
   (!t.wrist_variable||m.water_wrist_variable===undefined||variableCapable(m))&&
   Object.entries(wristCapability(t,b)).every(([k,v])=>m[k]===undefined||m[k]===v);
-const optionName=t=>t.wrist_grasp?'抓取':t.wrist_variable?'无级收腕':t.wrist_assist?'扑腕':t.maneuver?'机动':'池试';
+const optionName=t=>t.c5_beta_pct!==undefined?'C5 展腕宽幅':t.wrist_grasp?'抓取':t.wrist_variable?'无级收腕':t.wrist_assist?'扑腕':t.maneuver?'机动':'池试';
 const idleReadback=b=>['idle','complete','cancelled','failed'].includes(b?.pool_trial_state);
 const currentPlan=(p,b)=>p?.parameter_revision===b.parameter_revision && p.prior_session===b.session_id;
 const controllerId='r66-pilot9-adaptive-v1';
 const controllerName='自适应前级 · 九参数网络';
 const controllerWarning='未确认主板控制器：'+controllerName+'，禁止上传和启动';
 // Only a full board read grants the controller. water_allocator is a V3 #16 compatibility tag.
-const controllerCapable=(b,m)=>b?.water_controller===controllerId&&
-  (m?.water_controller===undefined||m.water_controller===controllerId);
-const trialReady=(b,m,id)=>controllerCapable(b,m)&&sameContext(b,m)&&idleReadback(b)&&
+const controllerCapable=(b,m,c5=false)=>b?.water_controller===controllerId&&
+  (m?.water_controller===undefined||m.water_controller===controllerId)&&
+  (!c5||(b?.water_c5===c5Id&&b?.water_c5_proof===c5Proof&&b?.water_c5_sha256===c5Sha&&
+    b.protection_enabled===true&&b.water_task_version===3&&b.water_task_sha256===taskProof&&
+    (m?.water_c5===undefined||m.water_c5===c5Id)));
+const trialReady=(b,m,id,c5=false)=>controllerCapable(b,m,c5)&&sameContext(b,m)&&idleReadback(b)&&
   (id!==16||b.water_allocator===coordMap);
 
 export function mount(root){
@@ -137,6 +141,16 @@ export function mount(root){
       <div id="trial-modes">
         ${segment('kind',[15,16,10,11],modes)}
         ${segment('wrist',[2,1],wrists)}
+        <label class="trial-log wrist-preset" id="c5-row">
+          <input type="checkbox" id="c5-open" autocomplete="off" aria-controls="c5-settings">
+          <strong>C5 展腕宽幅网络</strong><span>Roll / Flap ≤ 54.9°</span>
+        </label>
+        <div id="c5-settings" hidden>
+          <label for="c5_beta_pct">爆发度 <output id="c5-beta-value">50%</output></label>
+          <input id="c5_beta_pct" type="range" min="0" max="100" step="1" value="50" aria-describedby="c5-note">
+          <div class="c5-scale"><span>偏高频</span><span>偏大 Roll</span></div>
+          <small id="c5-note">S2 全展 500 µs · 过流保护与运动日志必开 · 启动前确认腕膜已展开</small>
+        </div>
       </div>
       <div id="wrist-gait" hidden>
         <div class="trial-inputs" id="wrist-delay-row">
@@ -236,6 +250,8 @@ export function mount(root){
   const el=id=>root.querySelector('#'+id);
   const start=el('trial-start'),upload=el('trial-upload'),maneuver=el('maneuver');
   const fast=el('fast-stroke'),logging=el('log_enabled');
+  const c5=el('c5-open'),c5Beta=el('c5_beta_pct');
+  const c5Selected=()=>c5.checked===true;
   const assist=el('wrist-assist'),reverse=el('wrist_reverse');
   const grasp=el('wrist-grasp'),autoRelease=el('grasp_auto_release');
   const wristMode=()=>assist.checked||grasp.checked;
@@ -250,7 +266,7 @@ export function mount(root){
     el('command-status').textContent=text;
     el('command-status').classList.toggle('bad',error);
   };
-  const key=()=>`r66.task.v3.${kind}.${wrist}${grasp.checked?'.grasp3':assist.checked?'.wrist':''}`;
+  const key=()=>`r66.task.v3.${kind}.${wrist}${grasp.checked?'.grasp3':assist.checked?'.wrist':c5Selected()?'.c5':''}`;
   const values=(defs=fields)=>Object.fromEntries(Object.keys(defs).map(k=>[k,el(k).valueAsNumber]));
   const graspValues=()=>({wrist_grasp:true,wrist_reverse:false,grasp_auto_release:autoRelease.checked,...values(graspFields)});
   const delay=el('wrist_delay_s');
@@ -276,6 +292,7 @@ export function mount(root){
     water_task.ballast_g=el('ballast_g').value===''?null:el('ballast_g').valueAsNumber;
     if(maneuver.checked)water_task.maneuver=true;
     if(fast.checked)Object.assign(water_task,{fast_stroke:true},ratios);
+    if(c5Selected())water_task.c5_beta_pct=c5Beta.valueAsNumber;
     if(assist.checked)Object.assign(water_task,wristValues());
     if(grasp.checked)Object.assign(water_task,graspValues());
     return checkPackage({schema,trial_id:kind,wrist,weight_mn,water_task});
@@ -347,6 +364,15 @@ export function mount(root){
     if(Number.isFinite(v.forward_pct))slider.value=v.forward_pct;
     el('forward-guard').hidden=!(cachedFull&&v.forward_pct===100);
     el('forward-zero').hidden=kind!==16||v.forward_pct!==0;
+    const wide=c5Selected();
+    el('c5-settings').hidden=!wide;
+    el('c5-beta-value').value=c5Beta.value+'%';
+    if(wide){
+      maneuver.checked=false;fast.checked=false;
+      el('maneuver-row').hidden=true;el('fast-stroke-row').hidden=true;
+      el('plan').textContent=`C5 展腕 · A ≤ ${number(v.a_deg)}° / B ≤ ${number(v.b_deg)}° · 腕膜上方 2 mm（CAD） · 到时仅提醒`;
+      return;
+    }
     if(kind===16){
       el('b_deg').readOnly=v.forward_pct===0;
       if(v.forward_pct===0)el('b_deg').value=v.b_deg=40;
@@ -367,10 +393,12 @@ export function mount(root){
     if(pkg){
       assist.checked=pkg.water_task.wrist_assist===true;
       grasp.checked=pkg.water_task.wrist_grasp===true;
+      c5.checked=Number.isInteger(pkg.water_task.c5_beta_pct);
     }
     const aided=wristMode();
     kind=aided?16:Number(root.querySelector('[name=kind]:checked').value);
     wrist=aided?2:Number(root.querySelector('[name=wrist]:checked').value);
+    if(aided||wrist!==2)c5.checked=false;
     el('trial-modes').hidden=aided;
     el('wrist-gait').hidden=!assist.checked;
     el('grasp-settings').hidden=!grasp.checked;
@@ -383,17 +411,19 @@ export function mount(root){
       logging.checked=pkg?.water_task.log_enabled??true;
       el('ballast_g').value=pkg?.water_task.ballast_g??'';
     }
-    const max=waterAmplitude(wrist,kind,true);
-    el('a_deg').max=max;el('a_deg').min=kind===11?25:30;
-    el('b_deg').min=kind===16?30:20;
-    el('b_deg').readOnly=kind!==11&&kind!==16;
+    const max=c5Selected()?54.9:waterAmplitude(wrist,kind,true);
+    el('a_deg').max=max;el('a_deg').min=c5Selected()?30:kind===11?25:30;
+    el('b_deg').max=c5Selected()?54.9:40;el('b_deg').min=c5Selected()?30:kind===16?30:20;
+    el('b_deg').readOnly=!c5Selected()&&kind!==11&&kind!==16;
+    if(c5Selected())logging.checked=true;
     forward.min=slider.min=kind===16?0:1;
     el('forward-row').hidden=aided||(kind!==11&&kind!==16);
     for(const k of ['yaw_kp','yaw_kd','yaw_pct'])el(k).parentElement.hidden=kind!==15&&kind!==16;
-    const base=aided?wristDefaults:{a_deg:max,run_s:{15:60,10:16,11:8,16:8}[kind],forward_pct:kind===16?50:100};
+    const base=aided?wristDefaults:{a_deg:max,b_deg:c5Selected()?54.9:40,run_s:{15:60,10:16,11:8,16:8}[kind],forward_pct:kind===16?50:100};
     let saved;
     if(pkg)saved={...pkg.water_task,weight_mn:pkg.weight_mn};
     else try{if(reset)localStorage.removeItem(key());else saved=JSON.parse(localStorage.getItem(key()));}catch{}
+    c5Beta.value=saved?.c5_beta_pct??50;
     // Copy the previous local setup once. Explicit imports retain their own timings.
     if(grasp.checked&&!pkg&&!reset&&!saved){
       try{
@@ -425,7 +455,7 @@ export function mount(root){
       // A legacy cache carries tuning, not a mode choice. Imported packages are explicit.
       autoVariable=!pkg&&!variable.checked&&!saved?.fixedWrist;
     }
-    if(kind!==11&&kind!==16)el('b_deg').value=40;
+    if(!c5Selected()&&kind!==11&&kind!==16)el('b_deg').value=40;
     plan();
   }
   load();
@@ -449,9 +479,13 @@ export function mount(root){
     el('trial-fields').oninput({target:aggression});
   };
   el('trial-fields').oninput=e=>{
-    if(e.target.type==='radio'||e.target===assist||e.target===grasp){
+    if(e.target.type==='radio'||e.target===assist||e.target===grasp||e.target===c5){
+      if(e.target===c5&&c5.checked&&(wrist!==2||wristMode())){
+        c5.checked=false;return inform('C5 仅限固定展腕任务',true);
+      }
       if(e.target!==assist)assist.checked=false;
       if(e.target!==grasp)grasp.checked=false;
+      if(e.target===c5&&c5.checked){maneuver.checked=false;fast.checked=false;}
       load();changed();return;
     }
     if(Object.hasOwn(fastRatios,e.target.id)){
@@ -470,6 +504,7 @@ export function mount(root){
     if(Object.keys(fields).every(k=>el(k).validity.valid)&&(!assist.checked||!el('wrist-preview').hidden)&&
        (!grasp.checked||!el('grasp-preview').hidden)){
       const saved=assist.checked?{...values(),...wristValues()}:values();
+      if(c5Selected())saved.c5_beta_pct=c5Beta.valueAsNumber;
       if(grasp.checked)Object.assign(saved,values(graspFields));
       if(!delayExplicit)delete saved.wrist_delay_s;
       if(assist.checked&&!variable.checked&&!autoVariable)saved.fixedWrist=true;
@@ -492,7 +527,7 @@ export function mount(root){
     try{
       const a=document.createElement('a');
       a.href=URL.createObjectURL(new Blob([JSON.stringify(draft(),null,2)],{type:'application/json'}));
-      const suffix=grasp.checked?'-grasp':assist.checked?(variable.checked?'-wrist-variable':'-wrist'):'';
+      const suffix=grasp.checked?'-grasp':assist.checked?(variable.checked?'-wrist-variable':'-wrist'):c5Selected()?'-c5-open':'';
       a.download='R66-'+kind+'-W'+wrist+'-'+el('run_s').value+'s'+suffix+(maneuver.checked?'-maneuver':'')+(fast.checked?'-fast':'')+'.json';
       a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1500);
     }catch(e){inform(e.message,true);}
@@ -582,9 +617,10 @@ export function mount(root){
     }
     if(staged && (activeStages.includes(stage) || on || lock))staged=null;
     const blocked=busy||!available(m);
-    const controllerOK=live&&controllerCapable(last,m);
-    el('trial-controller').textContent=!live?'控制器：'+controllerName+'（离线草稿）':
-      controllerOK?'控制器：'+controllerName:controllerWarning;
+    const controllerOK=live&&controllerCapable(last,m,c5Selected());
+    el('trial-controller').textContent=!live?'控制器：'+(c5Selected()?c5Id:controllerName)+'（离线草稿）':
+      controllerOK?'控制器：'+(c5Selected()?c5Id:controllerName):
+      c5Selected()?'请核对 C5 固件、展腕模型及过流保护':controllerWarning;
     el('trial-controller').classList.toggle('bad',live&&!controllerOK);
     const ready=live&&maneuverReady(last,m);
     maneuver.disabled=wristMode()||!maneuverTrial(kind)||(live&&!ready&&!maneuver.checked);
@@ -597,6 +633,9 @@ export function mount(root){
     el('fast-ratios').hidden=!fast.checked;
     const tuningLocked=busy||acceptedFrom!==null||activeStages.includes(stage)||
       activeStages.includes(last?.pool_trial_state)||m.active||m.pwm_enabled;
+    c5.disabled=wristMode()||wrist!==2||!!tuningLocked;
+    c5Beta.disabled=!c5Selected()||!!tuningLocked;
+    logging.disabled=c5Selected()||!!tuningLocked;
     for(const k of Object.keys(fastRatios))el(k).disabled=!fast.checked||!!tuningLocked;
     for(const k of [...Object.keys(wristFields),'wrist_reverse','wrist_aggression','wrist-standard'])el(k).disabled=!assist.checked||!!tuningLocked;
     for(const k of [...Object.keys(graspFields),'grasp_auto_release','contact-reset'])el(k).disabled=!grasp.checked||!!tuningLocked;
@@ -634,8 +673,8 @@ export function mount(root){
       !controllerOK?'未确认网络控制器 · 不可上传':
       graspReady?'主板支持抓取 v3':'未确认主板抓取能力或任务上下文 · 不可上传';
     el('grasp-status').classList.toggle('bad',live&&!graspReady);
-    const selectedReady=live&&trialReady(last,m,kind)&&
-      (grasp.checked?graspReady:assist.checked?assistedReady:fast.checked?fastReady:!maneuver.checked||ready);
+    const selectedReady=live&&trialReady(last,m,kind,c5Selected())&&
+      (c5Selected()?controllerOK:(grasp.checked?graspReady:assist.checked?assistedReady:fast.checked?fastReady:!maneuver.checked||ready));
     if(staged && (!selectedReady || last.water_plan?.plan_id!==staged.plan_id ||
         !currentPlan(last.water_plan,last)||!matchesTask(last.water_plan,staged.pkg))){
       inform(controllerOK?optionName(staged.pkg.water_task)+'任务确认已失效，请重新上传':controllerWarning,true);
@@ -699,18 +738,19 @@ export function mount(root){
     const m={...store.state.motion};
     const body={action:launch?'water_launch':'water_upload',trial_id:kind,wrist,weight_mn:pkg.weight_mn,water_task:pkg.water_task,
       device_id:m.device_id,boot_id:m.boot_id,prior_session:m.session_id,parameter_revision:m.parameter_revision,
-      confirm_water:protocol,clearance_sha256:taskProof};
+      confirm_water:protocol,clearance_sha256:c5Selected()?c5Proof:taskProof};
     if(launch)body.plan_id=staged.plan_id;
     const n=++epoch,task=pkg.water_task,name=optionName(task);
-    const ready=(b,m)=>trialReady(b,m,kind)&&
-      (usesWrist(task)?wristReady(b,m,task):!task.maneuver||maneuverReady(b,m,task.fast_stroke));
+    const ready=(b,m)=>trialReady(b,m,kind,c5Selected())&&
+      (c5Selected()?controllerCapable(b,m,true):
+       usesWrist(task)?wristReady(b,m,task):!task.maneuver||maneuverReady(b,m,task.fast_stroke));
     pendingOption={n,name};
     ++readIndex;busy=true;staged=null;status();inform(launch?'正在启动':'正在上传任务');
     try{
       const before=await readTask();
       if(n!==epoch)return;
       const current=store.state.motion||{};
-      if(!controllerCapable(before,current))throw Error(controllerWarning);
+      if(!controllerCapable(before,current,c5Selected()))throw Error(controllerWarning);
       if(!available(current)||!ready(before,current)||!sameContext(before,m))
         throw Error('未确认当前主板'+name+'能力或状态，未发送命令');
       const previous=before.water_plan;
@@ -723,7 +763,7 @@ export function mount(root){
       const b=await readTask();
       if(n!==epoch)return;
       if(!b)throw Error('未取得主板任务回读');
-      if(!controllerCapable(b,store.state.motion))
+      if(!controllerCapable(b,store.state.motion,c5Selected()))
         throw Error(launch?'启动已受理，控制器回读不一致，请核实主板状态，未重发':controllerWarning);
       if(!launch){
         const p=b.water_plan;

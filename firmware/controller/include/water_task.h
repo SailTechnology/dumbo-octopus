@@ -4,6 +4,20 @@
 #include <math.h>
 
 #define WATER_CONTROLLER_ID "r66-pilot9-adaptive-v1"
+#define WATER_C5_ID "r66-c5-open-v1"
+/* D8 fixed-open geometry and oscillator, bound by docs/r66_c5_gate.json. */
+#define C5_REFERENCE_ID "geometric_center_v1"
+#define C5_REFERENCE_SHA256 "bc0776bfa7cc9f8187e1ddb3b5a8b1ba69b5c9920017d4b7ff29164b02f87797"
+#define C5_GEOMETRY_SHA256 "7bc7d002696dd812acb4e2891694b3c958106447829c40b76e7ef93cf0e128a4"
+#define C5_MOTION_SHA256 "73cb390683133e29518b44cb1e2a759cb1e4b245bf13df02c2a7e094541cd3f3"
+#define C5_OPEN_US 500u
+#define C5_MAX_DEG 54.9f
+#define C5_RATE_DPS (60.f/.066f)
+#if defined(ESP_PLATFORM) && !defined(BOARD_PROFILE_N8R8)
+#define WATER_C5_SUPPORTED 0
+#else
+#define WATER_C5_SUPPORTED 1
+#endif
 #define WATER_MANEUVER_ID "r66-maneuver-v1"
 #define WATER_FAST_ID "r66-fast-v1"
 #define WATER_WRIST_ASSIST_ID "r66-wrist-v2"
@@ -29,13 +43,15 @@
 #define WATER_TASK_FIELDS(X) \
     X(wait_s,1,60) X(run_s,3,120) \
     X(min_hz,.2f,1.5f) X(start_hz,.8f,1.5f) X(max_hz,.8f,1.5f) \
-    X(a_deg,25,45) X(b_deg,20,40) \
+    X(a_deg,25,C5_MAX_DEG) X(b_deg,20,C5_MAX_DEG) \
     X(depth_kp,0,3) X(depth_ki,0,1) X(depth_kd,0,4) \
     X(yaw_kp,0,.2f) X(yaw_kd,0,.15f) X(yaw_pct,1,100) X(forward_pct,0,100)
 
 typedef struct {
     bool enabled;
     bool log_enabled;
+    bool c5;
+    uint8_t c5_beta_pct;
     int ballast_g; /* -1 = unrecorded; not the net weight prior */
 #define TASK_FIELD(k,lo,hi) float k;
     WATER_TASK_FIELDS(TASK_FIELD)
@@ -94,6 +110,10 @@ static inline bool water_task_valid(const water_task_t *t)
 #define CHECK_TASK_FIELD(k,lo,hi) if(!isfinite(t->k) || t->k<(lo) || t->k>(hi))return false;
     WATER_TASK_FIELDS(CHECK_TASK_FIELD)
 #undef CHECK_TASK_FIELD
+    if(t->c5){
+        if(!WATER_C5_SUPPORTED || !t->log_enabled || t->c5_beta_pct>100 || water_wrist_active(t) ||
+           t->fast_stroke || t->maneuver || t->a_deg<30 || t->b_deg<30)return false;
+    }else if(t->c5_beta_pct || t->a_deg>45 || t->b_deg>40)return false;
     if(t->wrist_assist?(t->wrist_delay_s<1 || t->wrist_delay_s>15):t->wrist_delay_s!=0)return false;
     if(t->wrist_aggression_set?(!t->wrist_assist || t->wrist_aggression>100):t->wrist_aggression!=0)return false;
 #define CONTACT_VALID(k,lo,hi,def) if(t->wrist_grasp ? (t->k<lo || t->k>hi) : t->k!=0)return false;

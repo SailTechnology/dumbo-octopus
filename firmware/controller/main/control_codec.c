@@ -69,9 +69,18 @@ static bool decode_water_task(const cJSON *o,water_task_t *t,bool upload)
             t->ballast_g=(int)grams;
         }
         expected+=2;
+        if(cJSON_GetObjectItemCaseSensitive(o,"c5_beta_pct")){
+            uint32_t beta;
+            if(!integer(o,"c5_beta_pct",&beta,100) ||
+               cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(o,"a_deg"))>54.9 ||
+               cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(o,"b_deg"))>54.9)return false;
+            t->c5=true;
+            t->c5_beta_pct=(uint8_t)beta;
+            ++expected;
+        }
         const cJSON *maneuver=cJSON_GetObjectItemCaseSensitive(o,"maneuver");
         if(maneuver){
-            if(!cJSON_IsBool(maneuver))return false;
+            if(t->c5 || !cJSON_IsBool(maneuver))return false;
             t->maneuver=cJSON_IsTrue(maneuver);
             ++expected;
         }
@@ -151,7 +160,8 @@ static bool decode(const char *route,const char *action,const cJSON *o,control_c
 {
     if(!cJSON_IsObject(o)||!action)return false;
     if(!strcmp(action,"stop")){c->op=CONTROL_STOP;return true;}
-    if(has_wrist_options(o) || cJSON_GetObjectItemCaseSensitive(o,"fast_stroke") ||
+    if(has_wrist_options(o) || cJSON_GetObjectItemCaseSensitive(o,"c5_beta_pct") ||
+       cJSON_GetObjectItemCaseSensitive(o,"fast_stroke") ||
        cJSON_GetObjectItemCaseSensitive(o,"stroke_ratio") || cJSON_GetObjectItemCaseSensitive(o,"lift_ratio"))return false;
     /* A misrouted wrist command must not become an unguarded legacy start. */
     bool upload=!strcmp(action,"water_upload");
@@ -276,8 +286,10 @@ static bool decode(const char *route,const char *action,const cJSON *o,control_c
             if(upload && (!task || !water_trial(trial_id)))return false;
             if(task && !water_profile(trial_id))return false;
             if(water_profile(trial_id)){
+                const char *required=upload?WATER_TASK_SHA256:WATER_CLEARANCE_SHA256;
+                if(upload && cJSON_GetObjectItemCaseSensitive(task,"c5_beta_pct"))required=C5_PROOF;
                 if(!cJSON_IsString(water) || strcmp(water->valuestring,WATER_PROTOCOL) ||
-                   !cJSON_IsString(proof) || strcmp(proof->valuestring,upload?WATER_TASK_SHA256:WATER_CLEARANCE_SHA256))return false;
+                   !cJSON_IsString(proof) || strcmp(proof->valuestring,required))return false;
                 const cJSON *item;
                 cJSON_ArrayForEach(item,o){
                     const char *k=item->string;

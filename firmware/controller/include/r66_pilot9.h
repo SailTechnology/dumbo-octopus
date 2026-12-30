@@ -1,5 +1,6 @@
 #pragma once
 #include "r66_pilot9_model.h"
+#include "r66_c5.h"
 
 /* Keep the 12-float DML1 row. Under WATER_CONTROLLER_ID the four former
  * timing fields are the positive, per-side rates at phases 0 and pi. */
@@ -17,9 +18,15 @@ static inline pilot9_gait_t pilot9_unpack(const float q[UQ_COUNT])
 
 /* The simulator allows 870 deg/s. Respect the slower standard V1 setup
  * and the tighter sweep envelope throughout each changing gait. */
-static inline void pilot9_rate_bound(float *v0,float *vp,float room)
+static inline void pilot9_rate_bound(float *v0,float *vp,float room,float symmetric)
 {
     float mean=sqrtf(*v0 * *vp);
+    if(mean>=room && symmetric>room){
+        /* The ordinary bound already makes this pair symmetric. Retain
+         * more common acceleration, never invent a left/right timing bias. */
+        *v0=*vp=fminf(mean,symmetric);
+        return;
+    }
     float d=unified_clip(mean-1,1-room,room-1);
     float ratio=room/(1+fabsf(d));
     float side=unified_clip(sqrtf(*v0 / *vp),1/ratio,ratio);
@@ -28,7 +35,7 @@ static inline void pilot9_rate_bound(float *v0,float *vp,float room)
 }
 
 static inline void pilot9_limits(pilot9_gait_t *g,const water_task_t *t,
-        float min_hz,float max_hz,float a,float b,float limit)
+        float min_hz,float max_hz,float a,float b,float limit,bool lifting)
 {
     float hz=unified_clip(g->f,min_hz,max_hz);
     /* Preserve f*B if a user's higher frequency floor binds. */
@@ -40,10 +47,45 @@ static inline void pilot9_limits(pilot9_gait_t *g,const water_task_t *t,
         float k=(limit-.05f)/sweep;
         g->a*=k;g->c*=k;g->d*=k;
     }
-    float peak=t->fast_stroke?870.f:450.f;
+    float peak=t->c5?C5_RATE_DPS:t->fast_stroke?870.f:450.f;
     float room=fmaxf(1,peak/(2*MOTION_PI*hz*fmaxf(1,fmaxf(fabsf(g->a),g->b))));
-    pilot9_rate_bound(&g->r0,&g->rp,room);
-    pilot9_rate_bound(&g->l0,&g->lp,room);
+    float symmetric=room;
+    if(lifting && g->a>g->b && room<1.30f){
+        /* Symmetric timing: p'=1+h*cos(2*phase), 0<=h<=.30. Within pi/6
+         * of k*pi, |sin(p-pi/6)| <= sin(2.30*pi/6) < .935 for Roll.
+         * Elsewhere p'<=1+h/2. Flap still needs the full peak bound. */
+        float flap=peak/(2*MOTION_PI*hz*fmaxf(1,g->b));
+        symmetric=fminf(fminf(1.30f,flap),fminf(room/.935f,2*room-1));
+    }
+    pilot9_rate_bound(&g->r0,&g->rp,room,symmetric);
+    pilot9_rate_bound(&g->l0,&g->lp,room,symmetric);
+}
+
+static inline void pilot9_update_trim(water_work_t *w,const water_result_t *r,
+        motion_snapshot_t *m)
+{
+    if(m->depth_rejected || m->depth_sample_ms<=w->local_since_ms)return;
+    float dt=.001f*(m->depth_sample_ms-w->local_since_ms);
+    w->local_since_ms=m->depth_sample_ms;
+    unified_state_t *s=&m->unified;
+    if(w->transient || dt>.21f || s->ramp<1)return;
+    float z=m->depth_error_m,v=m->depth_rate_mps;
+    bool loaded=r->task.wrist_grasp &&
+        (w->grasp.stage==GR_LIFT || w->grasp.stage==GR_ARRIVED);
+    /* A fast rise on approach can mean loss of the payload, even after
+     * arrival. Shed only positive trim, without declaring a slip. */
+    if(loaded && z<.15f && v<-.025f && s->depth_integral_force>0){
+        s->depth_integral_force=fmaxf(0,s->depth_integral_force-
+            dt*unified_clip(2*(-v-.025f),0,.060f));
+        return;
+    }
+    /* A loaded equilibrium can lie outside the normal 10 cm window.
+     * Don't integrate into an already saturated positive command. */
+    if(loaded && z>0 && (s->target[2]>.31f || s->residual[2]>.010f))return;
+    bool slow=loaded && z>.05f && z<.25f && v>-.020f;
+    if(fabsf(v)<.035f && (fabsf(z)<.10f || slow))
+        s->depth_integral_force=water_balance_limit(r,s->depth_integral_force+
+            m->config.unified_depth_ki*dt*unified_clip(z,-.05f,slow?.15f:.05f));
 }
 
 /* Depth positive down. Requests are in N here, converted to mN once at
@@ -57,22 +99,48 @@ static inline float pilot9_vertical(water_work_t *w,water_result_t *r,motion_sna
         /* Command negative heave at rest, even with zero/positive buoyancy.
          * Brake by speed, never by predicted depth at the contact surface. */
         if(w->grasp.stage==GR_SEEK)return unified_clip(4.f*(v-.025f),-.065f,.16f);
-        if(w->grasp.stage==GR_TOUCH)return 0;
-        return unified_clip(z+3*v,-.02f,0);
+        /* Contact depth is not a hold target. Do not fight the closing
+         * impulse; load the fins gently once the wrist has fully closed. */
+        if(w->grasp.stage!=GR_SECURE)return 0;
+        float remaining=m->depth_m-.01f*r->task.grasp_release_cm;
+        float support=c->unified_net_weight_n+c->unified_depth_kd*fminf(v,0);
+        return unified_clip(support,0,fminf(.10f,fmaxf(0,remaining)))*wrist_cosine(2*w->grasp.elapsed);
     }
     float prior=c->unified_net_weight_n;
-    if(!m->depth_rejected && m->depth_sample_ms>w->local_since_ms){
-        float dt=.001f*(m->depth_sample_ms-w->local_since_ms);
-        w->local_since_ms=m->depth_sample_ms;
-        if(!w->transient && dt<=.21f && fabsf(z)<.10f && fabsf(v)<.035f && s->ramp>=1){
-            s->depth_integral_force=water_balance_limit(r,s->depth_integral_force+
-                c->unified_depth_ki*dt*unified_clip(z,-.05f,.05f));
+    pilot9_update_trim(w,r,m);
+    float balance=prior+s->depth_integral_force;
+    if(r->task.wrist_grasp && w->grasp.stage==GR_RELEASE && balance>prior)
+        balance=prior+w->grasp.position*s->depth_integral_force;
+    /* The short-window derivative can exceed 20 cm/s during a pull, even
+     * with 60 cm left. Blend back to the normal damper on approach. */
+    float rate=v;
+    if(r->task.wrist_assist){
+        float far=unified_clip((z-.025f)/.10f,0,1);
+        rate+=far*(w->front.trend_mps-v);
+    }
+    float correction=c->unified_depth_kp*z+c->unified_depth_kd*rate;
+    float demand=balance+correction/r66_coord_estimate(&w->adaptive).lift_scale;
+    if(!isfinite(demand))return demand;
+    if(r->task.wrist_assist){
+        demand=wrist_fin_demand(&w->front,&r->task,demand,balance);
+        /* The trend suppresses a sign reversal but can still request full
+         * lift during the impulse. Use fast rise only to shed excess lift. */
+        float relief=unified_clip((-v-.05f)/.10f,0,1);
+        float ceiling=.32f-relief*(.32f-fmaxf(0,balance));
+        if(demand>ceiling){
+            s->flags|=U_FORCE_LIMITED;
+            demand=ceiling;
         }
     }
-    float balance=prior+s->depth_integral_force;
-    float correction=c->unified_depth_kp*z+c->unified_depth_kd*v;
-    float demand=balance+correction/r66_coord_estimate(&w->adaptive).lift_scale;
-    if(r->task.wrist_assist)demand=wrist_fin_demand(&w->front,&r->task,demand,balance);
+    if(r->task.wrist_assist || (r->task.wrist_grasp && w->grasp.stage==GR_LIFT)){
+        /* Coast while still below the goal. Restore signed braking smoothly
+         * over the first 2 cm of overshoot. Seek and ordinary hold are independent. */
+        float floor_n=-.32f*unified_clip(-z/.02f,0,1);
+        if(demand<floor_n){
+            s->flags|=U_FORCE_LIMITED;
+            demand=floor_n;
+        }
+    }
     return demand;
 }
 
@@ -109,7 +177,10 @@ static inline bool pilot9_demand(water_work_t *w,water_result_t *r,motion_snapsh
     s->target[3]=.012f*yaw;
     s->target[2]=unified_clip(z,-.32f,.32f);
     if(s->target[2]!=z)s->flags|=U_FORCE_LIMITED;
-    if(!pilot9_inverse(s->target[4]*1000,s->target[2]*1000,s->target[3]*1000,wrist,goal))return false;
+    if(t->c5){
+        if(wrist!=1 || !c5_inverse(s->target[4]*1000,s->target[2]*1000,s->target[3]*1000,
+                                   .01f*t->c5_beta_pct,goal))return false;
+    }else if(!pilot9_inverse(s->target[4]*1000,s->target[2]*1000,s->target[3]*1000,wrist,goal))return false;
     if(t->fast_stroke){
         /* Requested timing boost is applied to the network's own two
          * rate pairs, then bounded by the common joint-speed envelope. */
@@ -142,6 +213,10 @@ static inline bool pilot9_step(water_work_t *w,water_result_t *r,motion_snapshot
     }else if(t->wrist_grasp){
         grasp_stage_t before=w->grasp.stage;
         grasp_step(&w->grasp,r,m,now,dt);
+        /* Shed the extra upward trim with the release command. Actual
+         * detachment is unknown; normal trim resumes after opening. */
+        if(before==GR_RELEASE && w->grasp.stage==GR_DONE)
+            s->depth_integral_force=fminf(0,s->depth_integral_force);
         if(before!=w->grasp.stage)clock->next=0;
         transient=grasp_transient(&w->grasp);
         wrist=1-2*w->grasp.position;
@@ -156,12 +231,13 @@ static inline bool pilot9_step(water_work_t *w,water_result_t *r,motion_snapshot
     if(!w->gyro_clip_ms)s->filtered_yaw_rate_dps+=dt/(.15f+dt)*(rate-s->filtered_yaw_rate_dps);
     clock->elapsed+=dt;
     clock->next-=dt;
+    bool lifting=t->wrist_grasp && w->grasp.stage==GR_LIFT;
     if(clock->next<=0){
         clock->next+=.020f;
         s->flags=U_MODEL_EXTRAPOLATED;
         pilot9_gait_t goal;
         if(!pilot9_demand(w,r,m,wrist,&goal))return false;
-        pilot9_limits(&goal,t,min_hz,max_hz,a,b,limit);
+        pilot9_limits(&goal,t,min_hz,max_hz,a,b,limit,lifting);
         pilot9_pack(s->goal,&goal);
         if(s->allocations==1){
             float start=s->q[U_F];
@@ -177,7 +253,7 @@ static inline bool pilot9_step(water_work_t *w,water_result_t *r,motion_snapshot
         else s->q[i]+=blend*(s->goal[i]-s->q[i]);
     }
     pilot9_gait_t gait=pilot9_unpack(s->q);
-    pilot9_limits(&gait,t,min_hz,max_hz,a,b,limit);
+    pilot9_limits(&gait,t,min_hz,max_hz,a,b,limit,lifting);
     pilot9_pack(s->q,&gait);
     float phase=s->phase;
     s->phase=fmodf(phase+2*MOTION_PI*gait.f*dt,2*MOTION_PI);
@@ -186,11 +262,13 @@ static inline bool pilot9_step(water_work_t *w,water_result_t *r,motion_snapshot
     s->last_dt=dt;
     if(s->ramp<1)s->flags|=U_STARTING;
     float force[3];
-    if(!pilot9_angles(&gait,s->phase,s->angles_deg) || !pilot9_forward(&gait,wrist,force))return false;
+    if(!pilot9_angles(&gait,s->phase,s->angles_deg))return false;
+    if(t->c5?!c5_forward(&gait,force):!pilot9_forward(&gait,wrist,force))return false;
     s->wrench[0]=force[0]*.001f;s->wrench[2]=force[1]*.001f;s->wrench[5]=force[2]*.001f;
     s->residual[2]=s->target[2]-s->wrench[2];
     s->residual[3]=s->target[3]-s->wrench[5];
     s->residual[4]=s->target[4]-s->wrench[0];
     return motion_range(gait.f,min_hz,max_hz) && fabsf(gait.a)+fabsf(gait.c)+fabsf(gait.d)<=limit &&
-        fabsf(gait.a)<=a && motion_range(gait.b,0,b) && water_angles_within(limit,s->angles_deg);
+        fabsf(gait.a)<=a && motion_range(gait.b,0,b) &&
+        (t->c5?water_c5_angles(s->angles_deg):water_angles_within(limit,s->angles_deg));
 }

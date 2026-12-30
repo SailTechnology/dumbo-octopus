@@ -36,6 +36,12 @@ static void report_task(cJSON *parent,const water_task_t *t)
     if(t->ballast_g<0)cJSON_AddNullToObject(task,"ballast_g");
     else cJSON_AddNumberToObject(task,"ballast_g",t->ballast_g);
     if(t->maneuver)cJSON_AddBoolToObject(task,"maneuver",true);
+    if(t->c5){
+        /* The float32 representation of 54.9 exceeds the wire limit. */
+        if(t->a_deg==C5_MAX_DEG)cJSON_SetNumberValue(cJSON_GetObjectItemCaseSensitive(task,"a_deg"),54.9);
+        if(t->b_deg==C5_MAX_DEG)cJSON_SetNumberValue(cJSON_GetObjectItemCaseSensitive(task,"b_deg"),54.9);
+        cJSON_AddNumberToObject(task,"c5_beta_pct",t->c5_beta_pct);
+    }
     if(t->fast_stroke){
         cJSON_AddBoolToObject(task,"fast_stroke",true);
         cJSON_AddNumberToObject(task,"stroke_ratio",t->stroke_ratio);
@@ -86,12 +92,14 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON *o=cJSON_CreateObject();
     const water_result_t *water=&trial.water;
     bool pilot=water->network && water->session && water->session==s.session_id;
+    const char *network_model=water->task.c5?WATER_C5_ID:"sq35-nine-v1";
+    const char *network_sha=water->task.c5?C5_SHA:PILOT9_SHA;
     cJSON_AddStringToObject(o,"device_id",id);
     cJSON_AddStringToObject(o,"protocol","dumbo_motion_v1");
     cJSON_AddStringToObject(o,"waveform",pilot?"pilot9-rate-v1":s.config.controller_id==3?"r66_archive_combined_v1":s.config.waveform_id?"asymmetric_triangle_v1":"sine_quadrature_v1");
     cJSON_AddBoolToObject(o,"unified_active",s.active && s.config.stabilize && s.config.controller_id==3);
-    cJSON_AddStringToObject(o,"model_reference_id",pilot?"sq35-nine-v1":R66_REFERENCE_ID);
-    cJSON_AddStringToObject(o,"yaw_model_id",pilot?"sq35-nine-v1":UNIFIED_YAW_MODEL_ID);
+    cJSON_AddStringToObject(o,"model_reference_id",pilot?network_model:R66_REFERENCE_ID);
+    cJSON_AddStringToObject(o,"yaw_model_id",pilot?network_model:UNIFIED_YAW_MODEL_ID);
     cJSON_AddStringToObject(o,"yaw_controller_id",pilot?WATER_CONTROLLER_ID:UNIFIED_YAW_CONTROLLER_ID);
     if(!pilot)cJSON_AddNumberToObject(o,"side_warp_limit",UNIFIED_SIDE_WARP_LIMIT);
     cJSON_AddNumberToObject(o,"filtered_heading_rate_dps",s.unified.filtered_yaw_rate_dps);
@@ -132,6 +140,11 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON_AddStringToObject(o,"water_protocol",WATER_PROTOCOL);
     cJSON_AddNumberToObject(o,"water_direct_id",WATER_DIRECT);
     cJSON_AddStringToObject(o,"water_controller",WATER_CONTROLLER_ID);
+    if(WATER_C5_SUPPORTED){
+        cJSON_AddStringToObject(o,"water_c5",WATER_C5_ID);
+        cJSON_AddStringToObject(o,"water_c5_proof",C5_PROOF);
+        cJSON_AddStringToObject(o,"water_c5_sha256",C5_SHA);
+    }
     cJSON_AddStringToObject(o,"water_allocator",WATER_COORD_ID);
     cJSON_AddStringToObject(o,"water_maneuver",WATER_MANEUVER_ID);
     cJSON_AddStringToObject(o,"water_fast_stroke",WATER_FAST_ID);
@@ -164,7 +177,7 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON_AddNumberToObject(o,"water_max_hz",YAW_K_MAX_HZ);
     cJSON_AddNumberToObject(o,"water_pressure_hz",depth.config.rate_hz);
     cJSON_AddNumberToObject(o,"water_pressure_measured_hz",depth.measured_rate_hz);
-    cJSON_AddNumberToObject(o,"water_s2_us",lroundf(s.config.center_us[2]+s.config.trim_us[2]));
+    cJSON_AddNumberToObject(o,"water_s2_us",water->task.c5?C5_OPEN_US:lroundf(s.config.center_us[2]+s.config.trim_us[2]));
     cJSON_AddNumberToObject(o,"water_rest_ms",trial.rest_until_ms>now?trial.rest_until_ms-now:0);
     cJSON_AddBoolToObject(o,"water_battery_ready",group.battery_valid && !group.external_supply_mode &&
         !group.protection.latched && !single.locked_out);
@@ -206,8 +219,8 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
         cJSON_AddNumberToObject(v,"trim_mn",1000*water->trim_n);
         if(controlled){
             cJSON_AddStringToObject(v,"model_provider",WATER_CONTROLLER_ID);
-            cJSON_AddStringToObject(v,"model_source","sq35-nine-v1");
-            cJSON_AddStringToObject(v,"model_sha256",PILOT9_SHA);
+            cJSON_AddStringToObject(v,"model_source",network_model);
+            cJSON_AddStringToObject(v,"model_sha256",network_sha);
             if(pilot && s.unified.allocations){
                 pilot9_gait_t g=pilot9_unpack(s.unified.q);
                 const float gait[]={g.f,g.a,g.b,g.c,g.d,g.r0,g.rp,g.l0,g.lp};
@@ -274,9 +287,14 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
         cJSON_AddNumberToObject(o,"yaw_roll_bias_limit_deg",UNIFIED_YAW_ROLL_LIMIT_DEG);
     }
     cJSON_AddBoolToObject(o,"yaw_moment_measured",false);
-    cJSON_AddStringToObject(o,"model_reference_sha256",pilot?PILOT9_SHA:R66_REFERENCE_SHA256);
-    cJSON_AddStringToObject(o,"geometry_inventory_sha256",R66_GEOMETRY_SHA256);
-    cJSON_AddStringToObject(o,"motion_source_sha256",R66_MOTION_SHA256);
+    cJSON_AddStringToObject(o,"model_reference_sha256",pilot?network_sha:R66_REFERENCE_SHA256);
+    bool c5=pilot && water->task.c5;
+    cJSON_AddStringToObject(o,"geometry_inventory_sha256",c5?C5_GEOMETRY_SHA256:R66_GEOMETRY_SHA256);
+    cJSON_AddStringToObject(o,"motion_source_sha256",c5?C5_MOTION_SHA256:R66_MOTION_SHA256);
+    if(c5){
+        cJSON_AddStringToObject(o,"kinematic_reference_id",C5_REFERENCE_ID);
+        cJSON_AddStringToObject(o,"kinematic_reference_sha256",C5_REFERENCE_SHA256);
+    }
     floats(o,"gait_parameters",s.unified.q,UQ_COUNT);
     floats(o,"gait_angles_deg",s.unified.angles_deg,4);
     floats(o,"target_wrench",s.unified.target,5);

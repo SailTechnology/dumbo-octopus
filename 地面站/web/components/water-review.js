@@ -78,6 +78,7 @@ export function mountWaterReview(section,names){
       metric(p.network?'放置 / 提醒':'放置 / 运行',(p.wait_ms/1000)+' / '+p.run_s+' s');
       metric('下限 / 起拍 / 上限',[p.min_hz,p.start_hz,p.max_hz].join(' / ')+' Hz');
       metric(p.network?'A / B 半幅上限':'A / B 半幅',p.a_deg+'° / '+p.b_deg+'°');
+      if(p.network?.beta_pct!==undefined)metric('C5 展腕 · 爆发度',p.network.beta_pct+'%');
       metric('深度 PID',[p.depth_kp,p.depth_ki,p.depth_kd].join(' / '));
       if([15,16].includes(r.trial))metric('航向 PD · 限幅',p.yaw_kp+' / '+p.yaw_kd+' · '+p.yaw_pct+'%');
       if([11,16].includes(r.trial))metric('推进比例',p.forward_pct+'%');

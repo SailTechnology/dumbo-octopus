@@ -28,7 +28,7 @@ print(completed.stdout.strip())
 for name in ('test_water_envelope', 'test_water_online', 'test_water_coord',
              'test_r66_coord_adaptive', 'test_r66_coord_adaptive_loop',
              'test_maneuver_depth', 'test_r66_maneuver', 'test_r66_maneuver_loop', 'test_r66_wrist_assist',
-             'test_r66_wrist_pool', 'test_r66_grasp'):
+             'test_r66_wrist_pool', 'test_r66_grasp', 'test_r66_c5'):
     water=out/(name+'.exe')
     subprocess.run([str(args.cc),'-std=c11','-O2','-Wall','-Wextra','-Werror',
         '-I',str(root/'include'),str(root/'tests'/(name+'.c')),'-lm','-o',str(water)],

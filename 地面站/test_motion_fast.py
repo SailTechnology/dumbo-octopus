@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from core import Workspace
 from control_client import BoardSessionChanged, ControlClient
 from motion import MotionLink, check_task, check_water_plan, defaults, WATER_CLEARANCE, WATER_TASK_SHA256
+from motion import C5_ID, C5_PROOF, C5_SHA
 
 PILOT9 = 'r66-pilot9-adaptive-v1'
 
@@ -263,6 +264,51 @@ class FastMotionTests(unittest.TestCase):
                 self.state['water_plan']=copy.deepcopy(self.next_plan)
             return result
         self.app.transport=upload
+
+    def c5_fixture(self):
+        body=dict(self.staged_request(),trial_id=16,clearance_sha256=C5_PROOF)
+        body['water_task'].update(a_deg=54.9,b_deg=54.9,c5_beta_pct=0,log_enabled=True)
+        self.state.update(water_c5=C5_ID,water_c5_proof=C5_PROOF,water_c5_sha256=C5_SHA,protection_enabled=True)
+        return self.wrist_plan_fixture(body,'1.8.0-n8r8')
+
+    def test_c5_upload_launch_with_current_model_and_fixed_open(self):
+        body=self.c5_fixture()
+        result=self.link.command(body,request_epoch=8)
+        self.assertEqual(result['water_plan']['task']['c5_beta_pct'],0)
+        launch=dict(body,action='water_launch',plan_id=9)
+        self.state['water_plan']['task']['c5_beta_pct']=1
+        with self.assertRaises(RuntimeError):self.link.command(launch,request_epoch=8)
+        self.state['water_plan']['task']['c5_beta_pct']=0
+        io=self.app.transport
+        def start(url,path,payload=None,timeout=3):
+            result=io(url,path,payload,timeout)
+            if payload and payload['action']=='water_launch':
+                water=self.state.pop('water_plan')
+                water.update(model_source=C5_ID,model_sha256=C5_SHA)
+                self.state.update(pool_trial_state='waiting_placement',parameter_revision=5,water=water,water_s2_us=500)
+            return result
+        self.app.transport=start
+        result=self.link.command(launch,request_epoch=8)
+        self.assertEqual(result['water']['model_source'],C5_ID)
+        sent=[p for _,p in self.calls if p]
+        self.assertEqual([p['action'] for p in sent],['water_upload','water_launch'])
+        self.assertEqual(sent[0]['clearance_sha256'],C5_PROOF)
+        self.assertNotIn('water_task',sent[1])
+        self.state['water_s2_us']=1500
+        with self.assertRaisesRegex(RuntimeError,'展腕指令'):
+            self.link.read_water_state(dict(launch,w4_extra_um=680),self.app.server.monitor,launched=True)
+
+    def test_c5_refuses_stale_capability_and_legacy_board(self):
+        body=self.c5_fixture()
+        for key,value in [('water_c5_proof',WATER_TASK_SHA256),('water_c5_sha256',''),
+                          ('water_c5',None),('protection_enabled',False)]:
+            previous=self.state[key]
+            self.state[key]=value
+            with self.assertRaises(RuntimeError):self.link.command(body,request_epoch=8)
+            self.state[key]=previous
+        self.app.board['version']='1.8.0-fh4r2'
+        with self.assertRaises(RuntimeError):self.link.command(body,request_epoch=8)
+        self.assertFalse(any(p for _,p in self.calls))
 
     def wrist_fixture(self, **options):
         body=dict(self.staged_request(),trial_id=16)

@@ -18,6 +18,9 @@ const waterTrials=[10,11,12,13,14,15,16];
 const headingTrial=trial=>trial===13||trial===15||trial===16;
 export const coordMap='r66-coord-v1';
 const networkMap='r66-pilot9-adaptive-v1';
+export const c5Id='r66-c5-open-v1';
+export const c5Sha='f52843d8a2647c0b9de1bb971bb54b4fe2bdc68ef5d57c7719dbffe866183c0b';
+export const c5Proof='66afb371c70f1b1bd3d3f8984f339ac6ac2874ede5d429c21d80890f94293af7';
 const networkSha='016f844238b2fe0c7b393323f39b26a0d0545ba19c63527aeda175a86af11a9d';
 export const maneuverId='r66-maneuver-v1';
 export const fastStrokeId='r66-fast-v1';
@@ -83,16 +86,20 @@ function networkSettings(run,map){
     return null;
   }
   const n=event(run,'water_network');
-  check(Object.keys(n).length===3&&n.session===String(run.id)&&n.model==='sq35-nine-v1'&&n.sha===networkSha,
+  const c5=n.model===c5Id;
+  check(n.session===String(run.id)&&(c5?
+    Object.keys(n).length===4&&n.sha===c5Sha&&/^(0|[1-9]\d?|100)$/.test(n.beta):
+    Object.keys(n).length===3&&n.model==='sq35-nine-v1'&&n.sha===networkSha),
     '九参数网络会话、模型或哈希不符');
   check(!run.events.some(e=>['coord_model','coord_data','coord_reference','coord_assets','maneuver_cfd','timing_cfd'].includes(e.action)),
     '九参数网络与旧模型事件冲突');
-  return {controller:map,model:n.model,sha:n.sha};
+  return {controller:map,model:n.model,sha:n.sha,...(c5?{beta_pct:Number(n.beta)}:{})};
 }
 
 function taskSettings(run,envelope,trial,wrist,version){
   const coord=trial===16;
   const network=networkSettings(run,envelope.map);
+  const c5=network?.model===c5Id;
   const setup=run.events.some(e=>e.action==='water_setup')?event(run,'water_setup'):null;
   const maneuver=setup?.maneuver==='1';
   const fast=setup?.strategy===fastStrokeId;
@@ -132,7 +139,7 @@ function taskSettings(run,envelope,trial,wrist,version){
       !run.events.some(e=>['coord_data','coord_reference','coord_assets'].includes(e.action)),valid);
   }
   if(online||setup?.proof!==undefined){
-    check(online&&setup?.proof===taskProof&&Number(setup.plan)>0&&
+    check(online&&setup?.proof===(c5?c5Proof:taskProof)&&Number(setup.plan)>0&&
       event(run,'motion_load').adapt==='1','在线任务包络、配平模式或任务号不符');
   }
   check(version===protocol&&envelope.task==='1'&&[10,11,15,16].includes(trial)&&
@@ -181,7 +188,8 @@ function taskSettings(run,envelope,trial,wrist,version){
   }
   check(Number.isInteger(wait_ms)&&inRange(wait_ms,1000,60000)&&Number.isInteger(run_s)&&inRange(run_s,3,120)&&
     inRange(min_hz,network?0.2:0.8,1.5)&&inRange(start_hz,Math.max(.8,min_hz),max_hz)&&max_hz<=1.5&&
-    inRange(a_deg,trial===11?25:30,waterAmplitude(wrist,trial,online))&&inRange(b_deg,trial===11?20:coord&&forward_pct>0?30:40,40)&&
+    (c5?wrist===2&&!wristTask&&!maneuver&&!timing&&setup.log==='1'&&inRange(a_deg,30,54.9)&&inRange(b_deg,30,54.9):
+    inRange(a_deg,trial===11?25:30,waterAmplitude(wrist,trial,online))&&inRange(b_deg,trial===11?20:coord&&forward_pct>0?30:40,40))&&
     depth_kp>0&&depth_kp<=3&&depth_ki<=1&&depth_kd<=4&&yaw_kp<=.2&&yaw_kd<=.15&&
     (![15,16].includes(trial)||yaw_kp>0)&&inRange(yaw_pct,1,100)&&
     (inRange(forward_pct,1,100)||(coord&&forward_pct===0)),'任务参数越界');
@@ -265,8 +273,9 @@ function checkEnvelope(rows,run,trial,wrist,version,task){
   check(map.ch==='1/0/4/3'&&map.dir==='-1/-1/-1/-1'&&map.span==='1000/1000/1000/1000'&&
     Number(map.flap)===120&&center?.length===5&&[0,1,3,4].every(i=>center[i]===1500),'通道标定不符');
   const movingWrist=task?.wrist_assist||task?.wrist_grasp;
-  const limit=movingWrist?42:wrist===1?47.5:task?.online&&trial!==11?46:37.5,s2=rows[0].pwm_us?.[2];
-  check(s2===null||Number.isInteger(s2)&&inRange(s2,500,2500),'S2 脉宽无效');
+  const c5=task?.network?.model===c5Id;
+  const limit=c5?54.9:movingWrist?42:wrist===1?47.5:task?.online&&trial!==11?46:37.5,s2=rows[0].pwm_us?.[2];
+  check(c5?s2===500:s2===null||Number.isInteger(s2)&&inRange(s2,500,2500),'S2 脉宽无效');
   for(const [i,r] of rows.entries()){
     const u=r.pwm_us,q=r.gait_parameters,prev=rows[i-1];
     check(r.water_id===trial&&r.water_wrist===wrist&&r.revision===rows[0].revision&&
@@ -282,7 +291,8 @@ function checkEnvelope(rows,run,trial,wrist,version,task){
         '腕部定位脉宽或目标深度不符');
     }
     check(u?.length===5&&(movingWrist||u[2]===s2)&&[1,0,4,3].every((j,k)=>Number.isInteger(u[j])&&
-      Math.abs(1500-u[j])*(k%2?.06:.09)<=(k%2?40:limit)+.05),'PWM 超出腕态范围或 S2 变化');
+      (c5?Math.abs(1500-u[j])<=(k%2?915:610):
+      Math.abs(1500-u[j])*(k%2?.06:.09)<=(k%2?40:limit)+.05)),'PWM 超出腕态范围或 S2 变化');
     check(q?.length===12&&q.every(Number.isFinite)&&Number.isInteger(r.control_ticks),'步态记录不完整');
     if(!i&&r.control_ticks===0){
       check(scalar(r.ramp)===0&&[1,0,4,3].every(j=>u[j]===1500),'起始帧不在中位');

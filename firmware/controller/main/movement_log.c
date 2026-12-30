@@ -291,8 +291,11 @@ static void logger_task(void *arg) {
                 movement_log_event("motion_config",detail,0);movement_log_event("motion_mapping",mapping,0);
                 movement_log_event("motion_load",load,0);
                 if(trial.water.network && trial.water.session==m.session_id){
-                    snprintf(detail,sizeof detail,"session=%lu model=sq35-nine-v1 sha=%s",
-                        (unsigned long)m.session_id,PILOT9_SHA);
+                    if(trial.water.task.c5)
+                        snprintf(detail,sizeof detail,"session=%lu model=" WATER_C5_ID " sha=%s beta=%u",
+                            (unsigned long)m.session_id,C5_SHA,(unsigned)trial.water.task.c5_beta_pct);
+                    else snprintf(detail,sizeof detail,"session=%lu model=sq35-nine-v1 sha=%s",
+                            (unsigned long)m.session_id,PILOT9_SHA);
                     movement_log_event("water_network",detail,0);
                 }else if(online && (trial.water.id==WATER_COORD || trial.water.task.maneuver)){
                     bool maneuver=trial.water.task.maneuver;
@@ -325,7 +328,7 @@ static void logger_task(void *arg) {
                     movement_log_event("water_task",detail,0);
                     snprintf(detail,sizeof detail,"session=%lu plan=%u log=%u ballast_g=%d prior_mN=%u%s%s maneuver=%u%s",
                         (unsigned long)m.session_id,trial.water.plan_id,t->log_enabled?1u:0u,
-                        t->ballast_g,trial.water.weight_mn,online?" proof=" WATER_TASK_SHA256:"",
+                        t->ballast_g,trial.water.weight_mn,t->c5?" proof=" C5_PROOF:online?" proof=" WATER_TASK_SHA256:"",
                         trial.sequence.manual_stop_only?" end=manual":"",t->maneuver?1u:0u,
                         t->fast_stroke?" strategy=" WATER_FAST_ID:t->maneuver?" strategy=" WATER_MANEUVER_ID:"");
                     movement_log_event("water_setup",detail,0);

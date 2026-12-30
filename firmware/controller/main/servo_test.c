@@ -278,7 +278,9 @@ static void water_return_locked(uint64_t now)
         pulses[i]=(uint16_t)lroundf(center+scale*(s_water_last_us[i]-center));
     }
     bool expanded=s_pool_trial.water.plan_id && s_pool_trial.water.id!=WATER_FORWARD;
-    if(!water_pulses_allowed(s_water_work.wrist,expanded,c,pulses)){
+    bool c5=s_pool_trial.water.task.c5;
+    if(c5)pulses[2]=C5_OPEN_US;
+    if(!(c5?water_c5_pulses(c,pulses):water_pulses_allowed(s_water_work.wrist,expanded,c,pulses))){
         stop_locked("water_clearance");return;
     }
     for(unsigned i=0;i<5;i++){
@@ -675,7 +677,12 @@ static esp_err_t motion_output_begin_locked(const motion_config_t *config,const 
     uint16_t initial[5];
     for(unsigned i=0;i<5;i++)initial[i]=(uint16_t)lroundf(config->center_us[i]+config->trim_us[i]);
     bool assist=s_water_owner && water_wrist_active(&s_pool_trial.water.task);
+    bool c5=s_water_owner && s_pool_trial.water.task.c5;
     if(assist)initial[2]=wrist_pulse_us(&s_pool_trial.water.task,0);
+    if(c5){
+        initial[2]=C5_OPEN_US;
+        if(!water_c5_pulses(config,initial))return ESP_ERR_INVALID_STATE;
+    }
     for(unsigned i=0;i<5 && err==ESP_OK;i++)err=write_channel(i,initial[i]);
     if(err==ESP_OK) {
         uint32_t revision=s_motion.parameter_revision+1;
@@ -704,7 +711,7 @@ static esp_err_t motion_output_begin_locked(const motion_config_t *config,const 
             s_motion.end_ms=now+6000;
         s_state.deadline_ms=s_motion.deadline_ms;
         s_state.reason="motion_running";
-        if(assist){
+        if(assist || c5){
             s_motion.output_us[2]=initial[2];
             s_pool_trial.water.wrist_pwm_us=initial[2];
             if(s_pool_trial.water.task.wrist_delay_s)s_pool_trial.water.wrist_phase="delay";
@@ -735,7 +742,8 @@ static const char *water_capture_locked(const power_snapshot_t *power,const navi
     if(s_gpio8_claimed)return "servo_uart_busy";
     if(!s_state.ready || s_state.enabled || s_state.locked_out || s_ota_locked ||
        s_motion.active || s_program.active || s_group.test_active || s_group.external_supply_mode ||
-       !s_group.battery_valid || (!water_trial(s_pool_trial.water.id) && !s_group.protection.enabled) ||
+       !s_group.battery_valid || ((!water_trial(s_pool_trial.water.id) || s_pool_trial.water.task.c5) &&
+       !s_group.protection.enabled) ||
        s_group.protection.latched ||
        s_state.pwm_frequency_hz!=200 || fin_bench_live() || fin_bench_replay_enabled_locked())
         return "water_output_busy";
@@ -826,7 +834,8 @@ esp_err_t servo_water_upload(const water_plan_t *plan)
     xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
     pool_trial_state_t state=s_pool_trial.sequence.state;
     esp_err_t err=ESP_ERR_INVALID_STATE;
-    if(!s_state.enabled && !s_motion.active && !s_program.active && !s_group.test_active &&
+    if((!plan->task.c5 || (plan->revision==s_motion.parameter_revision && plan->session==s_motion.session_id)) &&
+       !s_state.enabled && !s_motion.active && !s_program.active && !s_group.test_active &&
        !s_gpio8_claimed && !s_ota_locked && !s_state.locked_out && !yaw_experiment_locked() &&
        state!=POOL_TRIAL_WAIT_PLACEMENT && state!=POOL_TRIAL_RUNNING && state!=POOL_TRIAL_CENTERING){
         s_pool_trial.pending=*plan;
@@ -846,13 +855,12 @@ static esp_err_t water_start_checked(unsigned id,unsigned wrist,unsigned weight_
 
 esp_err_t servo_water_launch(uint32_t plan_id,uint32_t revision,uint32_t session)
 {
-    (void)revision;
-    (void)session;
     if(!s_mutex || !plan_id)return ESP_ERR_INVALID_STATE;
     xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
     const water_plan_t plan=s_pool_trial.pending;
     esp_err_t err=ESP_ERR_INVALID_STATE;
-    if(plan.plan_id==plan_id){
+    if(plan.plan_id==plan_id && (!plan.task.c5 || (plan.revision==revision && plan.session==session &&
+       revision==s_motion.parameter_revision && session==s_motion.session_id))){
         err=water_start_checked(plan.id,plan.wrist,plan.weight_mn,plan.w4_extra_um,
                                 plan.revision,plan.session,&plan.task,plan_id);
     }
@@ -871,7 +879,8 @@ static esp_err_t water_start_checked(unsigned id,unsigned wrist,unsigned weight_
                                      uint32_t revision,uint32_t session,const water_task_t *task,uint32_t plan_id)
 {
     if(task){
-        if(!water_task_allowed(task,id,wrist,weight_mn,w4_extra_um))return ESP_ERR_INVALID_ARG;
+        if((task->c5 && !plan_id) || !water_task_allowed(task,id,wrist,weight_mn,w4_extra_um))
+            return ESP_ERR_INVALID_ARG;
     }else if(!water_clearance_valid(wrist,w4_extra_um) || !water_amplitude(wrist,id) ||
         weight_mn<60 || weight_mn>95 ||
         (id==WATER_DIRECT && !water_direct_preset(wrist,weight_mn,w4_extra_um)))
@@ -891,6 +900,7 @@ static esp_err_t water_start_checked(unsigned id,unsigned wrist,unsigned weight_
        !s_group.battery_valid || s_state.pwm_frequency_hz!=200 ||
        seq->state==POOL_TRIAL_WAIT_PLACEMENT || seq->state==POOL_TRIAL_RUNNING ||
        seq->state==POOL_TRIAL_CENTERING)goto done;
+    if(task && task->c5 && !s_group.protection.enabled)goto done;
     if(water_trial(id)){
         revision=s_motion.parameter_revision;
         session=s_motion.session_id;
@@ -904,6 +914,7 @@ static esp_err_t water_start_checked(unsigned id,unsigned wrist,unsigned weight_
     installation_motion_preserve(&input,&s_motion.config);
     imu_mount_get(input.mount_deg,NULL);
     if(!motion_config_valid(&input) || !water_config(&input))goto done;
+    if(task && task->c5 && (input.min_us[2]>C5_OPEN_US || input.max_us[2]<C5_OPEN_US))goto done;
     if(task && water_wrist_active(task) && (input.min_us[2]>500 || input.max_us[2]<2500))goto done;
     yaw_probe_result_t *r=&s_pool_trial.yaw_probe;
     bool same=(id==WATER_PAIR || id==WATER_LOCK) && seq->state==POOL_TRIAL_COMPLETE && s_pool_trial.water.id==WATER_PAIR &&

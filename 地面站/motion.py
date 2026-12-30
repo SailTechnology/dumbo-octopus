@@ -30,6 +30,9 @@ WATER_DIRECT = 15
 WATER_COORD = 16
 WATER_TASK_IDS = (10,11,WATER_DIRECT,WATER_COORD)
 WATER_CONTROLLER_ID = 'r66-pilot9-adaptive-v1'
+C5_ID = 'r66-c5-open-v1'
+C5_PROOF = '66afb371c70f1b1bd3d3f8984f339ac6ac2874ede5d429c21d80890f94293af7'
+C5_SHA = 'f52843d8a2647c0b9de1bb971bb54b4fe2bdc68ef5d57c7719dbffe866183c0b'
 COORD_ID = 'r66-coord-v1'
 MANEUVER_ID = 'r66-maneuver-v1'
 FAST_STROKE_ID = 'r66-fast-v1'
@@ -107,6 +110,13 @@ def check_task(trial, wrist, task, *, staged=False):
     if trial not in WATER_TASK_IDS or not isinstance(task,dict):
         raise ValueError('池试模式或任务字段不正确')
     keys=TASK_LIMITS.keys() | ({'ballast_g','log_enabled'} if staged else set())
+    c5='c5_beta_pct' in task
+    if c5:
+        keys.add('c5_beta_pct')
+        if (not staged or wrist!=2 or type(task['c5_beta_pct']) is not int
+                or not 0<=task['c5_beta_pct']<=100 or task.get('log_enabled') is not True
+                or task.keys() & {'wrist_assist','wrist_grasp','maneuver','fast_stroke'}):
+            raise ValueError('C5 仅限固定展腕、启用日志，爆发度应为 0 至 100 的整数')
     if 'fast_stroke' in task:
         keys|={'stroke_ratio','lift_ratio'}
     if 'wrist_grasp' in task:
@@ -136,6 +146,8 @@ def check_task(trial, wrist, task, *, staged=False):
             raise ValueError('日志开关应为布尔值，配重应为空或 0 至 5000 整数克')
     for key,(low,high) in TASK_LIMITS.items():
         value=task[key]
+        if c5 and key in ('a_deg','b_deg'):
+            low,high=30,54.9
         if trial==WATER_COORD and key=='forward_pct' and value==0:
             low=0
         if type(value) not in (int,float) or not low<=value<=high:
@@ -146,6 +158,8 @@ def check_task(trial, wrist, task, *, staged=False):
         raise ValueError('起拍频率需在上下限之间')
     if task['depth_kp']==0 or (trial in (WATER_DIRECT,WATER_COORD) and task['yaw_kp']==0):
         raise ValueError('闭环比例增益必须大于零')
+    if c5:
+        return
     if trial==WATER_COORD:
         if not staged or task['a_deg']<30 or task['b_deg']<30 or (task['forward_pct']==0 and task['b_deg']!=40):
             raise ValueError('协同任务需上传回读，A、B 至少 30 度，零推进时 B 为 40 度')
@@ -180,7 +194,7 @@ def wrist_task(task):
 
 
 def bound_task(task):
-    return task.get('maneuver') is True or wrist_task(task)
+    return 'c5_beta_pct' in task or task.get('maneuver') is True or wrist_task(task)
 
 
 def check_water_plan(plan, wire, *, launched=False):
@@ -194,7 +208,7 @@ def check_water_plan(plan, wire, *, launched=False):
         expected.update(parameter_revision=wire['parameter_revision'],prior_session=wire['prior_session'])
     task=plan.get('task')
     def matches(k,v):
-        if k in WRIST_PCT_LIMITS or k in GRASP_LIMITS or k in ('wrist_aggression','wrist_delay_s'):
+        if k in WRIST_PCT_LIMITS or k in GRASP_LIMITS or k in ('wrist_aggression','wrist_delay_s','c5_beta_pct'):
             return type(task[k]) is int and task[k]==v
         if wire['water_task'].get('wrist_grasp') is True and k in ('b_deg','forward_pct'):
             return type(task[k]) in (int,float) and task[k]==v
@@ -394,6 +408,7 @@ class MotionLink:
                 raise RuntimeError('主板运动状态接口不可用')
         return {key:data.get(key) for key in (
             'device_id','boot_id','session_id','parameter_revision','water_task_version','water_task_sha256',
+            'water_c5','water_c5_proof','water_c5_sha256',
             'water_controller','water_allocator','water_maneuver','water_fast_stroke','water_wrist_assist','water_wrist_aggression',
             'water_wrist_variable','water_wrist_delay','overcurrent_stop_supported','water_wrist_grasp','water','water_plan',
             'pool_trial_state','pool_trial_reason','pool_trial_wait_remaining_ms','servo_reason',
@@ -420,7 +435,14 @@ class MotionLink:
             raise RuntimeError('当前固件不支持定深锁航')
         task=body.get('water_task',{})
         if bound_task(task):
-            if task.get('wrist_grasp') is True:
+            c5='c5_beta_pct' in task
+            if c5:
+                name,capability,required='C5 展腕','water_c5',C5_ID
+                if (current.get('water_c5_proof')!=C5_PROOF or current.get('water_c5_sha256')!=C5_SHA or
+                        current.get('protection_enabled') is not True or
+                        not str((a.board or {}).get('version','')).endswith('-n8r8')):
+                    raise RuntimeError('C5 展腕要求旧款 N8R8 主板、匹配的几何及模型版本和已开启的过流保护')
+            elif task.get('wrist_grasp') is True:
                 name,capability,required='抓取','water_wrist_grasp',WRIST_GRASP_ID
             elif task.get('wrist_assist') is True:
                 name,capability,required='扑腕','water_wrist_assist',WRIST_ASSIST_ID
@@ -439,7 +461,7 @@ class MotionLink:
             if 'wrist_variable' in task and current.get('water_wrist_variable')!=WRIST_VARIABLE_ID:
                 raise RuntimeError('未确认主板无级收腕能力，请更新 V1 固件')
             if (current.get(capability)!=required or current.get('water_task_sha256')!=WATER_TASK_SHA256
-                    or body['clearance_sha256']!=WATER_TASK_SHA256):
+                    or body['clearance_sha256']!=(C5_PROOF if c5 else WATER_TASK_SHA256)):
                 raise RuntimeError(f'未确认主板{name}能力或任务协议不匹配，请检查固件和任务包')
             # Placement changes the revision, and the first beat starts a new session.
             expected={'boot_id':body['boot_id']}
@@ -457,6 +479,11 @@ class MotionLink:
                     raise RuntimeError(f'{name}仅适用于 V1 N8R8 主板，请核对固件')
         if launched:
             check_water_plan(current.get('water'),body,launched=True)
+            if 'c5_beta_pct' in task:
+                water=current['water']
+                if (water.get('model_source')!=C5_ID or water.get('model_sha256')!=C5_SHA or
+                        current.get('water_s2_us')!=500):
+                    raise RuntimeError('C5 运行模型或展腕指令不符')
             if current.get('pool_trial_state') not in ('waiting_placement','running'):
                 raise RuntimeError('未确认主板进入放置或运行状态')
             return current
@@ -505,6 +532,8 @@ class MotionLink:
             # The wire format is integral micrometres. Never round an upper bound down.
             extra_um=math.ceil(extra*1000)
         proof=WATER_TASK_SHA256 if upload or launch else WATER_CLEARANCE
+        if tuned and 'c5_beta_pct' in body['water_task']:
+            proof=C5_PROOF
         if (set(body)!=required or body['confirm_water']!=WATER_ID
                 or (body['trial_id'] in (12,13,14) and body['clearance_sha256']!=proof)
                 or any(type(body[k]) is not int for k in ('boot_id','parameter_revision','prior_session','weight_mn','wrist'))
@@ -534,7 +563,7 @@ class MotionLink:
             verified=self._verified_plan
             bound=(verified and verified[0] is monitor and verified[1]['boot_id']==wire['boot_id']
                    and verified[1]['device_id']==wire['device_id'])
-            if bound and wrist_task(wire['water_task']):
+            if bound and (wrist_task(wire['water_task']) or 'c5_beta_pct' in wire['water_task']):
                 # A station-wide stop goes through /api/servo, not MotionLink.command.
                 if verified[2] is not None and verified[2]!=a.server.stop_epoch:
                     raise RuntimeError('腕部任务上传后已停止，请重新上传')
@@ -603,7 +632,7 @@ class MotionLink:
         water = action in ('pool_trial_start','water_upload','water_launch') and type(body.get('trial_id')) is int and body['trial_id'] in (10,11,12,13,14,WATER_DIRECT,WATER_COORD)
         if action in ('water_upload','water_launch') and not water:
             raise ValueError('任务编号无效')
-        if ({'water_task','maneuver','fast_stroke','stroke_ratio','lift_ratio','confirm_water','wrist',
+        if ({'water_task','c5_beta_pct','maneuver','fast_stroke','stroke_ratio','lift_ratio','confirm_water','wrist',
              'clearance_checked','clearance_sha256','w4_extra_mm','w4_extra_um',*WRIST_FIELDS,*WRIST_OPTIONS,*GRASP_FIELDS} & body.keys()
                 and not water and action not in ('stop','pool_trial_stop')):
             raise ValueError('组合试验不兼容其他运动命令')
@@ -704,9 +733,10 @@ class MotionLink:
         result = a.transport(monitor.url, '/api/motion', payload, timeout=1.5)
         if result.get('accepted') is not True:
             raise RuntimeError('主板未接受运动命令')
-        wrist_plan=action in ('water_upload','water_launch') and wrist_task(body['water_task'])
-        if wrist_plan:
-            name='抓取' if body['water_task'].get('wrist_grasp') else '扑腕'
+        verify_live=action in ('water_upload','water_launch') and (
+            wrist_task(body['water_task']) or 'c5_beta_pct' in body['water_task'])
+        if verify_live:
+            name='C5 展腕' if 'c5_beta_pct' in body['water_task'] else '抓取' if body['water_task'].get('wrist_grasp') else '扑腕'
             if any(result.get(k)!=payload[k] for k in ('device_id','boot_id')):
                 raise RuntimeError(f'{name}任务回执设备或开机号不符，请核实主板状态，未重发')
         full=result.get('protocol')=='dumbo_motion_v1'
@@ -714,7 +744,7 @@ class MotionLink:
             if payload['action']=='stop' and result.get('pwm_enabled') is not False:
                 raise RuntimeError('主板尚未确认全部 PWM 停止')
             result=water_state(result)
-            if not wrist_plan:self.accept(result, monitor)
+            if not verify_live:self.accept(result, monitor)
         else:
             # 快通道回执只证明命令完成，不伪造新会话号或刷新旧姿态年龄。
             control = result.get('control') or {}
@@ -729,7 +759,7 @@ class MotionLink:
             result = {**result, 'motion_state_pending': True}
         if action=='water_upload' and bound_task(payload['water_task']):
             # ControlClient.send already did an independent motion GET; a fast receipt did not.
-            response=result if wrist_plan and full and 'control' in result else None
+            response=result if verify_live and full and 'control' in result else None
             current=self.read_water_state(payload,monitor,response=response)
             plan_id=check_water_plan(current.get('water_plan'),payload)
             if plan_id==previous_plan_id:
@@ -739,13 +769,13 @@ class MotionLink:
             self.accept(current,monitor)
             launch=dict(copy.deepcopy(payload),action='water_launch',plan_id=plan_id)
             self._verified_plan=(monitor,launch,request_epoch)
-        elif wrist_plan:
+        elif verify_live:
             try:
                 current=self.read_water_state(plan,monitor,launched=True,response=result if full else None)
             except (OSError,RuntimeError,ValueError,http.client.HTTPException) as error:
                 raise RuntimeError(f'{name}启动已受理，回读未确认：{error}。请核实主板状态，未重发') from error
             self.accept(current,monitor)
-        if wrist_plan:
+        if verify_live:
             result={**result,**current,'motion_state_pending':False}
         if action in ('water_upload','water_launch'):
             task=body['water_task']
@@ -756,6 +786,8 @@ class MotionLink:
                       if task.get('wrist_assist') else f"运行 {task['run_s']} s")
             if task.get('wrist_grasp'):
                 duration='抓取，'+', '.join(f'{k}={task[k]}' for k in GRASP_LIMITS)
+            if 'c5_beta_pct' in task:
+                duration=f"C5 展腕，爆发度 {task['c5_beta_pct']}%，手动停止，提醒 {task['run_s']} s"
             a.workspace.event('池试任务已上传' if action=='water_upload' else '已启动板端任务',
                               detail=f"项目 {body['trial_id']}，{duration}，配重 {task['ballast_g']} g，日志 {task['log_enabled']}")
         elif action in ('start','pool_trial_start'):

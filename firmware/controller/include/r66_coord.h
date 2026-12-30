@@ -11,7 +11,7 @@ static inline float water_stroke_dps(const water_task_t *t)
 { return t->fast_stroke?900.f:WATER_COORD_STROKE_DPS; }
 
 static inline float water_step_dps(const water_task_t *t)
-{ return t->fast_stroke?60.f/.066f:460.f; }
+{ return (t->c5 || t->fast_stroke)?C5_RATE_DPS:460.f; }
 #define WATER_COORD_MAX_EVAL 47u
 
 static inline float water_coord_scale(const r66_plant_t *plant)

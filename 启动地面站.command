@@ -15,6 +15,6 @@ args=(--port 8883 --page motion --no-discovery --data "$data")
 if [[ "${1:-}" == --no-browser ]]; then
   args+=(--no-browser)
 fi
-print 'V1 地面站 1.7.3 启动时不自动连接主板。关闭本窗口或网页不会停止板上任务。'
+print 'V1 地面站 1.8.0 启动时不自动连接主板。关闭本窗口或网页不会停止板上任务。'
 print '结束任务请先执行急停并核实 PWM 已关闭。停止本地服务请按 Control+C。'
 exec "$python_bin" -B -X utf8 app.py "${args[@]}"

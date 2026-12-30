@@ -101,8 +101,70 @@ static void check_contact(void)
     assert(g.stage==GR_RELEASE);
 }
 
-static void tank(unsigned period,bool release,float floor_m,float load_mn,float payload_mn,
-                 grasp_stage_t expected)
+static void check_lift_control(void)
+{
+    water_result_t r=task(false);
+    water_work_t w={.grasp={.stage=GR_LIFT,.position=1},.local_since_ms=1000};
+    motion_snapshot_t m={.depth_sample_ms=1100,.depth_error_m=.12f};
+    m.config.unified_net_weight_n=.07f;
+    water_gains(&m.config,&r.task);
+    m.unified.ramp=1;
+    pilot9_vertical(&w,&r,&m);
+    float trim=m.unified.depth_integral_force;
+    assert(trim>0);
+    pilot9_vertical(&w,&r,&m);
+    m.depth_sample_ms+=100;
+    m.depth_rejected=true;
+    pilot9_vertical(&w,&r,&m);
+    m.depth_rejected=false;
+    m.depth_sample_ms+=100;
+    m.unified.residual[2]=.04f;
+    pilot9_vertical(&w,&r,&m);
+    assert(m.unified.depth_integral_force==trim);
+    m.unified.residual[2]=0;
+    m.unified.depth_integral_force=.10f;
+    m.depth_sample_ms+=100;
+    m.depth_rate_mps=-.15f;
+    assert(pilot9_vertical(&w,&r,&m)==0);
+    assert(m.unified.depth_integral_force<.10f);
+    m.depth_error_m=-.03f;
+    assert(pilot9_vertical(&w,&r,&m)<0);
+    m.depth_rate_mps=m.depth_error_m=0;
+    w.grasp.stage=GR_RELEASE;
+    w.grasp.position=.5f;
+    assert(fabsf(pilot9_vertical(&w,&r,&m)-.07f-.5f*m.unified.depth_integral_force)<1e-6f);
+}
+
+static void check_lift_timing(void)
+{
+    const water_task_t t=task(false).task;
+    float peak=0;
+    unsigned relaxed=0;
+    for(int fz=160;fz<=320;fz+=10)for(int mz=-12;mz<=12;mz++){
+        pilot9_gait_t g;
+        assert(pilot9_inverse(0,fz,mz,-1,&g));
+        pilot9_gait_t old=g;
+        pilot9_limits(&old,&t,.2f,1.5f,42,40,42,false);
+        pilot9_limits(&g,&t,.2f,1.5f,42,40,42,true);
+        assert(g.a==old.a && g.d==old.d && g.a+fabsf(g.d)<=42);
+        float prev[4],now[4],ref[3],out[3];
+        assert(pilot9_forward(&g,-1,out) && pilot9_forward(&old,-1,ref));
+        assert(out[1]>=ref[1]-.001f && fabsf(out[2])>=fabsf(ref[2])-.001f);
+        if(out[1]>ref[1]+.5f)++relaxed;
+        assert(pilot9_angles(&g,0,prev));
+        for(int j=1;j<=1024;j++){
+            assert(pilot9_angles(&g,2*MOTION_PI*j/1024,now));
+            assert(water_angles_within(42,now));
+            for(unsigned k=0;k<4;k++)peak=fmaxf(peak,fabsf(now[k]-prev[k])*1024*g.f);
+            memcpy(prev,now,sizeof prev);
+        }
+    }
+    assert(relaxed && peak<450.1f);
+    printf("PASS Pilot9 lift: 425 force/yaw pairs x 1024 phases, peak %.3f deg/s; %u gain >0.5mN\n",peak,relaxed);
+}
+
+static void tank_run(unsigned period,bool release,float floor_m,float load_mn,float payload_mn,
+                     grasp_stage_t expected,float slip_after)
 {
     const float dt=.005f,initial=.25f;
     float d=initial,v=0,sample=d,fin=0;
@@ -124,7 +186,7 @@ static void tank(unsigned period,bool release,float floor_m,float load_mn,float 
     assert(motion_advance(&m,1000,true,q,gyro));
     m.output_us[2]=500;
     bool touched=false,negative=false,positive=false;
-    float hit=0,close=0,secured=0,lift=0,arrived=0;
+    float hit=0,close=0,secured=0,lift=0,arrived=0,overshoot=0;
     for(unsigned i=1;i<=18000;i++){
         uint64_t now=1000+5*i,age=(i*5)%period;
         if(!age)sample=d+.0007f*sinf(2*m.phase_rad);
@@ -150,6 +212,8 @@ static void tank(unsigned period,bool release,float floor_m,float load_mn,float 
         if(state==GR_CLOSE)assert(m.output_us[2]>=pwm);
         if(grasp_searching(&w.grasp) || state==GR_MISSED || state==GR_DONE)assert(m.output_us[2]==500);
         if(state==GR_SECURE || state==GR_LIFT || state==GR_ARRIVED)assert(m.output_us[2]==2500);
+        if(state==GR_TOUCH || state==GR_CLOSE || state==GR_SECURE ||
+           (state==GR_LIFT && m.depth_error_m>.01f))assert(m.unified.target[2]>=0);
         if(state==GR_RELEASE)assert(release && m.output_us[2]<=pwm);
         pilot9_gait_t gait=pilot9_unpack(m.unified.q);
         assert(fabsf(gait.d)+fabsf(gait.c)+fabsf(gait.a)<=42.0001f && !m.unified.forward_request_n);
@@ -165,18 +229,28 @@ static void tank(unsigned period,bool release,float floor_m,float load_mn,float 
         float ratio=m.ramp*gait.b/40.f*gait.f;
         fin+=dt/.12f*(.100f*ratio*ratio*gait.a/42.f-fin);
         float carried=state>=GR_SECURE && state<=GR_RELEASE?payload_mn:0;
+        if(slip_after && lift && i*dt>=lift+slip_after)carried=0;
         v+=dt*((load_mn+carried)*.001f-fin-(.45f+24.90f*fabsf(v))*v)/5.969f;
         d+=dt*v;
+        if(lift)overshoot=fmaxf(overshoot,.2f-d);
         if(d>=floor_m){
             if(!touched)hit=i*dt;
             touched=true;d=floor_m;v=0;
         }
     }
-    printf("grasp %ums auto=%d load=%.0f+%.0f hit=%.2f close=%.2f lift=%.2f at=%.2f end=%s d=%.3f S2=%u\n",
-        period,release,load_mn,payload_mn,hit,close,lift,arrived,r.wrist_phase,d,r.wrist_pwm_us);
+    printf("grasp %ums auto=%d load=%.0f+%.0f slip=%.1f hit=%.2f close=%.2f lift=%.2f at=%.2f end=%s d=%.3f over=%.3f S2=%u\n",
+        period,release,load_mn,payload_mn,slip_after,hit,close,lift,arrived,r.wrist_phase,d,overshoot,r.wrist_pwm_us);
     assert(w.grasp.stage==expected && r.wrist_strokes==(expected==GR_MISSED?0u:1u));
     assert(negative && (expected==GR_MISSED || positive));
+    if(slip_after)assert(overshoot<.04f);
+    if(payload_mn==120 && !slip_after)assert(arrived>0 && arrived<80 && overshoot<.02f);
     if(expected!=GR_LIFT)assert(fabsf(d-.20f)<.02f);
+}
+
+static void tank(unsigned period,bool release,float floor_m,float load_mn,float payload_mn,
+                 grasp_stage_t expected)
+{
+    tank_run(period,release,floor_m,load_mn,payload_mn,expected,0);
 }
 
 /* Hold the launch depth independently of the grasp sequencer. A transient
@@ -237,6 +311,8 @@ int main(void)
     setvbuf(stdout,NULL,_IONBF,0);
     check_fast_grasp();
     check_contact();
+    check_lift_control();
+    check_lift_timing();
     disturbed_hold(WATER_HOLD,-15);
     disturbed_hold(WATER_DIRECT,0);
     disturbed_hold(WATER_FORWARD,70);
@@ -248,6 +324,11 @@ int main(void)
         tank(periods[i],true,2,70,0,GR_MISSED);
     }
     tank(50,true,.65f,70,200,GR_LIFT);
+    for(unsigned j=0;j<3;j++){
+        tank(periods[j],false,.85f,70,120,GR_ARRIVED);
+        tank(periods[j],true,.85f,70,120,GR_DONE);
+        tank_run(periods[j],false,.85f,70,120,GR_ARRIVED,30);
+    }
     tank(50,false,.65f,0,50,GR_ARRIVED);
     for(unsigned j=0;j<3;j++)tank(periods[j],false,.65f,-15,65,GR_ARRIVED);
     puts("PASS grasp: seek, contact, fast close, hold, lift, optional release, miss and excess load");

@@ -219,6 +219,75 @@ static void check_variable(void)
     }
 }
 
+static void check_network_assist(void)
+{
+    water_result_t r=settings();
+    r.network=true;
+    r.task.wrist_variable=true;
+    water_work_t w={0};
+    motion_snapshot_t m={.depth_error_m=.623f,.depth_rate_mps=-.246f,.depth_sample_ms=1000};
+    m.config.unified_net_weight_n=.070f;
+    water_gains(&m.config,&r.task);
+    m.unified.q[U_F]=1.5f;
+    /* Pool C1: unload on the pull, don't punch down with 62 cm left. */
+    assert(fabsf(pilot9_vertical(&w,&r,&m)-.070f)<1e-6f);
+    assert(m.unified.flags&U_FORCE_LIMITED);
+    wrist_observe(&w.front,&m);
+    m.depth_rate_mps=.03f;
+    wrist_observe(&w.front,&m);
+    assert(w.front.trend_mps==-.246f);
+    m.depth_sample_ms+=100;
+    m.depth_rejected=true;
+    wrist_observe(&w.front,&m);
+    assert(w.front.trend_mps==-.246f);
+    m.depth_rejected=false;
+    wrist_observe(&w.front,&m);
+    assert(w.front.trend_mps>-.246f && w.front.trend_mps<-.05f);
+    assert(!wrist_assist_request(&w.front,&r.task,&m).amplitude);
+    m.depth_error_m=.01f;
+    m.depth_rate_mps=-.12f;
+    assert(pilot9_vertical(&w,&r,&m)==0);
+    m.depth_error_m=-.005f;
+    assert(fabsf(pilot9_vertical(&w,&r,&m)+.080f)<1e-5f);
+    m.depth_error_m=-.03f;
+    assert(pilot9_vertical(&w,&r,&m)<-.30f);
+    m.depth_error_m=.60f;
+    m.depth_rate_mps=0;
+    w.front=(wrist_front_t){0};
+    assert(pilot9_vertical(&w,&r,&m)>.30f);
+    r.task.wrist_amp_pct=1;
+    assert(wrist_assist_request(&w.front,&r.task,&m).amplitude>0);
+    r.task.wrist_amp_pct=85;
+    r.task.wrist_aggression_set=true;
+    for(unsigned mode=0;mode<2;mode++){
+        r.task.wrist_variable=mode;
+        for(unsigned rate=0;rate<3;rate++){
+            r.task.wrist_hz=(float[]){.2f,1.f,1.5f}[rate];
+            float previous=100;
+            for(unsigned level=0;level<=100;level+=50){
+                r.task.wrist_aggression=level;
+                assert(water_task_valid(&r.task));
+                wrist_front_t a={.stage=WR_OPEN,.elapsed=10,.pull={.close=.2f},
+                                 .start_error=.7f};
+                wrist_front_step(&a,&r,&m,.005f);
+                assert(a.stage==WR_RECOVER && a.recovery_s<previous);
+                assert(a.recovery_s>=.64f*fmaxf(1,1.f/r.task.wrist_hz));
+                previous=a.recovery_s;
+                a.elapsed=previous-.010f;
+                wrist_front_step(&a,&r,&m,.005f);
+                assert(a.stage==WR_RECOVER);
+                a.elapsed=previous;
+                wrist_front_step(&a,&r,&m,.005f);
+                assert(a.stage==WR_PREPARE);
+                a.trend_mps=-.06f;
+                wrist_front_step(&a,&r,&m,.005f);
+                assert(a.stage==WR_READY && !a.position);
+            }
+        }
+    }
+    puts("PASS Pilot9 rise impulse, signed braking, fresh pressure, variable/fixed retry");
+}
+
 int main(int argc,char **argv)
 {
     (void)argv;
@@ -267,12 +336,16 @@ int main(int argc,char **argv)
             }
     printf("PASS synthetic W4: 15 captures, 5 levels and one insufficient lift each; 45 variable trim cases, slowest %.2fs\n",slowest);
     pilot9=true;
+    check_network_assist();
     for(unsigned i=0;i<3;i++){
         for(unsigned mode=0;mode<2;mode++){
             printf("Pilot9 %s ",mode?"variable":"fixed");
-            pool(1.05f,70,1,1,1,periods[i],1,false,-1,mode);
+            score_t normal=pool(1.05f,70,1,1,1,periods[i],1,false,-1,mode);
             printf("Pilot9 weak %s ",mode?"variable":"fixed");
-            pool(.60f,90,.9f,.5f,1,periods[i],.5f,false,-1,mode);
+            score_t weak=pool(.60f,90,.9f,.5f,1,periods[i],.5f,false,-1,mode);
+            assert(normal.strokes>=1 && normal.strokes<=3 && normal.settle<30 && normal.tail<.01f);
+            assert(weak.strokes>=1 && weak.strokes<=4 && weak.settle<35 && weak.tail<.01f);
+            assert(normal.overshoot<.02f && weak.overshoot<.02f);
         }
     }
     puts("PASS Pilot9 W4: 12 fixed/variable lift and trim cases at 10/20/50 Hz pressure");

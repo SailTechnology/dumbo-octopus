@@ -1,5 +1,7 @@
 # 小飞象章鱼主控开发
 
+当前旧板候选 [V1 1.8.0-n8r8](docs/r66_wrist_assist.md) 与 [地面站 1.8.0](../../地面站/README.md) 配套。C5 固定展腕需显式选择、上传并验证回读，未启用时维持原任务权限。下文旧池试、部署和硬件记录按各自日期与版本理解。
+
 池试候选 `1.5.0-n8r8`：[操作卡](../../R66_WATER_1220.md)。普通任务 10/11/15 的反馈在 `include/r66_feedback.h`，在线配平在 `include/r66_online.h`，工程辨识在 `include/r66_identification.h`，轨迹与输出包络在 `include/r66_water.h`。只有 `main/servo_test.c` 管理输出。偏差统计和 IMU 去重力在地面站离线复盘。
 
 任务协议 v3：地面站经 `/api/control` 发送 `motion.water_upload`，从 `GET /api/motion` 读取 `water_task_sha256` 与 `water_plan` 并核对包络和参数。显式 `motion.water_launch` 只引用已核对的任务号和当前身份、修订与会话，不允许夹带新参数。任务包不写 NVS，不能改变安装标定、保护或 PWM 载波。非零任务号选用在线控制，旧工程直启不能扩大行程。

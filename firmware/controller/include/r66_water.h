@@ -85,6 +85,8 @@ static inline bool water_task_allowed(const water_task_t *t,unsigned id,unsigned
     const r66_plant_t *p=r66_plant(wrist);
     if(!water_trial(id) || !t || !water_task_valid(t) || !p || extra_um!=p->extra_um ||
        weight_mn<20 || weight_mn>150)return false;
+    if(t->c5)return wrist==WATER_OPEN && (id==WATER_COORD || t->forward_pct>=1) &&
+        ((id!=WATER_DIRECT && id!=WATER_COORD) || t->yaw_kp>0);
     if(t->maneuver && id!=WATER_DIRECT && id!=WATER_COORD)return false;
     if(t->fast_stroke && wrist!=WATER_OPEN)return false;
     if(water_wrist_active(t) && (id!=WATER_COORD || wrist!=WATER_OPEN || t->forward_pct!=0 ||
@@ -106,6 +108,24 @@ static inline bool water_angles_within(float a,const float angles[4])
     for(unsigned i=0;i<4;++i)
         if(!motion_range(fabsf(angles[i]),0,i%2?40:a))return false;
     return true;
+}
+
+/* D8 nominal rigid box, fixed open only. No loaded tracking allowance. */
+static inline bool water_c5_angles(const float angles[4])
+{
+    for(unsigned i=0;i<4;i++)
+        if(!motion_range(fabsf(angles[i]),0,C5_MAX_DEG))return false;
+    return true;
+}
+
+static inline bool water_c5_pulses(const motion_config_t *c,const uint16_t us[5])
+{
+    static const unsigned ch[4]={1,0,4,3};
+    for(unsigned i=0;i<4;i++){
+        int diff=(int)us[ch[i]]-1500, limit=i%2?915:610;
+        if(diff>limit || diff< -limit)return false;
+    }
+    return us[2]==C5_OPEN_US && c->min_us[2]<=C5_OPEN_US && c->max_us[2]>=C5_OPEN_US;
 }
 
 static inline bool water_angles_allowed(unsigned wrist,bool online,const float angles[4])
@@ -230,7 +250,7 @@ static inline const char *water_output(water_result_t *r,motion_snapshot_t *m,fl
         if(!water_fin_pulses_within(limit,pulses) || pulses[2]<500 || pulses[2]>2500 ||
            pulses[2]<c->min_us[2] || pulses[2]>c->max_us[2])return "water_clearance";
         m->output_us[2]=pulses[2];
-    }else if(!water_pulses_within(limit,c,pulses))return "water_clearance";
+    }else if(t->c5?!water_c5_pulses(c,pulses):!water_pulses_within(limit,c,pulses))return "water_clearance";
     return NULL;
 }
 
@@ -283,7 +303,9 @@ static inline const char *water_advance_core(water_work_t *w,water_result_t *r,m
     if(!r->network && coord && s->initialized && (!w->plant || w->combined!=(view!=NULL) ||
        w->wrist_assist!=assisted || (!view && w->plant->wrist!=w->wrist)))return "water_wrist";
     if(r->w4_extra_um!=w->w4_extra_um)return "water_clearance";
-    float limit=water_a_limit(r->wrist,expanded);
+    if(t->c5 && (!online || !r->network || view || assist || winch || r->wrist!=WATER_OPEN))
+        return "water_task";
+    float limit=t->c5?C5_MAX_DEG:water_a_limit(r->wrist,expanded);
     if(winch)limit=fminf(limit,WRIST_SWEEP_DEG);
     if(view){
         const r66_plant_t *p=r66_plant(view->endpoint);

@@ -100,6 +100,11 @@ button.danger:hover, button.danger:focus-visible { background:#8f1723; color:#ff
 .trial .wrist-preset input,#grasp_auto_release{flex:none}
 .trial .wrist-preset span{margin-left:auto;font-size:14px}
 .trial .wrist-preset:has(:checked){background:#dcf3ee;border-color:#007b71;color:#006057}
+#c5-settings{padding:10px 8px;color:#13564f}
+#c5-settings label,#c5-settings .c5-scale{display:flex;flex-direction:row;align-items:center;justify-content:space-between}
+#c5-settings input{display:block;width:100%;margin:0;height:24px;accent-color:#007965}
+#c5-settings output{font-weight:700;font-variant-numeric:tabular-nums}
+#c5-settings .c5-scale{font-size:13px;margin-bottom:6px}
 #wrist-gait,#grasp-settings{color:#415e68;font-size:14px;line-height:1.5;border-bottom:1px solid #d3e0e3;padding-bottom:10px}
 #wrist-gait .trial-actions,#grasp-settings .trial-actions{gap:4px 12px}
 #grasp-settings .trial-actions{font-size:13px;padding-block:6px}

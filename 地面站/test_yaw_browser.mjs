@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {forwardFixture} from './test_forward_fixture.mjs';
 import {onlineFixture} from './test_water_fixture.mjs';
-import {taskProof} from './web/water-review.js';
+import {taskProof,c5Id,c5Proof,c5Sha} from './web/water-review.js';
 const {chromium}=createRequire(import.meta.url)('playwright');
 // --mock-pool needs no server. Both assets and API responses are fulfilled in memory.
 const offline=process.argv.includes('--mock-pool');
@@ -20,6 +20,8 @@ try{
   const name='desktop',width=1440,height=960;
   await checkPool(name,width,height);
   if(offline){
+    await checkPool('desktop',1440,960,false,false,true);
+    await checkPool('mobile',390,844,false,false,true);
     await checkPool('desktop',1440,960,false,true);
     await checkPool('mobile',390,844,false,true);
     await checkPool('mobile',390,844,true);
@@ -543,7 +545,7 @@ try{
   }
 }finally{await browser.close();}
 
-async function checkPool(name,width,height,maneuverOnly=false,wristOnly=false){
+async function checkPool(name,width,height,maneuverOnly=false,wristOnly=false,c5Only=false){
   const page=await browser.newPage({viewport:{width,height},offline,serviceWorkers:'block'});
   const errors=[],sent=[];
   let stops=0,readback=null,dropTaskField=null;
@@ -624,6 +626,42 @@ async function checkPool(name,width,height,maneuverOnly=false,wristOnly=false){
   assert.equal(await page.locator('#water-stop,#pool-trial-stop,#sweep-stop,#air-stop').count(),0);
   await page.waitForSelector('#trial-upload:enabled');
   assert.ok(await page.isDisabled('#trial-start'));
+  if(offline&&c5Only){
+    state.link.version='1.8.0-n8r8';
+    await page.check('#c5-open');
+    assert.ok(await page.isDisabled('#trial-upload'));
+    await push({boot_id:8,water_c5:c5Id,water_c5_proof:c5Proof,water_c5_sha256:c5Sha,protection_enabled:true});
+    await page.waitForSelector('#trial-upload:enabled');
+    assert.equal(await page.inputValue('#a_deg'),'54.9');
+    assert.equal(await page.inputValue('#b_deg'),'54.9');
+    await page.focus('#c5_beta_pct');
+    await page.keyboard.press('End');
+    assert.equal(await page.inputValue('#c5_beta_pct'),'100');
+    await page.uncheck('#c5-open');
+    assert.equal(await page.inputValue('#b_deg'),'40');
+    await page.check('#c5-open');
+    assert.equal(await page.inputValue('#c5_beta_pct'),'100');
+    await page.click('#trial-upload');
+    await page.waitForSelector('#trial-start:enabled');
+    assert.equal(sent.at(-1).clearance_sha256,c5Proof);
+    assert.equal(sent.at(-1).water_task.c5_beta_pct,100);
+    await page.focus('#c5_beta_pct');
+    await page.keyboard.press('Home');
+    assert.ok(await page.isDisabled('#trial-start'));
+    await page.click('#trial-upload');
+    await page.waitForSelector('#trial-start:enabled');
+    assert.equal(sent.at(-1).water_task.c5_beta_pct,0);
+    await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
+    await page.screenshot({path:join(tmpdir(),'c5-'+name+'.png'),fullPage:true});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.click('#trial-start');
+    await page.waitForFunction(()=>document.querySelector('#command-status').textContent.includes('已启动'));
+    assert.deepEqual(sent.map(p=>p.action),['water_upload','water_upload','water_launch']);
+    assert.deepEqual(errors,[]);
+    await page.close();
+    console.log(name,'offline: C5 gating, draft isolation, beta limits, re-upload and launch passed');
+    return;
+  }
   if(offline&&wristOnly){
     state.link.version='1.7.0-n8r8';
     await push({water_allocator:'r66-coord-v1',water_wrist_assist:'r66-wrist-v2',parameter_revision:2});

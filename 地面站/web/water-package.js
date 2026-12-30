@@ -91,6 +91,13 @@ export function checkPackage(pkg){
   const coord=pkg.trial_id===16;
   const t=pkg.water_task;
   const keys=Object.keys(fields).filter(k=>k!=='weight_mn');
+  const c5=t&&Object.hasOwn(t,'c5_beta_pct');
+  if(c5){
+    if(legacy||pkg.wrist!==2||!Number.isInteger(t.c5_beta_pct)||t.c5_beta_pct<0||t.c5_beta_pct>100||
+       t.log_enabled!==true||['wrist_assist','wrist_grasp','maneuver','fast_stroke'].some(k=>Object.hasOwn(t,k)))
+      throw Error('C5 仅限固定展腕、启用日志，爆发度 0 至 100%');
+    keys.push('c5_beta_pct');
+  }
   // Only wrist_reverse is shared. A partial grasp must never become an assist task.
   const grasp=t&&graspKeys.some(k=>Object.hasOwn(t,k));
   if(t && (grasp||wristTaskKeys.some(k=>Object.hasOwn(t,k)))){
@@ -126,11 +133,13 @@ export function checkPackage(pkg){
     throw Error('任务字段、日志开关或实物配重不正确');
   for(const [key,[name,min,max,step]] of Object.entries(fields)){
     const value=key==='weight_mn'?pkg.weight_mn:t[key];
-    const lower=coord&&key==='forward_pct'?0:min;
-    if(!Number.isFinite(value)||value<lower||value>max||Math.abs(value/step-Math.round(value/step))>1e-6)
+    const wide=c5&&(key==='a_deg'||key==='b_deg');
+    const lower=wide?30:coord&&key==='forward_pct'?0:min;
+    if(!Number.isFinite(value)||value<lower||value>(wide?54.9:max)||Math.abs(value/step-Math.round(value/step))>1e-6)
       throw Error(name+' 超出范围或精度不符');
   }
   if(t.start_hz<t.min_hz||t.start_hz>t.max_hz)throw Error('起拍频率需在上下限之间');
+  if(c5)return pkg;
   if(t.a_deg>waterAmplitude(pkg.wrist,pkg.trial_id,!legacy) ||
      (pkg.trial_id!==11 && (t.a_deg<30 || t.b_deg<(coord&&t.forward_pct>0?30:40))))
     throw Error('鳍幅超出当前腕态或项目范围');

@@ -6,6 +6,7 @@ import {readWaterLog,reviewWindow,noteEvidence,verdict,probeReason,worldAccelera
 import {directFixture,onlineFixture} from './test_water_fixture.mjs';
 import {stopReason} from './web/components/water.js';
 import {checkPackage,matchesTask,fields} from './web/water-package.js';
+import {c5Id,c5Proof,c5Sha} from './web/water-review.js';
 
 test('ground station rotates synchronized IMU samples, but not invalid or stale INS values',()=>{
   const row={imu_calibrated:true,gravity_mps2:[9.8],accel_mps2:[1.25,0,9.8],
@@ -32,6 +33,21 @@ test('portable draft is data only; readback includes physical ballast and log mo
   assert.ok(!matchesTask(board,pkg));
   board.task.ballast_g=null;board.task.log_enabled=false;
   assert.ok(!matchesTask(board,pkg));
+});
+
+test('C5 accepts only the fixed open-wrist wide envelope and keeps beta explicit',()=>{
+  const base=checkPackage(JSON.parse(readFileSync(new URL('./examples/water-hold-60s.json',import.meta.url))));
+  const pkg={...base,trial_id:15,wrist:2,water_task:{
+    ...base.water_task,a_deg:54.9,b_deg:54.9,c5_beta_pct:50,log_enabled:true
+  }};
+  assert.equal(checkPackage(pkg),pkg);
+  assert.ok(matchesTask({id:15,wrist:2,weight_mn:70,w4_extra_um:680,task:{...pkg.water_task}},pkg));
+  for(const patch of [
+    {a_deg:55},{b_deg:55},{c5_beta_pct:101},{log_enabled:false},
+    {maneuver:true},{wrist_assist:true}
+  ])assert.throws(()=>checkPackage({...pkg,water_task:{...pkg.water_task,...patch}}));
+  assert.throws(()=>checkPackage({...pkg,wrist:1}));
+  assert.throws(()=>checkPackage({...pkg,schema:'dumbo-water-task/v2'}));
 });
 
 test('coordinated V3 accepts a full B hover or bounded cruise, not old single-step tasks',()=>{
@@ -145,6 +161,26 @@ function networkFixture(id=16,wrist=2,forward=0){
   const read=()=>readWaterLog(jsonl()).report.runs[0];
   return {rows,env,config:event('motion_config'),task,setup,network,add,jsonl,read};
 }
+
+test('C5 log requires the wide proof, fixed S2, exact pulse caps and beta',()=>{
+  const {task,rows,network,setup,read}=networkFixture();
+  task.detail=task.detail.replace('ab=42/40','ab=54.9/54.9');
+  network.detail=`session=1 model=${c5Id} sha=${c5Sha} beta=100`;
+  setup.detail=setup.detail.replace(/proof=\S+/,'proof='+c5Proof);
+  for(const r of rows)r.pwm_us[2]=500;
+  const p=rows[12].pwm_us;
+  p[0]=2415;p[1]=890;
+  const run=read();
+  assert.equal(run.error,undefined);
+  assert.equal(run.task.network.beta_pct,100);
+  p[0]++;assert.match(read().error,/PWM/);p[0]--;
+  p[1]--;assert.match(read().error,/PWM/);p[1]++;
+  for(const r of rows)r.pwm_us[2]=1500;
+  assert.match(read().error,/S2/);
+  for(const r of rows)r.pwm_us[2]=500;
+  setup.detail=setup.detail.replace(c5Proof,'wrong');
+  assert.match(read().error,/包络/);
+});
 
 test('network #10/11/15/16 lower only min_hz; legacy logs retain the 0.8 Hz floor',()=>{
   assert.deepEqual([fields.min_hz[1],fields.min_hz[4],fields.start_hz[1],fields.max_hz[1]],[.2,.2,.8,.8]);
