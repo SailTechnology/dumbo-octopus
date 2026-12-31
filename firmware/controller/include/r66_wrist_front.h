@@ -4,6 +4,8 @@
 #define WRIST_SURFACE_M .20f
 #define WRIST_SWEEP_DEG 42.f
 #define WRIST_FIN_ONLY_M .15f
+#define WRIST_REARM_M .22f
+#define WRIST_REARM_MS 400u
 
 typedef enum {
     WR_READY, WR_PREPARE, WR_CLOSE, WR_HOLD, WR_OPEN, WR_RECOVER
@@ -20,7 +22,8 @@ typedef struct {
     float elapsed, start_error, position, recovery_s, settle_s;
     float trend_mps;
     float stroke_hz;
-    bool fin_only;
+    bool fin_only, narrowing, deadline_closed;
+    uint64_t deep_since_ms, deep_last_ms;
     uint64_t observed_ms;
     unsigned burst;
 } wrist_front_t;
@@ -195,8 +198,25 @@ static inline void wrist_assist_update(wrist_front_t *a,water_result_t *r,
         const motion_snapshot_t *m,uint64_t now,float dt)
 {
     if(r->network)wrist_observe(a,m);
-    if(r->task.c5 && m->depth_valid && !m->depth_rejected && m->depth_error_m<=WRIST_FIN_ONLY_M)
-        a->fin_only=true;
+    if(r->task.c5){
+        /* Re-arm on distinct pressure conversions, never on servo ticks.
+         * Keep S2 fully open while the fins leave the wide hold envelope. */
+        uint64_t stamp=m->depth_sample_ms;
+        bool fresh=m->depth_valid && !m->depth_rejected && stamp && now>=stamp && now-stamp<=210;
+        if(m->depth_valid && !m->depth_rejected && m->depth_error_m<=WRIST_FIN_ONLY_M)
+            a->fin_only=true;
+        if(!fresh || !a->fin_only || a->deadline_closed || a->stage!=WR_READY ||
+           m->depth_error_m<WRIST_REARM_M || stamp<a->deep_last_ms || stamp>a->deep_last_ms+210){
+            a->deep_since_ms=a->deep_last_ms=0;
+            a->narrowing=false;
+        }
+        if(fresh && a->fin_only && !a->deadline_closed && a->stage==WR_READY &&
+           m->depth_error_m>=WRIST_REARM_M && stamp>a->deep_last_ms){
+            if(!a->deep_since_ms)a->deep_since_ms=stamp;
+            a->deep_last_ms=stamp;
+            if(stamp-a->deep_since_ms>=WRIST_REARM_MS)a->narrowing=true;
+        }
+    }
     if(now<m->started_ms || now-m->started_ms<1000u*r->task.wrist_delay_s){
         r->wrist_phase="delay";
         r->wrist_pwm_us=wrist_pulse_us(&r->task,0);
@@ -206,7 +226,15 @@ static inline void wrist_assist_update(wrist_front_t *a,water_result_t *r,
      * Reserve 50 ms for tick quantization. Never defer a stop to finish a pull. */
     if(r->task.c5 && r->task.stop_at_end && a->stage==WR_PREPARE && a->elapsed+dt>=.20f){
         float finish_ms=(float)(now-m->started_ms)+1000.f/wrist_full_hz(a,&r->task,m);
-        if(finish_ms+50.f>=1000.f*r->task.run_s)a->fin_only=true;
+        if(finish_ms+50.f>=1000.f*r->task.run_s)a->deadline_closed=a->fin_only=true;
+    }
+    if(r->task.c5 && (now<m->depth_sample_ms || now-m->depth_sample_ms>210) &&
+       (a->stage==WR_READY || a->stage==WR_PREPARE)){
+        a->stage=WR_READY;
+        a->elapsed=0;
+        r->wrist_phase=a->fin_only?"fin":"ready";
+        r->wrist_pwm_us=C5_OPEN_US;
+        return;
     }
     wrist_front_step(a,r,m,dt);
 }

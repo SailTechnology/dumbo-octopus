@@ -1,6 +1,9 @@
 #pragma once
 /* One pass, vertical only. The pressure trace identifies a stop, not the
  * object or its presence inside the wrist. No winch feedback is assumed. */
+#define GRASP_HOLD_MS 5000u
+#define GRASP_CUE_MS 300u
+
 typedef enum {
     GR_SEEK, GR_TOUCH, GR_CLOSE, GR_SECURE, GR_LIFT, GR_ARRIVED,
     GR_RELEASE, GR_DONE, GR_MISSED
@@ -10,6 +13,7 @@ typedef struct {
     grasp_stage_t stage;
     float start_m, contact_m, position, elapsed;
     uint64_t sample_ms, moving_ms, fast_ms, stable_ms;
+    uint64_t arrived_ms, cue_ms;
 } grasp_work_t;
 
 static inline bool grasp_searching(const grasp_work_t *g)
@@ -21,6 +25,7 @@ static inline bool grasp_transient(const grasp_work_t *g)
 static inline void grasp_enter(grasp_work_t *g,grasp_stage_t stage)
 {
     g->stage=stage;
+    g->arrived_ms=g->cue_ms=0;
     g->stable_ms=0;
     g->elapsed=0;
 }
@@ -36,6 +41,7 @@ static inline void grasp_pressure(grasp_work_t *g,const water_task_t *t,
         g->stable_ms=0;
         g->moving_ms=g->fast_ms=0;
         if(g->stage==GR_TOUCH)grasp_enter(g,GR_SEEK);
+        if(g->stage==GR_ARRIVED && t->grasp_auto_release)grasp_enter(g,GR_LIFT);
         if(m->depth_rejected)return;
     }
     if(stamp<=g->sample_ms)return;
@@ -72,8 +78,19 @@ static inline void grasp_pressure(grasp_work_t *g,const water_task_t *t,
     }else if(g->stage==GR_LIFT){
         if(fabsf(d-release)>.02f || fabsf(v)>.015f)g->stable_ms=0;
         else if(!g->stable_ms)g->stable_ms=stamp;
-        else if(stamp-g->stable_ms>=1000)
-            grasp_enter(g,t->grasp_auto_release?GR_RELEASE:GR_ARRIVED);
+        else if(stamp-g->stable_ms>=1000){
+            grasp_enter(g,GR_ARRIVED);
+            g->arrived_ms=stamp;
+        }
+    }else if(g->stage==GR_ARRIVED && t->grasp_auto_release){
+        /* Count only continuous in-band pressure samples. Never open after
+         * a stale hold or after a disturbance carried us off target. */
+        if(fabsf(d-release)>.02f || !isfinite(d) || !isfinite(v))
+            grasp_enter(g,GR_LIFT);
+        else if(!g->cue_ms && stamp-g->arrived_ms>=GRASP_HOLD_MS && fabsf(v)<=.015f)
+            g->cue_ms=stamp;
+        else if(g->cue_ms && stamp-g->cue_ms>=GRASP_CUE_MS && fabsf(v)<=.015f)
+            grasp_enter(g,GR_RELEASE);
     }
 }
 
@@ -98,6 +115,9 @@ static inline void grasp_step(grasp_work_t *g,water_result_t *r,motion_snapshot_
     if(!g->sample_ms)g->start_m=m->depth_m;
     float limit=g->start_m+.01f*t->grasp_travel_cm;
     g->elapsed+=dt;
+    if(g->stage==GR_ARRIVED && t->grasp_auto_release &&
+       (m->depth_sample_ms>now || now-m->depth_sample_ms>210))
+        grasp_enter(g,GR_LIFT);
     if(grasp_searching(g) && (now-m->started_ms>=60000 || m->depth_m>=limit))
         grasp_enter(g,GR_MISSED);
     grasp_pressure(g,t,m,release);
@@ -121,5 +141,6 @@ static inline void grasp_step(grasp_work_t *g,water_result_t *r,motion_snapshot_
     m->depth_error_m=m->depth_m-m->depth_target_m;
     static const char *const names[]={"seek","touch","grasp","secure","lift","arrived","release","done","missed"};
     r->wrist_phase=names[g->stage];
+    r->grasp_cue=g->cue_ms!=0 || g->stage==GR_RELEASE;
     r->wrist_pwm_us=wrist_pulse_us(t,g->position);
 }

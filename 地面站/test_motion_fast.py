@@ -365,6 +365,26 @@ class FastMotionTests(unittest.TestCase):
         self.mock_upload()
         return body
 
+    def test_grasp_w480_capability_readback_and_closed_lift(self):
+        body=self.grasp_fixture(grasp_w480_beta_pct=50,grasp_auto_release=True,log_enabled=True)
+        self.state.update(water_c5=C5_ID,water_c5_proof=C5_PROOF,water_c5_sha256=C5_SHA,
+                          protection_enabled=True,overcurrent_stop_supported=True)
+        with self.assertRaisesRegex(RuntimeError,'W480 抓取'):
+            self.link.command(body,request_epoch=8)
+        self.assertFalse(any(p for _,p in self.calls))
+        self.state['water_grasp_lift']='w480-grasp-v1'
+        self.app.board['version']='1.9.1-n8r8'
+        self.link.command(body,request_epoch=8)
+        self.assertEqual(self.link.trial_readback()['water_grasp_lift'],'w480-grasp-v1')
+        wire=dict(body,w4_extra_um=680,action='water_launch',plan_id=9)
+        water=dict(self.next_plan,wrist_phase='lift',wrist_pwm_us=2500,model_source=C5_ID,model_sha256=C5_SHA)
+        self.state.update(water=water,pool_trial_state='running')
+        self.link.read_water_state(wire,self.app.server.monitor,launched=True)
+        for key,value in (('wrist_phase','seek'),('wrist_pwm_us',500),('model_sha256','invalid')):
+            self.state['water']=dict(water,**{key:value})
+            with self.assertRaises(RuntimeError):
+                self.link.read_water_state(wire,self.app.server.monitor,launched=True)
+
     def test_grasp_threshold_readback(self):
         body=self.grasp_fixture(grasp_dwell_ms=1200)
         for patch in (dict(grasp_min_cm=80),dict(grasp_down_mm_s=6),dict(grasp_band_mm=2),

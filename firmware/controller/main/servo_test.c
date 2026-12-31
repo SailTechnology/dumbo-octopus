@@ -836,7 +836,7 @@ esp_err_t servo_water_upload(const water_plan_t *plan)
     xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
     pool_trial_state_t state=s_pool_trial.sequence.state;
     esp_err_t err=ESP_ERR_INVALID_STATE;
-    if((!plan->task.c5 || (plan->revision==s_motion.parameter_revision && plan->session==s_motion.session_id)) &&
+    if((!(plan->task.c5 || plan->task.grasp_w480) || (plan->revision==s_motion.parameter_revision && plan->session==s_motion.session_id)) &&
        !s_state.enabled && !s_motion.active && !s_program.active && !s_group.test_active &&
        !s_gpio8_claimed && !s_ota_locked && !s_state.locked_out && !yaw_experiment_locked() &&
        state!=POOL_TRIAL_WAIT_PLACEMENT && state!=POOL_TRIAL_RUNNING && state!=POOL_TRIAL_CENTERING){
@@ -861,7 +861,7 @@ esp_err_t servo_water_launch(uint32_t plan_id,uint32_t revision,uint32_t session
     xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
     const water_plan_t plan=s_pool_trial.pending;
     esp_err_t err=ESP_ERR_INVALID_STATE;
-    if(plan.plan_id==plan_id && (!plan.task.c5 || (plan.revision==revision && plan.session==session &&
+    if(plan.plan_id==plan_id && (!(plan.task.c5 || plan.task.grasp_w480) || (plan.revision==revision && plan.session==session &&
        revision==s_motion.parameter_revision && session==s_motion.session_id))){
         err=water_start_checked(plan.id,plan.wrist,plan.weight_mn,plan.w4_extra_um,
                                 plan.revision,plan.session,&plan.task,plan_id);
@@ -881,7 +881,7 @@ static esp_err_t water_start_checked(unsigned id,unsigned wrist,unsigned weight_
                                      uint32_t revision,uint32_t session,const water_task_t *task,uint32_t plan_id)
 {
     if(task){
-        if((task->c5 && !plan_id) || !water_task_allowed(task,id,wrist,weight_mn,w4_extra_um))
+        if(((task->c5 || task->grasp_w480) && !plan_id) || !water_task_allowed(task,id,wrist,weight_mn,w4_extra_um))
             return ESP_ERR_INVALID_ARG;
     }else if(!water_clearance_valid(wrist,w4_extra_um) || !water_amplitude(wrist,id) ||
         weight_mn<60 || weight_mn>95 ||

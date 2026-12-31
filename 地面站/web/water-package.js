@@ -119,6 +119,12 @@ export function checkPackage(pkg){
         throw Error('抓取不可叠加腕助步态、无级收腕或介入激进度');
       checkGrasp(t);
       keys.push(...graspTaskKeys);
+      if(Object.hasOwn(t,'grasp_w480_beta_pct')){
+        const beta=t.grasp_w480_beta_pct;
+        if(!Number.isInteger(beta)||beta<0||beta>100||t.log_enabled!==true||t.a_deg>42)
+          throw Error('W480 抓取须记录日志，爆发度为 0–100 整数，Roll 不超过 42°');
+        keys.push('grasp_w480_beta_pct');
+      }
     }else{
       checkWrist(t);
       keys.push(...wristKeys,...wristOptions.filter(k=>Object.hasOwn(t,k)));
@@ -165,7 +171,7 @@ export function matchesTask(board,pkg){
   const t=board?.task;
   return board?.id===pkg.trial_id && board.wrist===pkg.wrist && board.weight_mn===pkg.weight_mn &&
     (board.w4_extra_um??0)===(pkg.wrist===2?680:0) && exact(t,Object.keys(pkg.water_task)) &&
-    (!pkg.water_task.wrist_grasp||(t.b_deg===40&&graspTaskKeys.every(k=>t[k]===pkg.water_task[k]))) &&
+    (!pkg.water_task.wrist_grasp||(t.b_deg===40&&t.grasp_w480_beta_pct===pkg.water_task.grasp_w480_beta_pct&&graspTaskKeys.every(k=>t[k]===pkg.water_task[k]))) &&
     (!pkg.water_task.wrist_assist||(t.b_deg===40&&wristTaskKeys.every(k=>t[k]===pkg.water_task[k]))) &&
     (!pkg.water_task.fast_stroke||ratioKeys.every(k=>validRatio(k,t[k]))) &&
     Object.entries(pkg.water_task).every(([k,v])=>typeof v==='number'?

@@ -130,6 +130,12 @@ def check_task(trial, wrist, task, *, staged=False):
         keys|={'stroke_ratio','lift_ratio'}
     if 'wrist_grasp' in task:
         keys|=GRASP_FIELDS
+        if 'grasp_w480_beta_pct' in task:
+            keys.add('grasp_w480_beta_pct')
+            beta=task['grasp_w480_beta_pct']
+            if (type(beta) is not int or not 0<=beta<=100 or task.get('log_enabled') is not True
+                    or type(task.get('a_deg')) not in (float,int) or task['a_deg']>42):
+                raise ValueError('W480 抓取须记录日志，爆发度为 0–100 整数，Roll 不超过 42°')
     elif 'wrist_assist' in task:
         keys|=WRIST_FIELDS | (WRIST_OPTIONS & task.keys())
     if task.keys()-{'maneuver','fast_stroke'}!=keys:
@@ -217,7 +223,7 @@ def check_water_plan(plan, wire, *, launched=False):
         expected.update(parameter_revision=wire['parameter_revision'],prior_session=wire['prior_session'])
     task=plan.get('task')
     def matches(k,v):
-        if k in WRIST_PCT_LIMITS or k in GRASP_LIMITS or k in ('wrist_aggression','wrist_delay_s','w480_beta_pct'):
+        if k in WRIST_PCT_LIMITS or k in GRASP_LIMITS or k in ('wrist_aggression','wrist_delay_s','w480_beta_pct','grasp_w480_beta_pct'):
             return type(task[k]) is int and task[k]==v
         if wire['water_task'].get('wrist_grasp') is True and k in ('b_deg','forward_pct'):
             return type(task[k]) in (int,float) and task[k]==v
@@ -417,7 +423,7 @@ class MotionLink:
                 raise RuntimeError('主板运动状态接口不可用')
         return {key:data.get(key) for key in (
             'device_id','boot_id','session_id','parameter_revision','water_task_version','water_task_sha256',
-            'water_c5','water_c5_proof','water_c5_sha256',
+            'water_c5','water_c5_proof','water_c5_sha256','water_grasp_lift',
             'water_controller','water_allocator','water_maneuver','water_fast_stroke','water_wrist_assist','water_wrist_aggression',
             'water_wrist_variable','water_wrist_delay','overcurrent_stop_supported','water_wrist_grasp','water','water_plan',
             'pool_trial_state','pool_trial_reason','pool_trial_wait_remaining_ms','servo_reason',
@@ -445,8 +451,12 @@ class MotionLink:
         task=body.get('water_task',{})
         if bound_task(task):
             c5='w480_beta_pct' in task
-            if c5:
-                name,capability,required='W480 展腕','water_c5',C5_ID
+            lift='grasp_w480_beta_pct' in task
+            if c5 or lift:
+                name,capability,required='W480 抓取' if lift else 'W480 展腕','water_c5',C5_ID
+                if lift and (current.get('water_grasp_lift')!='w480-grasp-v1' or
+                             current.get('water_wrist_grasp')!=WRIST_GRASP_ID):
+                    raise RuntimeError('主板未确认 W480 抓取上浮能力，请核对固件')
                 if (current.get('water_c5_proof')!=C5_PROOF or current.get('water_c5_sha256')!=C5_SHA or
                         type(current.get('protection_enabled')) is not bool or
                         current.get('overcurrent_stop_supported') is not True or
@@ -491,6 +501,13 @@ class MotionLink:
                     raise RuntimeError(f'{name}仅适用于 V1 N8R8 主板，请核对固件')
         if launched:
             check_water_plan(current.get('water'),body,launched=True)
+            if 'grasp_w480_beta_pct' in task:
+                water=current['water']
+                loaded=water.get('wrist_phase') in ('lift','arrived')
+                model=(C5_ID,C5_SHA) if loaded else ('sq35-nine-v1','016f844238b2fe0c7b393323f39b26a0d0545ba19c63527aeda175a86af11a9d')
+                if ((water.get('model_source'),water.get('model_sha256'))!=model or
+                        (loaded and water.get('wrist_pwm_us')!=2500)):
+                    raise RuntimeError('抓取阶段、控制模型或收腕指令不符')
             if 'w480_beta_pct' in task:
                 water=current['water']
                 s2=current.get('water_s2_us')
@@ -646,7 +663,7 @@ class MotionLink:
         water = action in ('pool_trial_start','water_upload','water_launch') and type(body.get('trial_id')) is int and body['trial_id'] in (10,11,12,13,14,WATER_DIRECT,WATER_COORD)
         if action in ('water_upload','water_launch') and not water:
             raise ValueError('任务编号无效')
-        if ({'water_task','w480_beta_pct','w480_wrist_hz','stop_at_end','c5_beta_pct','maneuver','fast_stroke','stroke_ratio','lift_ratio','confirm_water','wrist',
+        if ({'water_task','grasp_w480_beta_pct','w480_beta_pct','w480_wrist_hz','stop_at_end','c5_beta_pct','maneuver','fast_stroke','stroke_ratio','lift_ratio','confirm_water','wrist',
              'clearance_checked','clearance_sha256','w4_extra_mm','w4_extra_um',*WRIST_FIELDS,*WRIST_OPTIONS,*GRASP_FIELDS} & body.keys()
                 and not water and action not in ('stop','pool_trial_stop')):
             raise ValueError('组合试验不兼容其他运动命令')
@@ -800,6 +817,8 @@ class MotionLink:
                       if task.get('wrist_assist') else f"运行 {task['run_s']} s")
             if task.get('wrist_grasp'):
                 duration='抓取，'+', '.join(f'{k}={task[k]}' for k in GRASP_LIMITS)
+                if 'grasp_w480_beta_pct' in task:
+                    duration+=f"，W480 负载上浮 β {task['grasp_w480_beta_pct']}%，自动释放 {task['grasp_auto_release']}"
             if 'w480_beta_pct' in task:
                 mode='整拍扑腕' if 'w480_wrist_hz' in task else '固定展腕'
                 end='到时停机' if task.get('stop_at_end') else '仅提醒，手动停止'

@@ -61,6 +61,7 @@ static void report_task(cJSON *parent,const water_task_t *t)
         if(t->wrist_variable)cJSON_AddBoolToObject(task,"wrist_variable",true);
     }else if(t->wrist_grasp){
         cJSON_AddBoolToObject(task,"wrist_grasp",true);
+        if(t->grasp_w480)cJSON_AddNumberToObject(task,"grasp_w480_beta_pct",t->grasp_beta_pct);
 #define REPORT_CONTACT(k,lo,hi,def) cJSON_AddNumberToObject(task,#k,t->k);
         GRASP_CONTACT_FIELDS(REPORT_CONTACT)
 #undef REPORT_CONTACT
@@ -94,8 +95,9 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON *o=cJSON_CreateObject();
     const water_result_t *water=&trial.water;
     bool pilot=water->network && water->session && water->session==s.session_id;
-    const char *network_model=water->task.c5?WATER_C5_ID:"sq35-nine-v1";
-    const char *network_sha=water->task.c5?C5_SHA:PILOT9_SHA;
+    bool use_w480=water->task.c5 || water->grasp_w480_active;
+    const char *network_model=use_w480?WATER_C5_ID:"sq35-nine-v1";
+    const char *network_sha=use_w480?C5_SHA:PILOT9_SHA;
     cJSON_AddStringToObject(o,"device_id",id);
     cJSON_AddStringToObject(o,"protocol","dumbo_motion_v1");
     cJSON_AddStringToObject(o,"waveform",pilot?"pilot9-rate-v1":s.config.controller_id==3?"r66_archive_combined_v1":s.config.waveform_id?"asymmetric_triangle_v1":"sine_quadrature_v1");
@@ -144,6 +146,7 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON_AddStringToObject(o,"water_controller",WATER_CONTROLLER_ID);
     if(WATER_C5_SUPPORTED){
         cJSON_AddStringToObject(o,"water_c5",WATER_C5_ID);
+        cJSON_AddStringToObject(o,"water_grasp_lift","w480-grasp-v1");
         cJSON_AddStringToObject(o,"water_c5_proof",C5_PROOF);
         cJSON_AddStringToObject(o,"water_c5_sha256",C5_SHA);
     }
@@ -199,6 +202,7 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
             const char *phase=water->wrist_phase;
             cJSON_AddStringToObject(v,"wrist_phase",phase && *phase?phase:"ready");
             cJSON_AddNumberToObject(v,"wrist_strokes",water->wrist_strokes);
+            if(water->task.wrist_grasp)cJSON_AddBoolToObject(v,"grasp_cue",water->grasp_cue);
             cJSON_AddNumberToObject(v,"wrist_pwm_us",water->wrist_pwm_us);
             cJSON_AddNumberToObject(v,"wrist_trim_mn",water->wrist_trim_mn);
             if(water->task.wrist_variable){
@@ -228,13 +232,13 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
                 pilot9_gait_t g=pilot9_unpack(s.unified.q);
                 const float gait[]={g.f,g.a,g.b,g.c,g.d,g.r0,g.rp,g.l0,g.lp};
                 floats(v,"pilot9_gait",gait,9);
-                if(water->task.c5){
+                if(use_w480){
                     const unified_state_t *u=&s.unified;
                     const float request[]={1000*u->target[4],1000*u->target[2],1000*u->target[3]};
                     const float proxy[]={1000*u->wrench[0],1000*u->wrench[2],1000*u->wrench[5]};
                     /* Fx, Fz in mN; Mz in mN m. Not sensor measurements. */
                     floats(v,"request_fx_fz_mz",request,3);
-                    floats(v,"proxy_fx_fz_mz",proxy,3);
+                    if(!water->grasp_w480_active)floats(v,"proxy_fx_fz_mz",proxy,3);
                     cJSON_AddNumberToObject(v,"control_flags",u->flags);
                 }
             }

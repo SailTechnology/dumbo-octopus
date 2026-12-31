@@ -81,11 +81,11 @@ static inline void pilot9_update_trim(water_work_t *w,const water_result_t *r,
     }
     /* A loaded equilibrium can lie outside the normal 10 cm window.
      * Don't integrate into an already saturated positive command. */
-    if(loaded && z>0 && (s->target[2]>.31f || s->residual[2]>.010f))return;
+    if(loaded && z>0 && (s->target[2]>(r->grasp_w480_active?.47f:.31f) || s->residual[2]>.010f))return;
     bool slow=loaded && z>.05f && z<.25f && v>-.020f;
     if(fabsf(v)>=.035f || (fabsf(z)>=.10f && !slow))return;
     float delta=m->config.unified_depth_ki*dt*unified_clip(z,-.05f,slow?.15f:.05f);
-    if(r->task.c5){
+    if(r->task.c5 || r->grasp_w480_active){
         /* The previous constrained goal, not the moving 180 ms blend.
          * Allow opposite corrections to unwind a saturated command. */
         if(w->capacity_error*delta>0 || w->gyro_clip_ms || (s->flags&U_PWM_CLIPPED))return;
@@ -191,12 +191,13 @@ static inline bool pilot9_demand(water_work_t *w,water_result_t *r,motion_snapsh
     }
     s->target[4]=s->forward_request_n*s->forward_fraction;
     s->target[3]=.012f*yaw;
-    s->target[2]=t->c5?unified_clip(z,C5_FZ_MIN_MN/1000,C5_FZ_MAX_MN/1000):unified_clip(z,-.32f,.32f);
+    s->target[2]=(t->c5 || r->grasp_w480_active)?unified_clip(z,C5_FZ_MIN_MN/1000,C5_FZ_MAX_MN/1000):unified_clip(z,-.32f,.32f);
     if(s->target[2]!=z)s->flags|=U_FORCE_LIMITED;
-    if(t->c5){
-        if((wrist!=1 && !t->wrist_assist) ||
+    if(t->c5 || r->grasp_w480_active){
+        unsigned beta=r->grasp_w480_active?t->grasp_beta_pct:t->c5_beta_pct;
+        if((r->grasp_w480_active?wrist!=-1:(wrist!=1 && !t->wrist_assist)) ||
            !c5_inverse(s->target[4]*1000,s->target[2]*1000,s->target[3]*1000,
-                                   .01f*t->c5_beta_pct,goal))return false;
+                                   .01f*beta,goal))return false;
     }else if(!pilot9_inverse(s->target[4]*1000,s->target[2]*1000,s->target[3]*1000,wrist,goal))return false;
     if(t->fast_stroke){
         /* Requested timing boost is applied to the network's own two
@@ -235,6 +236,10 @@ static inline bool pilot9_step(water_work_t *w,water_result_t *r,motion_snapshot
         if(before==GR_RELEASE && w->grasp.stage==GR_DONE)
             s->depth_integral_force=fminf(0,s->depth_integral_force);
         if(before!=w->grasp.stage)clock->next=0;
+        /* The loaded policy is an extrapolation. Keep the original speed,
+         * stroke and clearance checks, even at maximum demand. */
+        r->grasp_w480_active=t->grasp_w480 &&
+            (w->grasp.stage==GR_LIFT || w->grasp.stage==GR_ARRIVED);
         transient=grasp_transient(&w->grasp);
         wrist=1-2*w->grasp.position;
     }
@@ -249,14 +254,16 @@ static inline bool pilot9_step(water_work_t *w,water_result_t *r,motion_snapshot
     clock->elapsed+=dt;
     clock->next-=dt;
     bool lifting=t->wrist_grasp && w->grasp.stage==GR_LIFT;
+    bool wide_model=t->c5 || r->grasp_w480_active;
     if(clock->next<=0){
         clock->next+=.020f;
         /* Keep the last actuator limit through this pressure update only. */
-        s->flags=U_MODEL_EXTRAPOLATED|(t->c5?(s->flags&U_PWM_CLIPPED):0);
+        s->flags=U_MODEL_EXTRAPOLATED|(wide_model?(s->flags&U_PWM_CLIPPED):0);
+        if(r->grasp_w480_active)s->flags|=WATER_GRASP_W480;
         pilot9_gait_t goal;
         if(!pilot9_demand(w,r,m,wrist,&goal))return false;
         pilot9_limits(&goal,t,min_hz,max_hz,a,b,limit,lifting);
-        if(t->c5){
+        if(wide_model){
             /* Only persistent allocation error invalidates a fitted axis.
              * A clipped PWM step still disqualifies the whole beat. */
             float f[3];
@@ -295,7 +302,7 @@ static inline bool pilot9_step(water_work_t *w,water_result_t *r,motion_snapshot
     if(s->ramp<1)s->flags|=U_STARTING;
     float force[3];
     if(!pilot9_angles(&gait,s->phase,s->angles_deg))return false;
-    if(t->c5?!c5_forward(&gait,force):!pilot9_forward(&gait,wrist,force))return false;
+    if(wide_model?!c5_forward(&gait,force):!pilot9_forward(&gait,wrist,force))return false;
     s->wrench[0]=force[0]*.001f;s->wrench[2]=force[1]*.001f;s->wrench[5]=force[2]*.001f;
     s->residual[2]=s->target[2]-s->wrench[2];
     s->residual[3]=s->target[3]-s->wrench[5];

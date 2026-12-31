@@ -72,7 +72,7 @@ const scalar=a=>Array.isArray(a)&&a.length===1?a[0]:null;
 function event(run,action){
   const matches=run.events.filter(e=>e.action===action);
   check(matches.length===1&&matches[0].result===0,'事件缺失或冲突：'+action);
-  if(['motion_envelope','water_setup','water_task','water_timing','water_wrist','water_grasp','water_contact','water_network',
+  if(['motion_envelope','water_setup','water_task','water_timing','water_wrist','water_grasp','water_contact','water_grasp_lift','water_network',
       'coord_model','coord_data','coord_reference','coord_assets','maneuver_cfd'].includes(action)){
     // readExport maps pairs to an object, so check the original text for shadowed values.
     const pairs=matches[0].detail.split(' ').filter(Boolean).map(k=>k.split('='));
@@ -196,6 +196,14 @@ function taskSettings(run,envelope,trial,wrist,version){
       wristTask['grasp_'+k]=Number(c[k]);
     }
   }
+  if(run.events.some(e=>e.action==='water_grasp_lift')){
+    const lift=event(run,'water_grasp_lift');
+    check(wristTask?.wrist_grasp&&!wristTask.wrist_reverse&&!c5&&setup?.log==='1'&&
+      wristTask.grasp_dwell_ms&&a_deg<=42&&Object.keys(lift).length===4&&lift.session===String(run.id)&&
+      lift.model===c5Id&&lift.sha===c5Sha&&/^(0|[1-9]\d?|100)$/.test(lift.beta),'W480 抓取上浮模型或参数不符');
+    wristTask.grasp_w480_beta_pct=Number(lift.beta);
+    network.lift={model:lift.model,sha:lift.sha};
+  }
   check(Number.isInteger(wait_ms)&&inRange(wait_ms,1000,60000)&&Number.isInteger(run_s)&&inRange(run_s,3,120)&&
     inRange(min_hz,network?0.2:0.8,1.5)&&inRange(start_hz,Math.max(.8,min_hz),max_hz)&&max_hz<=1.5&&
     (c5?wrist===2&&(!wristTask||wristTask.w480_wrist_hz)&&!maneuver&&!timing&&setup.log==='1'&&inRange(a_deg,30,54.9)&&inRange(b_deg,30,54.9):
@@ -294,6 +302,8 @@ function checkEnvelope(rows,run,trial,wrist,version,task){
     check(Number.isInteger(r.flags)&&(r.flags&87)===71,'传感器、运动或保护状态异常');
     check(!prev||(r.seq===prev.seq+1&&inRange(r.uptime_ms-prev.uptime_ms,1,35)&&r.control_ticks>prev.control_ticks),
       '采样间断或控制时钟停滞');
+    if(r.allocation_flags>>>31)
+      check(task?.network?.lift&&u?.[2]===2500,'W480 抓取上浮缺少网络绑定或闭合指令');
     if(task?.wrist_grasp){
       check(Number.isInteger(u?.[2])&&inRange(u[2],500,2500),'抓取 S2 脉宽无效');
     }else if(task?.wrist_assist){
@@ -323,6 +333,7 @@ function checkEnvelope(rows,run,trial,wrist,version,task){
       checkNetworkFrame(r,task,sweep?42:limit);
       if(sweep)check(q[10]<=40.00001,'收展期间 Flap 越界');
       if(task.wrist_grasp){
+        check(inRange(r.target_wrench[2],-.32001,(r.allocation_flags>>>31) ? .48001 : .32001),'抓取竖推请求越界');
         const target=scalar(r.depth_target_m);
         check(Number.isFinite(target)&&Number.isFinite(scalar(r.depth_m))&&near(scalar(r.depth_m)-target,scalar(r.depth_error_m)),
           '抓取目标深度或深差记录异常');
@@ -670,7 +681,8 @@ function analyze(run,poolTrials,version,confirmedStops){
     out.wrist_range_us=[Math.min(...s2),Math.max(...s2)];
     if(task.wrist_grasp){
       const targets=rows.map(r=>100*scalar(r.depth_target_m));
-      out.grasp={target_range_cm:[Math.min(...targets),Math.max(...targets)],last_target_cm:targets.at(-1),
+      out.grasp={...(task.network?.lift?{w480_frames:rows.filter(r=>r.allocation_flags>>>31).length}:{}),
+        target_range_cm:[Math.min(...targets),Math.max(...targets)],last_target_cm:targets.at(-1),
         last_depth_cm:100*scalar(rows.at(-1).depth_m),last_s2_us:s2.at(-1)};
     }else{
       const entry=rows.find(r=>Math.abs(d(r))<=2);

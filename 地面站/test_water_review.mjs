@@ -298,6 +298,24 @@ test('W480 full stroke only accepts the swept box while S2 is moving',()=>{
   assert.match(read().error,/整拍/);
 });
 
+test('W480 lift uses the narrow grasp envelope and binds each marked frame to a closed command',()=>{
+  const {add,rows,read}=networkFixture();
+  add('water_grasp',graspDetail.replace('reverse=1','reverse=0'));
+  add('water_contact','session=1 min_cm=3 recent_ms=1500 down_mm_s=16 stop_mm_s=14 dwell_ms=100 band_mm=5 drift_mm=4 break_mm_s=20 margin_cm=3');
+  for(const r of rows)r.pwm_us[2]=500;
+  const r=rows[100];
+  r.pwm_us[2]=2500;
+  r.allocation_flags+=2**31;
+  assert.match(read().error,/W480/);
+  const e=add('water_grasp_lift',`session=1 model=${c5Id} sha=${c5Sha} beta=50`);
+  assert.equal(read().grasp.w480_frames,1);
+  r.pwm_us[2]=2200;
+  assert.match(read().error,/闭合/);
+  r.pwm_us[2]=2500;
+  e.detail=e.detail.replace(c5Sha,'invalid');
+  assert.match(read().error,/模型/);
+});
+
 test('GRASP16 tracks changing targets and closed S2 commands, not measured contact or capture',()=>{
   const {add,rows,read,jsonl}=networkFixture();
   const g=add('water_grasp',graspDetail);

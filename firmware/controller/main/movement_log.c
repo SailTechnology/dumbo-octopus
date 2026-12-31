@@ -120,6 +120,9 @@ static void logger_task(void *arg) {
     uint64_t last_sample_ms=0;
     bool was_enabled=false,was_motion=false;uint32_t revision=0;const char *reason=NULL;
     uint64_t last_power_fault=0;
+    uint32_t grasp_session=0;
+    const char *grasp_phase=NULL;
+    bool grasp_cue=false;
     bool low_battery=false;
     pool_trial_state_t last_trial_state=POOL_TRIAL_IDLE;pool_trial_stage_t last_trial_stage=POOL_TRIAL_STAGE_NONE;
     while(true) {
@@ -237,6 +240,19 @@ static void logger_task(void *arg) {
             movement_log_event("low_battery",detail,-1);
         }
         low_battery=g.low_battery;
+        if(m.active && trial.water.task.wrist_grasp && trial.water.session==m.session_id &&
+           trial.water.wrist_phase && (grasp_session!=m.session_id || grasp_phase!=trial.water.wrist_phase ||
+                                      grasp_cue!=trial.water.grasp_cue)){
+            /* Phase names point to static strings. This records control intent, not optical feedback. */
+            grasp_session=m.session_id;
+            grasp_phase=trial.water.wrist_phase;
+            grasp_cue=trial.water.grasp_cue;
+            char detail[144];
+            snprintf(detail,sizeof detail,"session=%lu phase=%s cue=%u w480=%u s2_us=%u",
+                (unsigned long)grasp_session,grasp_phase,grasp_cue?1u:0u,
+                trial.water.grasp_w480_active?1u:0u,trial.water.wrist_pwm_us);
+            movement_log_event("grasp_phase",detail,0);
+        }
         const servo_water_power_fault_t *fault=&trial.power_fault;
         if(fault->ms && fault->ms!=last_power_fault){
             char detail[192];
@@ -343,6 +359,11 @@ static void logger_task(void *arg) {
                             (unsigned long)m.session_id,t->grasp_release_cm,t->grasp_close_ms,t->grasp_travel_cm,
                             t->grasp_auto_release?1u:0u,t->wrist_reverse?1u:0u);
                         movement_log_event("water_grasp",detail,0);
+                        if(t->grasp_w480){
+                            snprintf(detail,sizeof detail,"session=%lu model=" WATER_C5_ID " sha=%s beta=%u",
+                                (unsigned long)m.session_id,C5_SHA,(unsigned)t->grasp_beta_pct);
+                            movement_log_event("water_grasp_lift",detail,0);
+                        }
                         snprintf(detail,sizeof detail,"session=%lu min_cm=%u recent_ms=%u down_mm_s=%u stop_mm_s=%u dwell_ms=%u band_mm=%u drift_mm=%u break_mm_s=%u margin_cm=%u",
                             (unsigned long)m.session_id,t->grasp_min_cm,t->grasp_recent_ms,t->grasp_down_mm_s,
                             t->grasp_stop_mm_s,t->grasp_dwell_ms,t->grasp_band_mm,t->grasp_drift_mm,

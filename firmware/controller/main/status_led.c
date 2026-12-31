@@ -259,6 +259,13 @@ static void status_task(void *argument)
             .saturated=motion.active && now<limited_until_ms,.phase_rad=motion.phase_rad,
             .remaining_ms=motion.end_ms>now?motion.end_ms-now:0,.stop_reason=servo.reason};
         status_indicator_t movement=movement_indicator(&movement_status,now,BOARD_STATUS_LED_MAX_BRIGHTNESS);
+        /* External pixel only. Fault, OTA and the battery indicator retain priority. */
+        if(pool_trial.sequence.state==POOL_TRIAL_RUNNING && motion.active && group.enabled &&
+           pool_trial.water.session==motion.session_id && pool_trial.water.task.wrist_grasp &&
+           pool_trial.water.task.grasp_auto_release && pool_trial.water.grasp_cue &&
+           !fault && !movement_status.ota){
+            movement=(status_indicator_t){{BOARD_STATUS_LED_MAX_BRIGHTNESS,0,BOARD_STATUS_LED_MAX_BRIGHTNESS},"grasp_release"};
+        }
         if(pool_trial.sequence.state==POOL_TRIAL_WAIT_PLACEMENT && !fault && !movement_status.ota) {
             movement=(status_indicator_t){{0,BOARD_STATUS_LED_MAX_BRIGHTNESS,BOARD_STATUS_LED_MAX_BRIGHTNESS},"pool_trial_wait_placement"};
         }

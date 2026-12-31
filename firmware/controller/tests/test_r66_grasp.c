@@ -98,7 +98,30 @@ static void check_contact(void)
     }
     m.depth_sample_ms+=100;
     grasp_step(&g,&r,&m,m.depth_sample_ms,.005f);
-    assert(g.stage==GR_RELEASE);
+    assert(g.stage==GR_ARRIVED && !r.grasp_cue);
+    grasp_work_t stalled=g;
+    grasp_step(&stalled,&r,&m,m.depth_sample_ms+211,.005f);
+    assert(stalled.stage==GR_LIFT && r.wrist_pwm_us==2500 && !r.grasp_cue);
+    for(unsigned i=1;i<=53;i++){
+        m.depth_sample_ms+=100;
+        grasp_step(&g,&r,&m,m.depth_sample_ms,.005f);
+        assert(r.grasp_cue==(i>=50));
+        assert(g.stage==(i<53?GR_ARRIVED:GR_RELEASE));
+        assert(r.wrist_pwm_us==2500);
+        if(i==50){
+            grasp_work_t disturbed=g;
+            motion_snapshot_t bad=m;
+            bad.depth_sample_ms+=100;
+            bad.depth_m=.27f;
+            grasp_pressure(&disturbed,&r.task,&bad,.20f);
+            assert(disturbed.stage==GR_LIFT && !disturbed.cue_ms);
+            disturbed=g;
+            bad.depth_m=.2f;
+            bad.depth_rejected=true;
+            grasp_pressure(&disturbed,&r.task,&bad,.20f);
+            assert(disturbed.stage==GR_LIFT && !disturbed.cue_ms);
+        }
+    }
 }
 
 static void check_lift_control(void)
@@ -205,7 +228,7 @@ static void tank_run(unsigned period,bool release,float floor_m,float load_mn,fl
             if(state==GR_LIFT){lift=i*dt;assert(secured && lift-secured>=.499f);}
             if(state==GR_RELEASE || state==GR_ARRIVED){
                 assert(lift && fabsf(m.depth_m-.20f)<=.0201f);
-                arrived=i*dt;
+                if(state==GR_ARRIVED)arrived=i*dt;
             }
         }
         assert(motion_range(m.output_us[2],500,2500) && fabsf(m.output_us[2]-pwm)<=14);

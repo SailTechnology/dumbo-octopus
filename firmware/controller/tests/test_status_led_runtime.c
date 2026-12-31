@@ -41,8 +41,9 @@ esp_err_t rmt_del_encoder(rmt_encoder_handle_t);
 esp_err_t rmt_transmit(rmt_channel_handle_t, rmt_encoder_handle_t, const void *, size_t, const rmt_transmit_config_t *);
 esp_err_t rmt_tx_wait_all_done(rmt_channel_handle_t, int);
 #include "../main/status_led.c"
+static servo_pool_trial_snapshot_t test_trial;
 void servo_pool_trial_get(servo_pool_trial_snapshot_t *snapshot)
-{memset(snapshot,0,sizeof(*snapshot));}
+{*snapshot=test_trial;}
 int fin_bench_light(uint8_t rgb[3], uint8_t peak, char token[33])
 {(void)rgb;(void)peak;(void)token;return -1;}
 void fin_bench_light_sent(int index, const char *token, uint64_t us)
@@ -279,11 +280,14 @@ void vTaskDelay(unsigned ms)
     case 31: {
         status_led_snapshot_t led;status_led_get(&led);
         assert(!strcmp(led.state,"attitude_assist")&&actual_rgb[1][1]==204&&!actual_rgb[1][0]);
+        test_trial.sequence.state=POOL_TRIAL_RUNNING;
+        test_trial.water.session=test_motion.session_id;
+        test_trial.water.task.wrist_grasp=test_trial.water.task.grasp_auto_release=test_trial.water.grasp_cue=true;
         test_motion.end_ms=12000;return;
     }
     case 32: {
         status_led_snapshot_t led;status_led_get(&led);
-        assert(!strcmp(led.state,"attitude_assist")&&!actual_rgb[1][0]&&actual_rgb[1][1]==204);
+        assert(!strcmp(led.state,"grasp_release")&&actual_rgb[1][0]==204&&!actual_rgb[1][1]&&actual_rgb[1][2]==204);
         test_group.protection.latched=true;clock_us=9600000;return;
     }
     case 33:

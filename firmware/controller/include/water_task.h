@@ -61,6 +61,9 @@ typedef struct {
     bool fast_stroke; /* Per-upload opt-in; no persistence or automatic upgrade. */
     bool wrist_variable; /* Wrist assist only; lock duration and amplitude per stroke. */
     bool wrist_grasp;
+    /* Independent of c5: never grants the wide open-wrist envelope. */
+    bool grasp_w480;
+    uint8_t grasp_beta_pct;
     float stroke_ratio, lift_ratio;
     bool wrist_assist, wrist_reverse; /* S2: true = 2500 us open, 500 us closed; false swaps them. */
     bool wrist_aggression_set;
@@ -122,6 +125,10 @@ static inline bool water_task_valid(const water_task_t *t)
 #define CHECK_TASK_FIELD(k,lo,hi) if(!isfinite(t->k) || t->k<(lo) || t->k>(hi))return false;
     WATER_TASK_FIELDS(CHECK_TASK_FIELD)
 #undef CHECK_TASK_FIELD
+    if(t->grasp_w480){
+        if(!WATER_C5_SUPPORTED || !t->wrist_grasp || !t->log_enabled ||
+           t->grasp_beta_pct>100 || t->a_deg>42)return false;
+    }else if(t->grasp_beta_pct)return false;
     if(t->c5){
         if(!WATER_C5_SUPPORTED || !t->log_enabled || t->c5_beta_pct>100 || t->wrist_grasp ||
            t->fast_stroke || t->maneuver || t->a_deg<30 || t->b_deg<30)return false;

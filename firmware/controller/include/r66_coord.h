@@ -325,7 +325,8 @@ static inline void water_coord_commit(water_work_t *work,water_result_t *r,motio
 {
     unified_state_t *s=&m->unified;
     if(water_wrist_active(&r->task))r->wrist_trim_mn=r->weight_mn+1000.f*s->depth_integral_force;
-    if(work->transient){
+    /* Do not fit a closed-wrist payload from the open-wrist C5 proxy. */
+    if(work->transient || r->grasp_w480_active){
         if(work->beat_end)++r->beats;
         work->beat_end=false;
         return;

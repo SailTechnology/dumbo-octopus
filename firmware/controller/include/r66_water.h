@@ -9,6 +9,8 @@
 #define WATER_PROTOCOL "r66_wrist_k4b"
 #define WATER_SUPPORT_LOW       (1u<<16)
 #define WATER_BASELINE_RECOVERY (1u<<17)
+/* Bit 31 is carried unchanged by DML1, independent of the pressure warnings. */
+#define WATER_GRASP_W480 (1u<<31)
 #define WATER_KP .68f
 #define WATER_KD .95f
 #define WATER_KI .13f
@@ -27,6 +29,8 @@ typedef struct {
     float lift_confidence, yaw_confidence;
     unsigned lift_updates, trim_updates;
     const char *wrist_phase;
+    bool grasp_cue;
+    bool grasp_w480_active;
     unsigned wrist_strokes, wrist_pwm_us;
     float wrist_trim_mn;
     unsigned wrist_close_ms, wrist_cycle_ms;
@@ -310,8 +314,7 @@ static inline const char *water_advance_core(water_work_t *w,water_result_t *r,m
         return "water_task";
     float limit=t->c5?C5_MAX_DEG:water_a_limit(r->wrist,expanded);
     if(winch){
-        /* Never allow the open box before the final return and wake rest.
-         * Once latched, no new S2 stroke can start during this session. */
+        /* The wide box is only available while fully open and at rest. */
         bool open=t->c5 && now>=m->started_ms+1000u*t->wrist_delay_s &&
             w->front.fin_only && w->front.stage==WR_READY &&
             !w->front.position && r->wrist_pwm_us==C5_OPEN_US;
@@ -356,9 +359,24 @@ static inline const char *water_advance_core(water_work_t *w,water_result_t *r,m
         if(!trial || view || assist)return "water_task";
         if(s->allocations && fabsf(s->q[U_A])+fabsf(s->q[U_RB])+fabsf(s->q[U_EQ])>limit)
             return "water_clearance";
-        if(!pilot9_step(w,r,m,now,dt,rate,limit,amplitude,flap,min_hz,max_hz))
+        /* Command narrow gaits first. The PWM slew limiter may still need
+         * several ticks in the open box. A new pull cannot begin until both
+         * the gait and the rounded, rate-limited outputs are inside. */
+        bool narrow=t->c5 && t->wrist_assist && w->front.narrowing;
+        if(!pilot9_step(w,r,m,now,dt,rate,narrow?WRIST_SWEEP_DEG:limit,amplitude,
+                        narrow?fminf(flap,40):flap,min_hz,max_hz))
             return "water_network";
         const char *error=water_output(r,m,dt,limit);
+        if(!error && narrow && w->front.narrowing && w->front.stage==WR_READY &&
+           r->wrist_pwm_us==C5_OPEN_US){
+            uint16_t us[5];
+            for(unsigned i=0;i<5;i++)us[i]=(uint16_t)lroundf(m->output_us[i]);
+            if(water_fin_pulses_within(WRIST_SWEEP_DEG,us)){
+                w->front.narrowing=w->front.fin_only=false;
+                w->front.deep_last_ms=w->front.deep_since_ms=0;
+                w->depth.next=0;
+            }
+        }
         return error?error:water_tick_complete(m,now,t->c5);
     }
     if(t->wrist_grasp)return "water_task";

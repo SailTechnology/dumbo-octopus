@@ -40,7 +40,7 @@ static bool has_wrist_options(const cJSON *o)
 #define HAS_CONTACT(k,lo,hi,def) if(cJSON_GetObjectItemCaseSensitive(o,#k))return true;
     GRASP_CONTACT_FIELDS(HAS_CONTACT)
 #undef HAS_CONTACT
-    return cJSON_GetObjectItemCaseSensitive(o,"wrist_assist") || cJSON_GetObjectItemCaseSensitive(o,"wrist_hz") ||
+    return cJSON_GetObjectItemCaseSensitive(o,"grasp_w480_beta_pct") || cJSON_GetObjectItemCaseSensitive(o,"wrist_assist") || cJSON_GetObjectItemCaseSensitive(o,"wrist_hz") ||
            cJSON_GetObjectItemCaseSensitive(o,"wrist_close_pct") || cJSON_GetObjectItemCaseSensitive(o,"wrist_hold_pct") ||
            cJSON_GetObjectItemCaseSensitive(o,"wrist_amp_pct") || cJSON_GetObjectItemCaseSensitive(o,"wrist_reverse") ||
            cJSON_GetObjectItemCaseSensitive(o,"wrist_delay_s") ||
@@ -157,6 +157,13 @@ static bool decode_water_task(const cJSON *o,water_task_t *t,bool upload)
             GRASP_CONTACT_FIELDS(READ_CONTACT)
 #undef READ_CONTACT
             t->wrist_grasp=true;
+            if(cJSON_GetObjectItemCaseSensitive(o,"grasp_w480_beta_pct")){
+                if(!integer(o,"grasp_w480_beta_pct",&value,100) ||
+                   cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(o,"a_deg"))>42)return false;
+                t->grasp_w480=true;
+                t->grasp_beta_pct=(uint8_t)value;
+                ++expected;
+            }
             t->grasp_release_cm=release_cm;
             t->grasp_close_ms=close_ms;
             t->grasp_travel_cm=travel_cm;

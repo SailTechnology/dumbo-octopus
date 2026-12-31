@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {mount} from './web/pages/trial.js';
 import {setState} from './web/store.js';
-import {taskProof} from './web/water-review.js';
+import {taskProof,c5Id,c5Sha,c5Proof} from './web/water-review.js';
 import {checkPackage,matchesTask} from './web/water-package.js';
 
 const example=name=>JSON.parse(readFileSync(new URL('./examples/water-'+name+'.json',import.meta.url)));
@@ -1269,6 +1269,36 @@ test('grasp defaults to holding, can start deeper than release and follows full 
   h.push({pool_trial_state:'cancelled',active:false,pwm_enabled:false});await flush();
   assert.ok(h.el('grasp-live').hidden&&h.el('wrist-live').hidden);
   assert.deepEqual(read(),['--','--','--','--']);
+});
+
+test('W480 grasp requires hybrid capability, isolated settings and a new board readback',async t=>{
+  const h=await page(t,{...graspBoard,water_c5:c5Id,water_c5_sha256:c5Sha,water_c5_proof:c5Proof,
+    protection_enabled:true,overcurrent_stop_supported:true});
+  const pkg=example('grasp-w480-16');
+  for(const patch of [{grasp_w480_beta_pct:101},{grasp_w480_beta_pct:1.5},{a_deg:43},{log_enabled:false},
+                      {w480_beta_pct:50},{w480_wrist_hz:1},{wrist_grasp:false}]){
+    assert.throws(()=>checkPackage({...pkg,water_task:{...pkg.water_task,...patch}}));
+  }
+  h.input('wrist-grasp',true);h.input('grasp-w480',true);
+  assert.ok(h.el('trial-upload').disabled&&h.el('grasp_auto_release').checked);
+  await h.upload();
+  assert.equal(h.sent.length,0);
+});
+
+test('W480 grasp import shows the cue and beta changes invalidate launch',async t=>{
+  const h=await page(t,{...graspBoard,water_c5:c5Id,water_c5_sha256:c5Sha,water_c5_proof:c5Proof,
+    protection_enabled:true,overcurrent_stop_supported:true,water_grasp_lift:'w480-grasp-v1'});
+  const pkg=example('grasp-w480-16');
+  await h.load(pkg);
+  assert.deepEqual(await h.save(),pkg);
+  assert.ok(h.el('log_enabled').checked&&h.el('log_enabled').disabled);
+  await h.upload();
+  assert.equal(h.sent[0].water_task.grasp_w480_beta_pct,50);
+  assert.match(h.el('command-status').textContent,/W480.*5 s.*紫灯/);
+  h.input('grasp_w480_beta_pct',0);
+  assert.ok(h.el('trial-start').disabled);
+  await h.load(example('grasp-16'));
+  assert.ok(!h.el('grasp-w480').checked&&!h.el('grasp_auto_release').checked);
 });
 
 test('explicit slow release and missed contact display board commands, not an inferred grasp result',async t=>{
