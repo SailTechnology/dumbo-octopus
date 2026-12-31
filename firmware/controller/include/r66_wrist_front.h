@@ -3,6 +3,7 @@
  * The winch is open-loop. Position below is a command, never encoder feedback. */
 #define WRIST_SURFACE_M .20f
 #define WRIST_SWEEP_DEG 42.f
+#define WRIST_FIN_ONLY_M .15f
 
 typedef enum {
     WR_READY, WR_PREPARE, WR_CLOSE, WR_HOLD, WR_OPEN, WR_RECOVER
@@ -18,6 +19,8 @@ typedef struct {
     wrist_pull_t pull;
     float elapsed, start_error, position, recovery_s, settle_s;
     float trend_mps;
+    float stroke_hz;
+    bool fin_only;
     uint64_t observed_ms;
     unsigned burst;
 } wrist_front_t;
@@ -74,6 +77,15 @@ static inline void wrist_observe(wrist_front_t *a,const motion_snapshot_t *m)
 static inline wrist_pull_t wrist_assist_request(const wrist_front_t *a,const water_task_t *t,
         const motion_snapshot_t *m)
 {
+    if(t->c5){
+        /* Leave enough distance for a complete stroke. Never shorten travel
+         * in response to a pressure reading mid-stroke. */
+        float up=fmaxf(0,-a->trend_mps);
+        float left=m->depth_error_m-WRIST_FIN_ONLY_M;
+        if(a->fin_only || !m->depth_valid || m->depth_rejected || left<=0 ||
+           left<=up/fmaxf(.2f,.5f*t->wrist_hz))return (wrist_pull_t){0};
+        return (wrist_pull_t){1,.01f*t->wrist_close_pct};
+    }
     wrist_pull_t pull=wrist_request(t,m);
     if(!pull.amplitude)return pull;
     float level=.01f*water_wrist_aggression(t);
@@ -87,6 +99,13 @@ static inline wrist_pull_t wrist_assist_request(const wrist_front_t *a,const wat
         if(pull.amplitude<.001f*t->wrist_amp_pct)return (wrist_pull_t){0};
     }
     return pull;
+}
+
+static inline float wrist_full_hz(const wrist_front_t *a,const water_task_t *t,const motion_snapshot_t *m)
+{
+    float left=fmaxf(0,m->depth_error_m-WRIST_FIN_ONLY_M);
+    float drive=left/(left+.15f+.8f*fmaxf(0,-a->trend_mps));
+    return fmaxf(.2f,t->wrist_hz*(.5f+.5f*drive));
 }
 
 static inline void wrist_front_step(wrist_front_t *a,water_result_t *r,
@@ -109,10 +128,11 @@ static inline void wrist_front_step(wrist_front_t *a,water_result_t *r,
             a->elapsed=0;
         }else if(a->elapsed>=.20f){
             a->pull=pull;
+            a->stroke_hz=t->c5?wrist_full_hz(a,t,m):t->wrist_hz;
             if(t->wrist_variable){
                 float cycle=1+(pull.close-.01f*t->wrist_close_pct);
-                r->wrist_close_ms=(unsigned)lroundf(1000.f*pull.close/t->wrist_hz);
-                r->wrist_cycle_ms=(unsigned)lroundf(1000.f*cycle/t->wrist_hz);
+                r->wrist_close_ms=(unsigned)lroundf(1000.f*pull.close/a->stroke_hz);
+                r->wrist_cycle_ms=(unsigned)lroundf(1000.f*cycle/a->stroke_hz);
                 r->wrist_stroke_pct=roundf(1000.f*pull.amplitude)*.1f;
             }
             a->start_error=m->depth_error_m;
@@ -120,10 +140,10 @@ static inline void wrist_front_step(wrist_front_t *a,water_result_t *r,
             a->elapsed=0;
         }
     }
-    /* Stretch only the pull. The hold and return keep their absolute times,
-     * even when pressure changes or a sample drops out during the stroke. */
+    /* W480 locks the whole cycle at launch; only legacy variable pulls
+     * stretch the contraction relative to the hold and return. */
     if(a->stage>=WR_CLOSE && a->stage<=WR_OPEN){
-        float u=a->elapsed*t->wrist_hz;
+        float u=a->elapsed*(t->c5?a->stroke_hz:t->wrist_hz);
         float close=a->pull.close,release=close+.01f*t->wrist_hold_pct;
         float cycle=1+(close-.01f*t->wrist_close_pct);
         if(u>=cycle-1e-6f){
@@ -166,7 +186,7 @@ static inline void wrist_front_step(wrist_front_t *a,water_result_t *r,
         }
     }
     static const char *const phase[]={"ready","prepare","close","hold","open","recover"};
-    r->wrist_phase=phase[a->stage];
+    r->wrist_phase=a->fin_only && a->stage==WR_READY?"fin":phase[a->stage];
     r->wrist_pwm_us=wrist_pulse_us(t,a->position);
 }
 
@@ -175,10 +195,18 @@ static inline void wrist_assist_update(wrist_front_t *a,water_result_t *r,
         const motion_snapshot_t *m,uint64_t now,float dt)
 {
     if(r->network)wrist_observe(a,m);
+    if(r->task.c5 && m->depth_valid && !m->depth_rejected && m->depth_error_m<=WRIST_FIN_ONLY_M)
+        a->fin_only=true;
     if(now<m->started_ms || now-m->started_ms<1000u*r->task.wrist_delay_s){
         r->wrist_phase="delay";
         r->wrist_pwm_us=wrist_pulse_us(&r->task,0);
         return;
+    }
+    /* Check at dispatch, using the frequency this stroke will actually use.
+     * Reserve 50 ms for tick quantization. Never defer a stop to finish a pull. */
+    if(r->task.c5 && r->task.stop_at_end && a->stage==WR_PREPARE && a->elapsed+dt>=.20f){
+        float finish_ms=(float)(now-m->started_ms)+1000.f/wrist_full_hz(a,&r->task,m);
+        if(finish_ms+50.f>=1000.f*r->task.run_s)a->fin_only=true;
     }
     wrist_front_step(a,r,m,dt);
 }
@@ -196,7 +224,7 @@ static inline float wrist_fin_demand(const wrist_front_t *a,const water_task_t *
         float target,float balance)
 {
     if(a->stage!=WR_CLOSE || target<=balance)return target;
-    float u=a->elapsed*t->wrist_hz/a->pull.close;
+    float u=a->elapsed*(t->c5?a->stroke_hz:t->wrist_hz)/a->pull.close;
     float speed=sinf(MOTION_PI*u)*a->pull.amplitude;
     if(t->wrist_variable)speed*=.01f*t->wrist_close_pct/a->pull.close;
     return target-.25f*speed*speed*(target-balance);

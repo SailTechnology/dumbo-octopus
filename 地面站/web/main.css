@@ -102,9 +102,17 @@ button.danger:hover, button.danger:focus-visible { background:#8f1723; color:#ff
 .trial .wrist-preset:has(:checked){background:#dcf3ee;border-color:#007b71;color:#006057}
 #c5-settings{padding:10px 8px;color:#13564f}
 #c5-settings label,#c5-settings .c5-scale{display:flex;flex-direction:row;align-items:center;justify-content:space-between}
-#c5-settings input{display:block;width:100%;margin:0;height:24px;accent-color:#007965}
+#trial-fields [hidden]{display:none!important}
+#c5-settings input[type=range]{display:block;width:100%;margin:0;height:24px;accent-color:#007965}
+#c5-settings .trial-actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:8px}
+#c5-settings .trial-log{gap:6px;white-space:nowrap}
+#full-wrist-settings:not([hidden]){display:grid;grid-template-columns:1fr 1fr;align-items:center}
 #c5-settings output{font-weight:700;font-variant-numeric:tabular-nums}
 #c5-settings .c5-scale{font-size:13px;margin-bottom:6px}
+#w480-live table{width:100%;font-variant-numeric:tabular-nums;table-layout:fixed;margin:8px 0}
+#w480-live th,#w480-live td{text-align:right;padding:4px 0}
+#w480-live th:first-child{text-align:left;width:40%}
+#force-status{font-size:13px;margin-bottom:8px}
 #wrist-gait,#grasp-settings{color:#415e68;font-size:14px;line-height:1.5;border-bottom:1px solid #d3e0e3;padding-bottom:10px}
 #wrist-gait .trial-actions,#grasp-settings .trial-actions{gap:4px 12px}
 #grasp-settings .trial-actions{font-size:13px;padding-block:6px}

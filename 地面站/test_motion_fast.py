@@ -267,18 +267,19 @@ class FastMotionTests(unittest.TestCase):
 
     def c5_fixture(self):
         body=dict(self.staged_request(),trial_id=16,clearance_sha256=C5_PROOF)
-        body['water_task'].update(a_deg=54.9,b_deg=54.9,c5_beta_pct=0,log_enabled=True)
-        self.state.update(water_c5=C5_ID,water_c5_proof=C5_PROOF,water_c5_sha256=C5_SHA,protection_enabled=True)
-        return self.wrist_plan_fixture(body,'1.8.0-n8r8')
+        body['water_task'].update(a_deg=54.9,b_deg=54.9,w480_beta_pct=0,log_enabled=True)
+        self.state.update(water_c5=C5_ID,water_c5_proof=C5_PROOF,water_c5_sha256=C5_SHA,
+                          protection_enabled=True,overcurrent_stop_supported=True)
+        return self.wrist_plan_fixture(body,'1.9.0-n8r8')
 
     def test_c5_upload_launch_with_current_model_and_fixed_open(self):
         body=self.c5_fixture()
         result=self.link.command(body,request_epoch=8)
-        self.assertEqual(result['water_plan']['task']['c5_beta_pct'],0)
+        self.assertEqual(result['water_plan']['task']['w480_beta_pct'],0)
         launch=dict(body,action='water_launch',plan_id=9)
-        self.state['water_plan']['task']['c5_beta_pct']=1
+        self.state['water_plan']['task']['w480_beta_pct']=1
         with self.assertRaises(RuntimeError):self.link.command(launch,request_epoch=8)
-        self.state['water_plan']['task']['c5_beta_pct']=0
+        self.state['water_plan']['task']['w480_beta_pct']=0
         io=self.app.transport
         def start(url,path,payload=None,timeout=3):
             result=io(url,path,payload,timeout)
@@ -300,8 +301,12 @@ class FastMotionTests(unittest.TestCase):
 
     def test_c5_refuses_stale_capability_and_legacy_board(self):
         body=self.c5_fixture()
+        for bad in (319,481,400.5,True,None):
+            b=dict(body,water_task=dict(body['water_task'],c5_up_mn=bad))
+            with self.assertRaises(ValueError):self.link.command(b,request_epoch=8)
         for key,value in [('water_c5_proof',WATER_TASK_SHA256),('water_c5_sha256',''),
-                          ('water_c5',None),('protection_enabled',False)]:
+                          ('water_c5','r66-c5-open-v1'),('water_c5',None),('protection_enabled',None),
+                          ('overcurrent_stop_supported',False)]:
             previous=self.state[key]
             self.state[key]=value
             with self.assertRaises(RuntimeError):self.link.command(body,request_epoch=8)
@@ -309,6 +314,19 @@ class FastMotionTests(unittest.TestCase):
         self.app.board['version']='1.8.0-fh4r2'
         with self.assertRaises(RuntimeError):self.link.command(body,request_epoch=8)
         self.assertFalse(any(p for _,p in self.calls))
+
+    def test_full_stroke_frequency_only_and_independent_stop(self):
+        body=self.c5_fixture()
+        body['water_task'].update(w480_wrist_hz=.9,forward_pct=0,stop_at_end=True)
+        self.next_plan['task'].update(w480_wrist_hz=.9,forward_pct=0,stop_at_end=True)
+        self.state.update(protection_enabled=False)
+        for wrong in (dict(w480_wrist_hz=1.5),dict(w480_wrist_hz=.321),dict(forward_pct=1),
+                      dict(wrist_amp_pct=85),dict(stop_at_end=1)):
+            with self.assertRaises(ValueError):
+                self.link.command(dict(body,water_task={**body['water_task'],**wrong}),request_epoch=8)
+        result=self.link.command(body,request_epoch=8)
+        self.assertTrue(result['water_plan']['task']['stop_at_end'])
+        self.assertEqual(result['water_plan']['task']['w480_wrist_hz'],.9)
 
     def wrist_fixture(self, **options):
         body=dict(self.staged_request(),trial_id=16)

@@ -2,6 +2,10 @@
 #include "r66_pilot9_model.h"
 #include "r66_c5_weights.h"
 
+/* W480 fixed-open force domain. Not a task parameter or measured thrust. */
+#define C5_FZ_MIN_MN (-320.f)
+#define C5_FZ_MAX_MN 480.f
+
 #ifndef C5_MAX_DEG
 #define C5_MAX_DEG 54.9f
 #endif
@@ -17,7 +21,7 @@ static inline float c5_softplus(float x) { return fmaxf(x,0)+log1pf(expf(-fabsf(
 static inline bool c5_inverse(float x,float z,float m,float beta,pilot9_gait_t *out)
 {
     if(!out || !isfinite(x) || !isfinite(z) || !isfinite(m) || !isfinite(beta) ||
-       fabsf(x)>200 || fabsf(z)>320 || fabsf(m)>14 || beta<0 || beta>1)return false;
+       fabsf(x)>200 || z<C5_FZ_MIN_MN || z>C5_FZ_MAX_MN || fabsf(m)>14 || beta<0 || beta>1)return false;
     float a[48]={log1pf(c5_sq(x/45)),log1pf(c5_sq(z/70)),log1pf(c5_sq(m/3.5f)),1};
     float t[48],p[14];
     for(int i=0;i<48;i++)t[i]=tanhf(pilot9_dot(c5_w0[i],a,4,c5_b0[i]));

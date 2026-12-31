@@ -75,10 +75,11 @@ export function mountWaterReview(section,names){
         metric('控制器','V1 九参数自适应网络');
         metric('网络模型',p.network.model);
       }
-      metric(p.network?'放置 / 提醒':'放置 / 运行',(p.wait_ms/1000)+' / '+p.run_s+' s');
+      metric(p.network&&!p.stop_at_end?'放置 / 提醒':'放置 / 运行',(p.wait_ms/1000)+' / '+p.run_s+' s');
       metric('下限 / 起拍 / 上限',[p.min_hz,p.start_hz,p.max_hz].join(' / ')+' Hz');
       metric(p.network?'A / B 半幅上限':'A / B 半幅',p.a_deg+'° / '+p.b_deg+'°');
-      if(p.network?.beta_pct!==undefined)metric('C5 展腕 · 爆发度',p.network.beta_pct+'%');
+      if(p.network?.beta_pct!==undefined)metric('爆发度',p.network.beta_pct+'%');
+      if(p.stop_at_end!==undefined)metric('到时停机',p.stop_at_end?'开':'关');
       metric('深度 PID',[p.depth_kp,p.depth_ki,p.depth_kd].join(' / '));
       if([15,16].includes(r.trial))metric('航向 PD · 限幅',p.yaw_kp+' / '+p.yaw_kd+' · '+p.yaw_pct+'%');
       if([11,16].includes(r.trial))metric('推进比例',p.forward_pct+'%');
@@ -103,9 +104,9 @@ export function mountWaterReview(section,names){
       }
       if(p.wrist_assist){
         if(r.wrist_range_us)metric('定深目标 / 首次进入 ±2 cm','20 cm / '+(r.wrist_entry_s==null?'未进入':r.wrist_entry_s.toFixed(2)+' s'));
-        metric(p.wrist_variable?'无级收腕 · 频率 / 幅度上限':'腕部单拍频率 / 幅度上限',p.wrist_hz+' Hz / '+p.wrist_amp_pct+'%');
+        metric(p.w480_wrist_hz?'整拍 · 频率上限 / 行程':p.wrist_variable?'无级收腕 · 频率 / 幅度上限':'腕部单拍频率 / 幅度上限',p.wrist_hz+' Hz / '+p.wrist_amp_pct+'%');
         if(p.wrist_delay_s)metric('腕部启动不应期',p.wrist_delay_s+' s');
-        metric('腕部介入激进度',String(p.wrist_aggression));
+        if(!p.w480_wrist_hz)metric('腕部介入激进度',String(p.wrist_aggression));
         metric((p.wrist_variable?'基准':'')+'收 / 停 / 展占比',[p.wrist_close_pct,p.wrist_hold_pct,100-p.wrist_close_pct-p.wrist_hold_pct].join(' / ')+' %');
       }
       if(p.wrist_assist||p.wrist_grasp)metric('S2 展 / 收',p.wrist_reverse?'2500 / 500 µs':'500 / 2500 µs');

@@ -44,6 +44,7 @@ static bool has_wrist_options(const cJSON *o)
            cJSON_GetObjectItemCaseSensitive(o,"wrist_close_pct") || cJSON_GetObjectItemCaseSensitive(o,"wrist_hold_pct") ||
            cJSON_GetObjectItemCaseSensitive(o,"wrist_amp_pct") || cJSON_GetObjectItemCaseSensitive(o,"wrist_reverse") ||
            cJSON_GetObjectItemCaseSensitive(o,"wrist_delay_s") ||
+           cJSON_GetObjectItemCaseSensitive(o,"w480_wrist_hz") ||
            cJSON_GetObjectItemCaseSensitive(o,"wrist_aggression") || cJSON_GetObjectItemCaseSensitive(o,"wrist_variable") ||
            cJSON_GetObjectItemCaseSensitive(o,"wrist_grasp") || cJSON_GetObjectItemCaseSensitive(o,"grasp_auto_release") ||
            cJSON_GetObjectItemCaseSensitive(o,"grasp_release_cm") || cJSON_GetObjectItemCaseSensitive(o,"grasp_close_ms") ||
@@ -69,14 +70,25 @@ static bool decode_water_task(const cJSON *o,water_task_t *t,bool upload)
             t->ballast_g=(int)grams;
         }
         expected+=2;
-        if(cJSON_GetObjectItemCaseSensitive(o,"c5_beta_pct")){
+        if(cJSON_GetObjectItemCaseSensitive(o,"w480_beta_pct")){
             uint32_t beta;
-            if(!integer(o,"c5_beta_pct",&beta,100) ||
+            if(!integer(o,"w480_beta_pct",&beta,100) ||
                cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(o,"a_deg"))>54.9 ||
                cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(o,"b_deg"))>54.9)return false;
             t->c5=true;
             t->c5_beta_pct=(uint8_t)beta;
             ++expected;
+            if(cJSON_GetObjectItemCaseSensitive(o,"w480_wrist_hz")){
+                if(!real(o,"w480_wrist_hz",&v) || v<.2 || v>1 || v!=water_wrist_hz_rounded(v) ||
+                   cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(o,"forward_pct"))!=0)return false;
+                water_full_stroke(t,(float)v);
+                ++expected;
+            }
+            if(cJSON_GetObjectItemCaseSensitive(o,"stop_at_end")){
+                if(!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o,"stop_at_end")))return false;
+                t->stop_at_end=true;
+                ++expected;
+            }
         }
         const cJSON *maneuver=cJSON_GetObjectItemCaseSensitive(o,"maneuver");
         if(maneuver){
@@ -97,7 +109,7 @@ static bool decode_water_task(const cJSON *o,water_task_t *t,bool upload)
         const cJSON *grasp=cJSON_GetObjectItemCaseSensitive(o,"wrist_grasp");
         if(assist || grasp){
             /* Do not round a near miss into an exact wrist selector. */
-            if((assist && grasp) || maneuver || fast || !cJSON_IsTrue(assist?assist:grasp) ||
+            if(t->c5 || (assist && grasp) || maneuver || fast || !cJSON_IsTrue(assist?assist:grasp) ||
                cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(o,"forward_pct"))!=t->forward_pct ||
                cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(o,"b_deg"))!=t->b_deg ||
                !boolean(o,"wrist_reverse",&t->wrist_reverse))return false;
@@ -161,6 +173,8 @@ static bool decode(const char *route,const char *action,const cJSON *o,control_c
     if(!cJSON_IsObject(o)||!action)return false;
     if(!strcmp(action,"stop")){c->op=CONTROL_STOP;return true;}
     if(has_wrist_options(o) || cJSON_GetObjectItemCaseSensitive(o,"c5_beta_pct") ||
+       cJSON_GetObjectItemCaseSensitive(o,"w480_beta_pct") ||
+       cJSON_GetObjectItemCaseSensitive(o,"stop_at_end") ||
        cJSON_GetObjectItemCaseSensitive(o,"fast_stroke") ||
        cJSON_GetObjectItemCaseSensitive(o,"stroke_ratio") || cJSON_GetObjectItemCaseSensitive(o,"lift_ratio"))return false;
     /* A misrouted wrist command must not become an unguarded legacy start. */
@@ -287,7 +301,7 @@ static bool decode(const char *route,const char *action,const cJSON *o,control_c
             if(task && !water_profile(trial_id))return false;
             if(water_profile(trial_id)){
                 const char *required=upload?WATER_TASK_SHA256:WATER_CLEARANCE_SHA256;
-                if(upload && cJSON_GetObjectItemCaseSensitive(task,"c5_beta_pct"))required=C5_PROOF;
+                if(upload && cJSON_GetObjectItemCaseSensitive(task,"w480_beta_pct"))required=C5_PROOF;
                 if(!cJSON_IsString(water) || strcmp(water->valuestring,WATER_PROTOCOL) ||
                    !cJSON_IsString(proof) || strcmp(proof->valuestring,required))return false;
                 const cJSON *item;

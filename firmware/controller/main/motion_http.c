@@ -40,14 +40,16 @@ static void report_task(cJSON *parent,const water_task_t *t)
         /* The float32 representation of 54.9 exceeds the wire limit. */
         if(t->a_deg==C5_MAX_DEG)cJSON_SetNumberValue(cJSON_GetObjectItemCaseSensitive(task,"a_deg"),54.9);
         if(t->b_deg==C5_MAX_DEG)cJSON_SetNumberValue(cJSON_GetObjectItemCaseSensitive(task,"b_deg"),54.9);
-        cJSON_AddNumberToObject(task,"c5_beta_pct",t->c5_beta_pct);
+        cJSON_AddNumberToObject(task,"w480_beta_pct",t->c5_beta_pct);
+        if(t->wrist_assist)cJSON_AddNumberToObject(task,"w480_wrist_hz",water_wrist_hz_rounded(t->wrist_hz));
+        if(t->stop_at_end)cJSON_AddTrueToObject(task,"stop_at_end");
     }
     if(t->fast_stroke){
         cJSON_AddBoolToObject(task,"fast_stroke",true);
         cJSON_AddNumberToObject(task,"stroke_ratio",t->stroke_ratio);
         cJSON_AddNumberToObject(task,"lift_ratio",t->lift_ratio);
     }
-    if(t->wrist_assist){
+    if(t->wrist_assist && !t->c5){
         cJSON_AddBoolToObject(task,"wrist_assist",true);
         cJSON_AddNumberToObject(task,"wrist_hz",water_wrist_hz_rounded(t->wrist_hz));
         cJSON_AddNumberToObject(task,"wrist_close_pct",t->wrist_close_pct);
@@ -177,7 +179,8 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON_AddNumberToObject(o,"water_max_hz",YAW_K_MAX_HZ);
     cJSON_AddNumberToObject(o,"water_pressure_hz",depth.config.rate_hz);
     cJSON_AddNumberToObject(o,"water_pressure_measured_hz",depth.measured_rate_hz);
-    cJSON_AddNumberToObject(o,"water_s2_us",water->task.c5?C5_OPEN_US:lroundf(s.config.center_us[2]+s.config.trim_us[2]));
+    cJSON_AddNumberToObject(o,"water_s2_us",water->task.c5?
+        (water->task.wrist_assist && pilot?water->wrist_pwm_us:C5_OPEN_US):lroundf(s.config.center_us[2]+s.config.trim_us[2]));
     cJSON_AddNumberToObject(o,"water_rest_ms",trial.rest_until_ms>now?trial.rest_until_ms-now:0);
     cJSON_AddBoolToObject(o,"water_battery_ready",group.battery_valid && !group.external_supply_mode &&
         !group.protection.latched && !single.locked_out);
@@ -225,6 +228,15 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
                 pilot9_gait_t g=pilot9_unpack(s.unified.q);
                 const float gait[]={g.f,g.a,g.b,g.c,g.d,g.r0,g.rp,g.l0,g.lp};
                 floats(v,"pilot9_gait",gait,9);
+                if(water->task.c5){
+                    const unified_state_t *u=&s.unified;
+                    const float request[]={1000*u->target[4],1000*u->target[2],1000*u->target[3]};
+                    const float proxy[]={1000*u->wrench[0],1000*u->wrench[2],1000*u->wrench[5]};
+                    /* Fx, Fz in mN; Mz in mN m. Not sensor measurements. */
+                    floats(v,"request_fx_fz_mz",request,3);
+                    floats(v,"proxy_fx_fz_mz",proxy,3);
+                    cJSON_AddNumberToObject(v,"control_flags",u->flags);
+                }
             }
             cJSON_AddNumberToObject(v,"model_support",water->model_support);
             cJSON_AddNumberToObject(v,"lift_confidence",water->lift_confidence);

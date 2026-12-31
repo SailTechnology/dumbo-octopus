@@ -91,12 +91,22 @@ export function checkPackage(pkg){
   const coord=pkg.trial_id===16;
   const t=pkg.water_task;
   const keys=Object.keys(fields).filter(k=>k!=='weight_mn');
-  const c5=t&&Object.hasOwn(t,'c5_beta_pct');
+  const c5=t&&Object.hasOwn(t,'w480_beta_pct');
   if(c5){
-    if(legacy||pkg.wrist!==2||!Number.isInteger(t.c5_beta_pct)||t.c5_beta_pct<0||t.c5_beta_pct>100||
+    if(legacy||pkg.wrist!==2||!Number.isInteger(t.w480_beta_pct)||t.w480_beta_pct<0||t.w480_beta_pct>100||
        t.log_enabled!==true||['wrist_assist','wrist_grasp','maneuver','fast_stroke'].some(k=>Object.hasOwn(t,k)))
-      throw Error('C5 仅限固定展腕、启用日志，爆发度 0 至 100%');
-    keys.push('c5_beta_pct');
+      throw Error('W480 须从展腕启动、启用日志，爆发度 0 至 100%');
+    keys.push('w480_beta_pct');
+    if(Object.hasOwn(t,'stop_at_end')){
+      if(t.stop_at_end!==true)throw Error('到时停机仅接受 true 或省略');
+      keys.push('stop_at_end');
+    }
+    if(Object.hasOwn(t,'w480_wrist_hz')){
+      const hz=t.w480_wrist_hz;
+      if(!coord||t.forward_pct!==0||!Number.isFinite(hz)||hz<.2||hz>1||hz!==Math.round(hz*100)/100)
+        throw Error('W480 整拍扑腕限 #16 零前推，腕频 0.20 至 1.00 Hz');
+      keys.push('w480_wrist_hz');
+    }
   }
   // Only wrist_reverse is shared. A partial grasp must never become an assist task.
   const grasp=t&&graspKeys.some(k=>Object.hasOwn(t,k));

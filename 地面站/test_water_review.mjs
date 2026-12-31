@@ -38,12 +38,13 @@ test('portable draft is data only; readback includes physical ballast and log mo
 test('C5 accepts only the fixed open-wrist wide envelope and keeps beta explicit',()=>{
   const base=checkPackage(JSON.parse(readFileSync(new URL('./examples/water-hold-60s.json',import.meta.url))));
   const pkg={...base,trial_id:15,wrist:2,water_task:{
-    ...base.water_task,a_deg:54.9,b_deg:54.9,c5_beta_pct:50,log_enabled:true
+    ...base.water_task,a_deg:54.9,b_deg:54.9,w480_beta_pct:50,log_enabled:true
   }};
   assert.equal(checkPackage(pkg),pkg);
   assert.ok(matchesTask({id:15,wrist:2,weight_mn:70,w4_extra_um:680,task:{...pkg.water_task}},pkg));
   for(const patch of [
-    {a_deg:55},{b_deg:55},{c5_beta_pct:101},{log_enabled:false},
+    {a_deg:55},{b_deg:55},{w480_beta_pct:101},{log_enabled:false},
+    {c5_up_mn:319},{c5_up_mn:481},{c5_up_mn:undefined},{c5_up_mn:399.5},
     {maneuver:true},{wrist_assist:true}
   ])assert.throws(()=>checkPackage({...pkg,water_task:{...pkg.water_task,...patch}}));
   assert.throws(()=>checkPackage({...pkg,wrist:1}));
@@ -180,6 +181,9 @@ test('C5 log requires the wide proof, fixed S2, exact pulse caps and beta',()=>{
   for(const r of rows)r.pwm_us[2]=500;
   setup.detail=setup.detail.replace(c5Proof,'wrong');
   assert.match(read().error,/包络/);
+  network.detail='session=1 model=r66-c5-open-v1 sha=f52843d8a2647c0b9de1bb971bb54b4fe2bdc68ef5d57c7719dbffe866183c0b beta=100';
+  setup.detail=setup.detail.replace('wrong','66afb371c70f1b1bd3d3f8984f339ac6ac2874ede5d429c21d80890f94293af7');
+  assert.equal(read().task.network.beta_pct,100);
 });
 
 test('network #10/11/15/16 lower only min_hz; legacy logs retain the 0.8 Hz floor',()=>{
@@ -272,6 +276,26 @@ test('network hold and both wrist assists keep fixed depth, direction and sweep 
       rows[9].depth_target_m=[.3];assert.match(read().error,/目标深度/);rows[9].depth_target_m=[.2];
     }
   }
+});
+
+test('W480 full stroke only accepts the swept box while S2 is moving',()=>{
+  const {task,rows,network,setup,add,read}=networkFixture();
+  const pkg=checkPackage(JSON.parse(readFileSync(new URL('./examples/water-w480-full-16.json',import.meta.url))));
+  assert.equal(pkg.water_task.w480_wrist_hz,1);
+  for(const patch of [{forward_pct:1},{w480_wrist_hz:1.1},{wrist_amp_pct:80},{stop_at_end:1}])
+    assert.throws(()=>checkPackage({...pkg,water_task:{...pkg.water_task,...patch}}));
+  task.detail=task.detail.replace('ab=42/40','ab=54.9/54.9');
+  network.detail=`session=1 model=${c5Id} sha=${c5Sha} beta=50`;
+  setup.detail=setup.detail.replace(/proof=\S+/,'proof='+c5Proof);
+  const wrist=add('water_wrist','session=1 target_m=0.20 hz=1.00 close=32 hold=10 amp=100 reverse=0 aggression=50 variable=1 delay_s=1');
+  for(const r of rows)r.pwm_us[2]=500;
+  rows[80].pwm_us[2]=2500;
+  assert.equal(read().task.w480_wrist_hz,1);
+  rows[80].gait_parameters[10]=41;
+  assert.match(read().error,/Flap/);
+  rows[80].gait_parameters[10]=40;
+  wrist.detail=wrist.detail.replace('amp=100','amp=85');
+  assert.match(read().error,/整拍/);
 });
 
 test('GRASP16 tracks changing targets and closed S2 commands, not measured contact or capture',()=>{

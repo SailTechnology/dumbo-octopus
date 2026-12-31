@@ -270,7 +270,8 @@ static void water_return_locked(uint64_t now)
     }
     if(now-s_water_return_tick>20)s_water_return_ms+=now-s_water_return_tick-20;
     s_water_return_tick=now;
-    float t=fminf(1,(float)(now-s_water_return_ms)/WATER_RETURN_MS);
+    bool full=s_pool_trial.water.task.c5 && s_pool_trial.water.task.wrist_assist;
+    float t=fminf(1,(float)(now-s_water_return_ms)/(full?600u:WATER_RETURN_MS));
     float scale=1-t*t*(3-2*t);
     uint16_t pulses[5];
     for(unsigned i=0;i<5;i++){
@@ -279,8 +280,10 @@ static void water_return_locked(uint64_t now)
     }
     bool expanded=s_pool_trial.water.plan_id && s_pool_trial.water.id!=WATER_FORWARD;
     bool c5=s_pool_trial.water.task.c5;
-    if(c5)pulses[2]=C5_OPEN_US;
-    if(!(c5?water_c5_pulses(c,pulses):water_pulses_allowed(s_water_work.wrist,expanded,c,pulses))){
+    if(c5)pulses[2]=full?(uint16_t)lroundf(C5_OPEN_US+scale*((float)s_water_last_us[2]-C5_OPEN_US)):C5_OPEN_US;
+    bool in_sweep=full && pulses[2]!=C5_OPEN_US;
+    if(!(in_sweep?(water_fin_pulses_within(WRIST_SWEEP_DEG,pulses) && pulses[2]>=500 && pulses[2]<=2500):
+         c5?water_c5_pulses(c,pulses):water_pulses_allowed(s_water_work.wrist,expanded,c,pulses))){
         stop_locked("water_clearance");return;
     }
     for(unsigned i=0;i<5;i++){
@@ -742,8 +745,7 @@ static const char *water_capture_locked(const power_snapshot_t *power,const navi
     if(s_gpio8_claimed)return "servo_uart_busy";
     if(!s_state.ready || s_state.enabled || s_state.locked_out || s_ota_locked ||
        s_motion.active || s_program.active || s_group.test_active || s_group.external_supply_mode ||
-       !s_group.battery_valid || ((!water_trial(s_pool_trial.water.id) || s_pool_trial.water.task.c5) &&
-       !s_group.protection.enabled) ||
+       !s_group.battery_valid || (!water_trial(s_pool_trial.water.id) && !s_group.protection.enabled) ||
        s_group.protection.latched ||
        s_state.pwm_frequency_hz!=200 || fin_bench_live() || fin_bench_replay_enabled_locked())
         return "water_output_busy";
@@ -900,7 +902,6 @@ static esp_err_t water_start_checked(unsigned id,unsigned wrist,unsigned weight_
        !s_group.battery_valid || s_state.pwm_frequency_hz!=200 ||
        seq->state==POOL_TRIAL_WAIT_PLACEMENT || seq->state==POOL_TRIAL_RUNNING ||
        seq->state==POOL_TRIAL_CENTERING)goto done;
-    if(task && task->c5 && !s_group.protection.enabled)goto done;
     if(water_trial(id)){
         revision=s_motion.parameter_revision;
         session=s_motion.session_id;
@@ -941,7 +942,7 @@ static esp_err_t water_start_checked(unsigned id,unsigned wrist,unsigned weight_
     }
     if(!pool_trial_begin(seq,water_sequence(id),now_us,task?task->run_s:water_seconds(id),POOL_TRIAL_DEFAULT_TRAVEL_M,
                          POOL_TRIAL_DEFAULT_SPEED_MPS,POOL_TRIAL_DEFAULT_ACCEL_MPS2))goto done;
-    seq->manual_stop_only=water_trial(id);
+    seq->manual_stop_only=water_trial(id) && !(task && task->stop_at_end);
     if(task){
         water.task=*task;
         seq->placement_ms=(uint32_t)task->wait_s*1000u;

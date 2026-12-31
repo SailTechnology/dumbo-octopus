@@ -83,9 +83,18 @@ static inline void pilot9_update_trim(water_work_t *w,const water_result_t *r,
      * Don't integrate into an already saturated positive command. */
     if(loaded && z>0 && (s->target[2]>.31f || s->residual[2]>.010f))return;
     bool slow=loaded && z>.05f && z<.25f && v>-.020f;
-    if(fabsf(v)<.035f && (fabsf(z)<.10f || slow))
-        s->depth_integral_force=water_balance_limit(r,s->depth_integral_force+
-            m->config.unified_depth_ki*dt*unified_clip(z,-.05f,slow?.15f:.05f));
+    if(fabsf(v)>=.035f || (fabsf(z)>=.10f && !slow))return;
+    float delta=m->config.unified_depth_ki*dt*unified_clip(z,-.05f,slow?.15f:.05f);
+    if(r->task.c5){
+        /* The previous constrained goal, not the moving 180 ms blend.
+         * Allow opposite corrections to unwind a saturated command. */
+        if(w->capacity_error*delta>0 || w->gyro_clip_ms || (s->flags&U_PWM_CLIPPED))return;
+        float feedback=(m->config.unified_depth_kp*z+m->config.unified_depth_kd*v)/
+            r66_coord_estimate(&w->adaptive).lift_scale;
+        float raw=m->config.unified_net_weight_n+s->depth_integral_force+feedback;
+        delta=unified_clip(delta,fminf(0,C5_FZ_MIN_MN/1000-raw),fmaxf(0,C5_FZ_MAX_MN/1000-raw));
+    }
+    s->depth_integral_force=water_balance_limit(r,s->depth_integral_force+delta);
 }
 
 /* Depth positive down. Requests are in N here, converted to mN once at
@@ -116,6 +125,7 @@ static inline float pilot9_vertical(water_work_t *w,water_result_t *r,motion_sna
     float rate=v;
     if(r->task.wrist_assist){
         float far=unified_clip((z-.025f)/.10f,0,1);
+        if(r->task.c5 && w->transient)far=1;
         rate+=far*(w->front.trend_mps-v);
     }
     float correction=c->unified_depth_kp*z+c->unified_depth_kd*rate;
@@ -126,7 +136,8 @@ static inline float pilot9_vertical(water_work_t *w,water_result_t *r,motion_sna
         /* The trend suppresses a sign reversal but can still request full
          * lift during the impulse. Use fast rise only to shed excess lift. */
         float relief=unified_clip((-v-.05f)/.10f,0,1);
-        float ceiling=.32f-relief*(.32f-fmaxf(0,balance));
+        float high=r->task.c5?C5_FZ_MAX_MN/1000:.32f;
+        float ceiling=high-relief*(high-fmaxf(0,balance));
         if(demand>ceiling){
             s->flags|=U_FORCE_LIMITED;
             demand=ceiling;
@@ -136,6 +147,10 @@ static inline float pilot9_vertical(water_work_t *w,water_result_t *r,motion_sna
         /* Coast while still below the goal. Restore signed braking smoothly
          * over the first 2 cm of overshoot. Seek and ordinary hold are independent. */
         float floor_n=-.32f*unified_clip(-z/.02f,0,1);
+        /* Do not brake into the wrist impulse or a pressure ripple. Signed
+         * braking returns after the wake, only on genuine overshoot. */
+        if(r->task.c5 && r->task.wrist_assist)
+            floor_n=w->transient?0:-.32f*unified_clip((-z-.005f)/.02f,0,1);
         if(demand<floor_n){
             s->flags|=U_FORCE_LIMITED;
             demand=floor_n;
@@ -151,6 +166,7 @@ static inline bool pilot9_demand(water_work_t *w,water_result_t *r,motion_snapsh
     unified_state_t *s=&m->unified;
     r66_coord_estimate_t est=r66_coord_estimate(&w->adaptive);
     float z=pilot9_vertical(w,r,m);
+    s->flags&=~U_PWM_CLIPPED;
     if(!isfinite(z))return false;
     float yaw=0;
     if(water_heading(r->id)){
@@ -175,10 +191,11 @@ static inline bool pilot9_demand(water_work_t *w,water_result_t *r,motion_snapsh
     }
     s->target[4]=s->forward_request_n*s->forward_fraction;
     s->target[3]=.012f*yaw;
-    s->target[2]=unified_clip(z,-.32f,.32f);
+    s->target[2]=t->c5?unified_clip(z,C5_FZ_MIN_MN/1000,C5_FZ_MAX_MN/1000):unified_clip(z,-.32f,.32f);
     if(s->target[2]!=z)s->flags|=U_FORCE_LIMITED;
     if(t->c5){
-        if(wrist!=1 || !c5_inverse(s->target[4]*1000,s->target[2]*1000,s->target[3]*1000,
+        if((wrist!=1 && !t->wrist_assist) ||
+           !c5_inverse(s->target[4]*1000,s->target[2]*1000,s->target[3]*1000,
                                    .01f*t->c5_beta_pct,goal))return false;
     }else if(!pilot9_inverse(s->target[4]*1000,s->target[2]*1000,s->target[3]*1000,wrist,goal))return false;
     if(t->fast_stroke){
@@ -208,7 +225,7 @@ static inline bool pilot9_step(water_work_t *w,water_result_t *r,motion_snapshot
     float wrist=r->wrist==WATER_OPEN?1:-1;
     if(t->wrist_assist){
         wrist_assist_update(&w->front,r,m,now,dt);
-        transient=wrist_transient(&w->front,t);
+        transient=t->c5?(w->front.stage>=WR_CLOSE):wrist_transient(&w->front,t);
         wrist=1-2*w->front.position;
     }else if(t->wrist_grasp){
         grasp_stage_t before=w->grasp.stage;
@@ -234,10 +251,25 @@ static inline bool pilot9_step(water_work_t *w,water_result_t *r,motion_snapshot
     bool lifting=t->wrist_grasp && w->grasp.stage==GR_LIFT;
     if(clock->next<=0){
         clock->next+=.020f;
-        s->flags=U_MODEL_EXTRAPOLATED;
+        /* Keep the last actuator limit through this pressure update only. */
+        s->flags=U_MODEL_EXTRAPOLATED|(t->c5?(s->flags&U_PWM_CLIPPED):0);
         pilot9_gait_t goal;
         if(!pilot9_demand(w,r,m,wrist,&goal))return false;
         pilot9_limits(&goal,t,min_hz,max_hz,a,b,limit,lifting);
+        if(t->c5){
+            /* Only persistent allocation error invalidates a fitted axis.
+             * A clipped PWM step still disqualifies the whole beat. */
+            float f[3];
+            if(!c5_forward(&goal,f))return false;
+            float dz=s->target[2]-.001f*f[1];
+            w->capacity_error=0;
+            if(fabsf(dz)>fmaxf(.005f,.05f*fabsf(s->target[2]))){
+                s->flags|=U_DEPTH_RESIDUAL;
+                w->capacity_error=dz;
+            }
+            if(fabsf(s->target[3]-.001f*f[2])>.0012f)s->flags|=U_YAW_RESIDUAL;
+            if(fabsf(s->target[4]-.001f*f[0])>.010f)s->flags|=U_FORWARD_RESIDUAL;
+        }
         pilot9_pack(s->goal,&goal);
         if(s->allocations==1){
             float start=s->q[U_F];
@@ -270,5 +302,5 @@ static inline bool pilot9_step(water_work_t *w,water_result_t *r,motion_snapshot
     s->residual[4]=s->target[4]-s->wrench[0];
     return motion_range(gait.f,min_hz,max_hz) && fabsf(gait.a)+fabsf(gait.c)+fabsf(gait.d)<=limit &&
         fabsf(gait.a)<=a && motion_range(gait.b,0,b) &&
-        (t->c5?water_c5_angles(s->angles_deg):water_angles_within(limit,s->angles_deg));
+        (t->c5 && limit==C5_MAX_DEG?water_c5_angles(s->angles_deg):water_angles_within(limit,s->angles_deg));
 }

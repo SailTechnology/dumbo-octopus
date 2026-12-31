@@ -4,8 +4,8 @@
 #include <math.h>
 
 #define WATER_CONTROLLER_ID "r66-pilot9-adaptive-v1"
-#define WATER_C5_ID "r66-c5-open-v1"
-/* D8 fixed-open geometry and oscillator, bound by docs/r66_c5_gate.json. */
+#define WATER_C5_ID "r66-c5-w480-v1"
+/* Fixed-open geometry and policy identity: docs/r66_c5_w480_gate.json. */
 #define C5_REFERENCE_ID "geometric_center_v1"
 #define C5_REFERENCE_SHA256 "bc0776bfa7cc9f8187e1ddb3b5a8b1ba69b5c9920017d4b7ff29164b02f87797"
 #define C5_GEOMETRY_SHA256 "7bc7d002696dd812acb4e2891694b3c958106447829c40b76e7ef93cf0e128a4"
@@ -52,6 +52,7 @@ typedef struct {
     bool log_enabled;
     bool c5;
     uint8_t c5_beta_pct;
+    bool stop_at_end;
     int ballast_g; /* -1 = unrecorded; not the net weight prior */
 #define TASK_FIELD(k,lo,hi) float k;
     WATER_TASK_FIELDS(TASK_FIELD)
@@ -83,6 +84,17 @@ static inline void grasp_contact_defaults(water_task_t *t)
 static inline bool water_wrist_active(const water_task_t *t)
 { return t->wrist_assist || t->wrist_grasp; }
 
+/* This profile has no travel, direction, duty-cycle or aggression inputs. */
+static inline void water_full_stroke(water_task_t *t,float hz)
+{
+    t->wrist_assist=t->wrist_variable=true;
+    t->wrist_delay_s=1;
+    t->wrist_hz=hz;
+    t->wrist_close_pct=32;
+    t->wrist_hold_pct=10;
+    t->wrist_amp_pct=100;
+}
+
 /* Absence retains the 1.7.0 gate. An explicit zero is conservative, not off. */
 static inline unsigned water_wrist_aggression(const water_task_t *t)
 { return t->wrist_aggression_set?t->wrist_aggression:50u; }
@@ -111,9 +123,12 @@ static inline bool water_task_valid(const water_task_t *t)
     WATER_TASK_FIELDS(CHECK_TASK_FIELD)
 #undef CHECK_TASK_FIELD
     if(t->c5){
-        if(!WATER_C5_SUPPORTED || !t->log_enabled || t->c5_beta_pct>100 || water_wrist_active(t) ||
+        if(!WATER_C5_SUPPORTED || !t->log_enabled || t->c5_beta_pct>100 || t->wrist_grasp ||
            t->fast_stroke || t->maneuver || t->a_deg<30 || t->b_deg<30)return false;
-    }else if(t->c5_beta_pct || t->a_deg>45 || t->b_deg>40)return false;
+        if(t->wrist_assist && (!t->wrist_variable || t->wrist_reverse || t->wrist_aggression_set ||
+           t->forward_pct!=0 || t->wrist_delay_s!=1 || t->wrist_hz>1 || t->wrist_close_pct!=32 ||
+           t->wrist_hold_pct!=10 || t->wrist_amp_pct!=100))return false;
+    }else if(t->stop_at_end || t->c5_beta_pct || t->a_deg>45 || t->b_deg>40)return false;
     if(t->wrist_assist?(t->wrist_delay_s<1 || t->wrist_delay_s>15):t->wrist_delay_s!=0)return false;
     if(t->wrist_aggression_set?(!t->wrist_assist || t->wrist_aggression>100):t->wrist_aggression!=0)return false;
 #define CONTACT_VALID(k,lo,hi,def) if(t->wrist_grasp ? (t->k<lo || t->k>hi) : t->k!=0)return false;

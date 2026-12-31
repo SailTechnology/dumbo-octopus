@@ -85,7 +85,8 @@ static inline bool water_task_allowed(const water_task_t *t,unsigned id,unsigned
     const r66_plant_t *p=r66_plant(wrist);
     if(!water_trial(id) || !t || !water_task_valid(t) || !p || extra_um!=p->extra_um ||
        weight_mn<20 || weight_mn>150)return false;
-    if(t->c5)return wrist==WATER_OPEN && (id==WATER_COORD || t->forward_pct>=1) &&
+    if(t->c5)return wrist==WATER_OPEN && (!t->wrist_assist || id==WATER_COORD) &&
+        (id==WATER_COORD || t->forward_pct>=1) &&
         ((id!=WATER_DIRECT && id!=WATER_COORD) || t->yaw_kp>0);
     if(t->maneuver && id!=WATER_DIRECT && id!=WATER_COORD)return false;
     if(t->fast_stroke && wrist!=WATER_OPEN)return false;
@@ -246,7 +247,7 @@ static inline const char *water_output(water_result_t *r,motion_snapshot_t *m,fl
         if((coord || t->maneuver) && fabsf((float)pulses[ch]-previous_us)>step)return "water_pwm_limit";
         m->logical_us[i]=logical;m->output_us[ch]=pulse;
     }
-    if(winch){
+    if(winch && !(t->c5 && limit==C5_MAX_DEG)){
         if(!water_fin_pulses_within(limit,pulses) || pulses[2]<500 || pulses[2]>2500 ||
            pulses[2]<c->min_us[2] || pulses[2]>c->max_us[2])return "water_clearance";
         m->output_us[2]=pulses[2];
@@ -254,10 +255,12 @@ static inline const char *water_output(water_result_t *r,motion_snapshot_t *m,fl
     return NULL;
 }
 
-static inline const char *water_tick_complete(motion_snapshot_t *m,uint64_t now)
+static inline const char *water_tick_complete(motion_snapshot_t *m,uint64_t now,bool wide)
 {
     unified_state_t *s=&m->unified;
-    m->saturated=(s->flags&(U_FORCE_LIMITED|U_YAW_RESIDUAL|U_PWM_CLIPPED))!=0;
+    unsigned limits=U_FORCE_LIMITED|U_YAW_RESIDUAL|U_PWM_CLIPPED;
+    if(wide)limits|=U_DEPTH_RESIDUAL|U_FORWARD_RESIDUAL;
+    m->saturated=(s->flags&limits)!=0;
     m->current_frequency_hz=s->q[U_F];m->phase_rad=s->phase;m->ramp=s->ramp;
     m->updated_ms=now;++m->ticks;
     return NULL;
@@ -303,10 +306,20 @@ static inline const char *water_advance_core(water_work_t *w,water_result_t *r,m
     if(!r->network && coord && s->initialized && (!w->plant || w->combined!=(view!=NULL) ||
        w->wrist_assist!=assisted || (!view && w->plant->wrist!=w->wrist)))return "water_wrist";
     if(r->w4_extra_um!=w->w4_extra_um)return "water_clearance";
-    if(t->c5 && (!online || !r->network || view || assist || winch || r->wrist!=WATER_OPEN))
+    if(t->c5 && (!online || !r->network || view || assist || t->wrist_grasp || r->wrist!=WATER_OPEN))
         return "water_task";
     float limit=t->c5?C5_MAX_DEG:water_a_limit(r->wrist,expanded);
-    if(winch)limit=fminf(limit,WRIST_SWEEP_DEG);
+    if(winch){
+        /* Never allow the open box before the final return and wake rest.
+         * Once latched, no new S2 stroke can start during this session. */
+        bool open=t->c5 && now>=m->started_ms+1000u*t->wrist_delay_s &&
+            w->front.fin_only && w->front.stage==WR_READY &&
+            !w->front.position && r->wrist_pwm_us==C5_OPEN_US;
+        if(!open){
+            limit=fminf(limit,WRIST_SWEEP_DEG);
+            flap=fminf(flap,40);
+        }
+    }
     if(view){
         const r66_plant_t *p=r66_plant(view->endpoint);
         if(!p || (!s->initialized && p->wrist!=w->wrist) ||
@@ -346,7 +359,7 @@ static inline const char *water_advance_core(water_work_t *w,water_result_t *r,m
         if(!pilot9_step(w,r,m,now,dt,rate,limit,amplitude,flap,min_hz,max_hz))
             return "water_network";
         const char *error=water_output(r,m,dt,limit);
-        return error?error:water_tick_complete(m,now);
+        return error?error:water_tick_complete(m,now,t->c5);
     }
     if(t->wrist_grasp)return "water_task";
     if(coord || t->maneuver){
@@ -437,7 +450,7 @@ static inline const char *water_advance_core(water_work_t *w,water_result_t *r,m
             s->residual[2]=s->target[2]-s->wrench[2];
         }
     }
-    return water_tick_complete(m,now);
+    return water_tick_complete(m,now,false);
 }
 
 static inline const char *water_advance_context(water_work_t *w,water_result_t *r,motion_snapshot_t *m,

@@ -339,10 +339,15 @@ static inline void water_coord_commit(water_work_t *work,water_result_t *r,motio
         .depth_error_m=m->depth_error_m,.balance_n=m->config.unified_net_weight_n+s->depth_integral_force,
         .beat_end=work->beat_end,
         .wrist_assist=r->network || r->task.wrist_assist,.network=r->network,
+        .independent_axes=r->task.c5,
         .valid=s->ramp>=1 && !(s->flags&(U_PWM_CLIPPED|U_ALLOCATION_HELD|U_IMU_HELD)),
         .depth_ok=m->depth_valid && !m->depth_rejected && !(s->flags&U_FORCE_LIMITED),
         .yaw_ok=m->imu_valid && m->heading_valid && !(s->flags&U_YAW_RESIDUAL)
     };
+    if(r->task.c5){
+        sample.depth_ok&=!(s->flags&U_DEPTH_RESIDUAL);
+        sample.yaw_ok&=water_heading(r->id);
+    }
     if(r->task.maneuver && !r->network){
         sample.depth_ok&=!work->maneuver_turn && !(s->flags&U_DEPTH_RESIDUAL) && !s->q[U_AR];
         sample.yaw_ok&=!work->maneuver_turn && !s->yaw_cycle.lost;

@@ -9,7 +9,7 @@
 typedef struct {
     uint64_t now_ms, pressure_ms;
     float effort_n, yaw_u, heading_deg, yaw_rate_dps, depth_error_m, balance_n;
-    bool beat_end, valid, depth_ok, yaw_ok, wrist_assist, network;
+    bool beat_end, valid, depth_ok, yaw_ok, wrist_assist, network, independent_axes;
 } r66_coord_sample_t;
 
 typedef struct {
@@ -252,20 +252,21 @@ static inline void r66_coord_adapt_step(r66_coord_adaptive_t *a,const r66_coord_
     bool fresh=!a->started || s->now_ms>a->last_ms;
     if(fresh)a->last_ms=s->now_ms;
     a->started=true;
-    bool command=isfinite(s->effort_n) && s->effort_n>(s->network?-.5f:0.f) && s->effort_n<.5f &&
-        isfinite(s->yaw_u) && fabsf(s->yaw_u)<=1.0001f;
-    if(command){
+    bool lift=isfinite(s->effort_n) && s->effort_n>(s->network?-.5f:0.f) && s->effort_n<.5f;
+    bool turn=isfinite(s->yaw_u) && fabsf(s->yaw_u)<=1.0001f;
+    if(!s->independent_axes)lift=turn=lift && turn;
+    if(turn)
         a->filtered_u+=dt/(.35f+dt)*(s->yaw_u-a->filtered_u);
+    if(lift)
         a->filtered_force+=dt/(.12f+dt)*(s->effort_n-a->filtered_force);
-    }
-    bool ok=tick && a->synced && command && s->valid;
+    bool ok=tick && a->synced && s->valid;
     p->seconds+=dt;
     float step=fabsf(s->heading_deg-a->last_heading);
     if(step>180)step=fabsf(360-step);
-    p->bad_yaw|=!ok || !s->yaw_ok || !isfinite(step) || step>2+60*dt ||
+    p->bad_yaw|=!ok || !turn || !s->yaw_ok || !isfinite(step) || step>2+60*dt ||
         !isfinite(s->yaw_rate_dps) || fabsf(s->yaw_rate_dps)>60;
     a->last_heading=s->heading_deg;
-    p->bad_depth|=!ok || !s->depth_ok || !isfinite(s->balance_n) ||
+    p->bad_depth|=!ok || !lift || !s->depth_ok || !isfinite(s->balance_n) ||
         !isfinite(s->depth_error_m) || fabsf(s->depth_error_m)>.25f ||
         s->pressure_ms>s->now_ms || s->now_ms-s->pressure_ms>150 ||
         s->pressure_ms<a->pressure_ms || (a->pressure_ms && s->pressure_ms-a->pressure_ms>150);

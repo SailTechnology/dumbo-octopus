@@ -598,6 +598,12 @@ async function checkPool(name,width,height,maneuverOnly=false,wristOnly=false,c5
       return route.fulfill({json:{device_id:'mock',boot_id:7,zeroed:true}});
     }
     if(path==='/gcs/api/discovery'&&req.method()==='GET')return route.fulfill({json:{devices:[]}});
+    if(path==='/gcs/api/servos/group'&&c5Only){
+      const p=req.postDataJSON();
+      assert.equal(p.action,'current_protection');
+      state.motion.protection_enabled=p.enabled;
+      return route.fulfill({json:{device_id:'mock',boot_id:state.motion.boot_id}});
+    }
     if(path==='/gcs/api/stop'){
       stops++;
       return route.fulfill({json:stops===1?{ok:false,message:'PWM 关断异常'}:{ok:true,pwm_stopped:true,message:'主板已确认全部 PWM 停止'}});
@@ -627,36 +633,80 @@ async function checkPool(name,width,height,maneuverOnly=false,wristOnly=false,c5
   await page.waitForSelector('#trial-upload:enabled');
   assert.ok(await page.isDisabled('#trial-start'));
   if(offline&&c5Only){
-    state.link.version='1.8.0-n8r8';
+    state.link.version='1.9.0-n8r8';
     await page.check('#c5-open');
     assert.ok(await page.isDisabled('#trial-upload'));
-    await push({boot_id:8,water_c5:c5Id,water_c5_proof:c5Proof,water_c5_sha256:c5Sha,protection_enabled:true});
+    await push({boot_id:8,water_c5:c5Id,water_c5_proof:c5Proof,water_c5_sha256:c5Sha,
+      overcurrent_stop_supported:true,protection_enabled:true,water_allocator:'r66-coord-v1'});
     await page.waitForSelector('#trial-upload:enabled');
     assert.equal(await page.inputValue('#a_deg'),'54.9');
     assert.equal(await page.inputValue('#b_deg'),'54.9');
-    await page.focus('#c5_beta_pct');
+    assert.equal(await page.locator('#c5-settings input[type=range]').count(),1);
+    assert.ok(await page.isChecked('#trial-current'));
+    assert.ok(!await page.isChecked('#stop-at-end'));
+    for(const [k,value] of Object.entries({depth_kp:1.8,depth_ki:.04,depth_kd:4,yaw_kp:.08,yaw_kd:.035}))
+      assert.equal(Number(await page.inputValue('#'+k)),value);
+    await page.focus('#w480_beta_pct');
     await page.keyboard.press('End');
-    assert.equal(await page.inputValue('#c5_beta_pct'),'100');
+    assert.equal(await page.inputValue('#w480_beta_pct'),'100');
     await page.uncheck('#c5-open');
     assert.equal(await page.inputValue('#b_deg'),'40');
     await page.check('#c5-open');
-    assert.equal(await page.inputValue('#c5_beta_pct'),'100');
+    assert.equal(await page.inputValue('#w480_beta_pct'),'100');
     await page.click('#trial-upload');
     await page.waitForSelector('#trial-start:enabled');
     assert.equal(sent.at(-1).clearance_sha256,c5Proof);
-    assert.equal(sent.at(-1).water_task.c5_beta_pct,100);
-    await page.focus('#c5_beta_pct');
+    assert.equal(sent.at(-1).water_task.w480_beta_pct,100);
+    assert.ok(!Object.hasOwn(sent.at(-1).water_task,'c5_up_mn'));
+    await page.focus('#w480_beta_pct');
     await page.keyboard.press('Home');
     assert.ok(await page.isDisabled('#trial-start'));
+    await page.check('#full-wrist');
+    assert.ok(await page.isHidden('#c5-row')&&await page.isHidden('#wrist-assist'));
+    await page.fill('#w480_wrist_hz','0.90');
+    await page.check('#stop-at-end');
+    await page.focus('#w480_beta_pct');
+    await page.keyboard.press('Home');
+    assert.ok(await page.isChecked('#trial-current'));
+    page.once('dialog',d=>d.accept());
+    await page.click('#trial-current');
+    await page.waitForFunction(()=>!document.getElementById('trial-current').checked&&!document.getElementById('trial-current').disabled);
+    assert.ok(await page.isChecked('#stop-at-end'));
+    await page.click('#trial-current');
+    await page.waitForFunction(()=>document.getElementById('trial-current').checked&&!document.getElementById('trial-current').disabled);
     await page.click('#trial-upload');
     await page.waitForSelector('#trial-start:enabled');
-    assert.equal(sent.at(-1).water_task.c5_beta_pct,0);
+    assert.equal(sent.at(-1).water_task.w480_beta_pct,0);
+    assert.equal(sent.at(-1).water_task.w480_wrist_hz,.9);
+    assert.equal(sent.at(-1).water_task.forward_pct,0);
+    assert.equal(sent.at(-1).water_task.stop_at_end,true);
+    assert.equal(sent.at(-1).trial_id,16);
     await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
     await page.screenshot({path:join(tmpdir(),'c5-'+name+'.png'),fullPage:true});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await page.click('#trial-start');
     await page.waitForFunction(()=>document.querySelector('#command-status').textContent.includes('已启动'));
     assert.deepEqual(sent.map(p=>p.action),['water_upload','water_upload','water_launch']);
+    readback.pool_trial_state='running';
+    Object.assign(readback.water,{model_source:c5Id,model_sha256:c5Sha,request_fx_fz_mz:[0,480,4],
+      wrist_phase:'fin',wrist_close_ms:400,wrist_cycle_ms:1250,wrist_stroke_pct:100,
+      wrist_strokes:2,wrist_pwm_us:500,wrist_trim_mn:77,proxy_fx_fz_mz:[0,475,3.91],trim_mn:7,control_flags:1024|128});
+    await push({active:true,pwm_enabled:true,pool_trial_state:'running',pool_trial_id:readback.water.id,
+      parameter_revision:readback.parameter_revision,session_id:1});
+    await page.waitForSelector('#w480-live:visible');
+    assert.equal(await page.textContent('#force-goal-1'),'480.0');
+    assert.equal(await page.textContent('#live-wrist-phase'),'纯鳍精调');
+    assert.equal(await page.textContent('#force-model-2'),'3.91');
+    assert.match(await page.textContent('#force-status'),/竖推限幅.*PWM 限速/);
+    await page.screenshot({path:join(tmpdir(),'w480-live-'+name+'.png'),fullPage:true});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    for(const [wrist_phase,wrist_pwm_us] of [['close',1200],['recover',500],['fin',500]]){
+      Object.assign(readback.water,{wrist_phase,wrist_pwm_us});
+      await push({water_progress:{wrist:readback.water.wrist,wrist_phase,wrist_pwm_us}});
+      await page.waitForFunction(expected=>document.getElementById('force-model-2').textContent===expected,
+        wrist_phase==='fin'?'3.91':'--');
+      assert.equal(await page.textContent('#force-goal-1'),'480.0');
+    }
     assert.deepEqual(errors,[]);
     await page.close();
     console.log(name,'offline: C5 gating, draft isolation, beta limits, re-upload and launch passed');
