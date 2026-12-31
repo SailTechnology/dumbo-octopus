@@ -1,0 +1,79 @@
+[
+  {
+    "version": "1.9.0-n8r8",
+    "device_id": "ac276ed30abc",
+    "firmware_bytes": 1576272,
+    "firmware_sha256": "28d5744792d9c10f6223f493c246633dcba0df186cd078fc014a3b5f5af619b1",
+    "elf_sha256": "9293f35026d556da16906bcc457162f9f793e5a0c232b93615d2245c6ac2eb47",
+    "boot_confirmed": true,
+    "build_source_files": 332,
+    "source_zip": "firmware-source-1.9.0.zip",
+    "receipt": "R66-1.9.0-部署/整机烧录-20261231-140652/verified.json"
+  },
+  {
+    "version": "1.9.1-n8r8",
+    "device_id": "ac276ed30abc",
+    "firmware_bytes": 1578128,
+    "firmware_sha256": "4045bcb147dbb7d2a2fc99f4ac3d36b4120e5f59fa84df361e69ef439faabc43",
+    "elf_sha256": "dc186ccb028f0af20d490877ff8c592b94d55a7abce7a9e79d1c0a7577a05fa8",
+    "boot_confirmed": true,
+    "build_source_files": 332,
+    "source_zip": "firmware-source-1.9.1.zip",
+    "receipt": "R66-1.9.1-部署/整机烧录-20261231-144906/verified.json"
+  },
+  {
+    "version": "1.9.2-n8r8",
+    "device_id": "ac276ed30abc",
+    "firmware_bytes": 1597520,
+    "firmware_sha256": "29ddfb4afa92d49a23bd9eb91de50833814a19d4da8f3670a648bc20357c28ed",
+    "elf_sha256": "72e7e604662654e64856edfc7052f15e112948dcd82fc531d3d4d29c2da81125",
+    "boot_confirmed": true,
+    "build_source_files": 336,
+    "source_zip": "firmware-source-1.9.2.zip",
+    "receipt": "R66-1.9.2-部署/整机烧录-3592355088/verified.json"
+  },
+  {
+    "version": "1.9.3-n8r8",
+    "device_id": "ac276ed30abc",
+    "firmware_bytes": 1597216,
+    "firmware_sha256": "1c62ed0ab3c08a455230ec0eb3030bd3b4cf2fe15375b2a5da066587cf13221f",
+    "elf_sha256": "c3fef7a300c817bd2c48c92c259bf9b53e34dcc073c46d8778db02b63088a987",
+    "boot_confirmed": true,
+    "build_source_files": 336,
+    "source_zip": "firmware-source-1.9.3.zip",
+    "receipt": "R66-1.9.3-部署/整机烧录-2093003358/verified.json"
+  },
+  {
+    "version": "1.9.4-n8r8",
+    "device_id": "ac276ed30abc",
+    "firmware_bytes": 1597392,
+    "firmware_sha256": "11c42ea9ffd1ec53c749ec4bfe5991d150d78ceaaebd25f99ffb2b531fc63803",
+    "elf_sha256": "10703881983a9fbf275ff03ec8b834725c50dedebca65c8ac5c185b155afc528",
+    "boot_confirmed": true,
+    "build_source_files": 336,
+    "source_zip": "firmware-source-1.9.4.zip",
+    "receipt": "R66-1.9.4-部署/整机烧录-1215451427/verified.json"
+  },
+  {
+    "version": "1.9.5-n8r8",
+    "device_id": "ac276ed30abc",
+    "firmware_bytes": 1597264,
+    "firmware_sha256": "0a9b2267e33e8865fb15a23864a450115596fcc12f82ea134c20363236d31a5a",
+    "elf_sha256": "7e0882e5d533d80b7694c1a396df1262ab9e96c2b342514eea02f2b2ca64b662",
+    "boot_confirmed": true,
+    "build_source_files": 336,
+    "source_zip": "firmware-source-1.9.5.zip",
+    "receipt": "R66-1.9.5-部署/整机烧录-70984514/verified.json"
+  },
+  {
+    "version": "1.9.6-n8r8",
+    "device_id": "ac276ed30abc",
+    "firmware_bytes": 1599568,
+    "firmware_sha256": "0d0b8881d2f2457117fc5907c576a64acbae683fcad2c8fed19dc928d38cc90b",
+    "elf_sha256": "4f1c471bac816a398436e9496377c135b0f9acc7fd6971502d494e66108320e6",
+    "boot_confirmed": true,
+    "build_source_files": 336,
+    "source_zip": "firmware-source-1.9.6.zip",
+    "receipt": "R66-1.9.6-部署/整机烧录-2720463736/verified.json"
+  }
+]

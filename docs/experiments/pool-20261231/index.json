@@ -1,0 +1,380 @@
+{
+  "device_id": "ac276ed30abc",
+  "date": "2026-12-31",
+  "boots": 8,
+  "sessions": 14,
+  "unique_frames": 48377,
+  "total_exported": 65960,
+  "pages": 663,
+  "records": [
+    {
+      "archive": "records/1.9.0-478316930-S1.zip",
+      "source": "20261231-1429_试验16_ac276ed30abc_478316930_S1_W480",
+      "version": "1.9.0",
+      "boot_id": 478316930,
+      "mode": "W480 整拍扑腕",
+      "sample_range": [
+        1,
+        4987
+      ],
+      "samples": 4987,
+      "events": 23,
+      "pages": 50,
+      "session_frames": {
+        "1": 4987
+      },
+      "sha256": "a7a0828c900376754ac730a7fb9e8a13aca807bc5512979fa1786c035cd60225",
+      "board_log_sha256": "9e09672c04ea068782d03dd0b2de079fe0d78e5810ce4b89dcffa322d32ef844"
+    },
+    {
+      "archive": "records/1.9.1-556498235-S1.zip",
+      "source": "20261231-1457_试验16_ac276ed30abc_556498235_S1_W480抓取",
+      "version": "1.9.1",
+      "boot_id": 556498235,
+      "mode": "W480 抓取",
+      "sample_range": [
+        1,
+        3969
+      ],
+      "samples": 3969,
+      "events": 30,
+      "pages": 40,
+      "session_frames": {
+        "1": 3969
+      },
+      "sha256": "b0a2a0dc05d0e79e3e2079fdfaa1496d600798b30350bc6b3c714aacf450351f",
+      "board_log_sha256": "ccc150ea8a01430ec789e2836fb12a3b487d72ef8f263aa241863de4d7f26fda"
+    },
+    {
+      "archive": "records/1.9.2-2093003358-S1.zip",
+      "source": "20261231-1526_试验16_ac276ed30abc_2093003358_S1_C4抓取",
+      "version": "1.9.2",
+      "boot_id": 2093003358,
+      "mode": "C4 抓取",
+      "sample_range": [
+        1,
+        1092
+      ],
+      "samples": 1092,
+      "events": 24,
+      "pages": 11,
+      "session_frames": {
+        "1": 1092
+      },
+      "sha256": "ac2bc2f757d620aa76f6e2f65fe5ba2f4c499c6ae4acdc5b7e890e86112e6524",
+      "board_log_sha256": "d847a70c88121dd548fb40ca7800a89a82d1f50a65c4cc6efcc2449ee6fc4893"
+    },
+    {
+      "archive": "records/1.9.2-2093003358-S2.zip",
+      "source": "20261231-试验16_ac276ed30abc_2093003358_S2_C4抓取",
+      "version": "1.9.2",
+      "boot_id": 2093003358,
+      "mode": "C4 抓取",
+      "sample_range": [
+        1,
+        4325
+      ],
+      "samples": 4325,
+      "events": 48,
+      "pages": 44,
+      "session_frames": {
+        "1": 1092,
+        "2": 3233
+      },
+      "sha256": "b624b2b3c1f022e8b4041b67ae7327fdf904b7533da8b435c5706e2046518b47",
+      "board_log_sha256": "1359c80db06f5c9db2dd026a020b607227467dd26287284edaf2be2ddac4e863"
+    },
+    {
+      "archive": "records/1.9.2-2093003358-S3.zip",
+      "source": "20261231-1534_试验16_ac276ed30abc_2093003358_S3_C4抓到未释放",
+      "version": "1.9.2",
+      "boot_id": 2093003358,
+      "mode": "C4 抓取",
+      "sample_range": [
+        960,
+        8959
+      ],
+      "samples": 8000,
+      "events": 78,
+      "pages": 80,
+      "session_frames": {
+        "1": 133,
+        "2": 3233,
+        "3": 4634
+      },
+      "sha256": "fed81b8ad1154201e63f259b163bd40ade37e15790d8e1614b67c0e144ed6848",
+      "board_log_sha256": "b95c8662d803cf865c748f9ddd2297b80dc262bd1788b9f8f5331bf3502a939a"
+    },
+    {
+      "archive": "records/1.9.3-1185723534-S1.zip",
+      "source": "20261231-1546_试验16_ac276ed30abc_1185723534_S1_W480整拍扑腕",
+      "version": "1.9.3",
+      "boot_id": 1185723534,
+      "mode": "W480 整拍扑腕",
+      "sample_range": [
+        1,
+        4209
+      ],
+      "samples": 4209,
+      "events": 38,
+      "pages": 43,
+      "session_frames": {
+        "1": 4209
+      },
+      "sha256": "e98920556c4dca4f8a6c44616778fc7a947563a2be0a8d4ab325dca54b368c1c",
+      "board_log_sha256": "73a55a049f765326b479944f13efb096b138928f3f7695aead567954ff0113bc"
+    },
+    {
+      "archive": "records/1.9.3-1215451427-S1.zip",
+      "source": "20261231-1557_试验16_ac276ed30abc_1215451427_S1_W480整拍扑腕",
+      "version": "1.9.3",
+      "boot_id": 1215451427,
+      "mode": "W480 整拍扑腕",
+      "sample_range": [
+        1,
+        1998
+      ],
+      "samples": 1998,
+      "events": 26,
+      "pages": 20,
+      "session_frames": {
+        "1": 1998
+      },
+      "sha256": "64bf83e639b3d35acaffc7628b6a8f3ff3f042f32e1f0a0bbcb8be2e8cb7eb7c",
+      "board_log_sha256": "27f7b85c6b5c3451637c6c5b088eac8325e90ea3130d88073a363634f93b79de"
+    },
+    {
+      "archive": "records/1.9.4-70984514-S1.zip",
+      "source": "20261231-1610_试验16_ac276ed30abc_70984514_S1_W480整拍扑腕_5秒",
+      "version": "1.9.4",
+      "boot_id": 70984514,
+      "mode": "W480 整拍扑腕",
+      "sample_range": [
+        1,
+        2999
+      ],
+      "samples": 2999,
+      "events": 33,
+      "pages": 30,
+      "session_frames": {
+        "1": 2999
+      },
+      "sha256": "499332e3e18472394edbf13be2c5f5dbc2b8d4fc4a26ad99f0b7627e040d54bb",
+      "board_log_sha256": "a7008dd213c192d13bfa08409b81438862a7342047b134953d6d78af642ee76c"
+    },
+    {
+      "archive": "records/1.9.4-70984514-S2.zip",
+      "source": "20261231-1614_试验16_ac276ed30abc_70984514_S2_C4抓取未释放",
+      "version": "1.9.4",
+      "boot_id": 70984514,
+      "mode": "C4 抓取",
+      "sample_range": [
+        1,
+        6852
+      ],
+      "samples": 6852,
+      "events": 67,
+      "pages": 69,
+      "session_frames": {
+        "1": 2999,
+        "2": 3853
+      },
+      "sha256": "99408287fc0b12284ede97b8f381bcc6fef129984ac44191b4f179279976348c",
+      "board_log_sha256": "274bfa78db173276f5b4947776f81633cd5456c402dfe9c809c2d27c388c23cd"
+    },
+    {
+      "archive": "records/1.9.4-70984514-S3.zip",
+      "source": "20261231-1618_试验16_ac276ed30abc_70984514_S3",
+      "version": "1.9.4",
+      "boot_id": 70984514,
+      "mode": "W480 整拍扑腕",
+      "sample_range": [
+        830,
+        8829
+      ],
+      "samples": 8000,
+      "events": 92,
+      "pages": 80,
+      "session_frames": {
+        "1": 2170,
+        "2": 3853,
+        "3": 1977
+      },
+      "sha256": "67ed5e451fa2f0efa042dad9aecafeeccad00416f76f7e980375105c0946ae36",
+      "board_log_sha256": "ed2f89001997ed25efbbc0e84e0a6bd12007afff16df83415eeb08a09dc3ff90"
+    },
+    {
+      "archive": "records/1.9.5-1649679347-S1.zip",
+      "source": "20261231_试验16_ac276ed30abc_1649679347_S1",
+      "version": "1.9.5",
+      "boot_id": 1649679347,
+      "mode": "C4 抓取",
+      "sample_range": [
+        1,
+        4678
+      ],
+      "samples": 4678,
+      "events": 33,
+      "pages": 47,
+      "session_frames": {
+        "1": 4678
+      },
+      "sha256": "9e39728d748e85e8849d7f0ce5473983c833b8d9b441dd10f744ade127950ed9",
+      "board_log_sha256": "e1f015b632848db05ecfcfb5552857580302a488cedf550b387b0808942dfeee"
+    },
+    {
+      "archive": "records/1.9.6-2866266831-S1-S2.zip",
+      "source": "20261231-1649_试验16_ac276ed30abc_2866266831_S1-S2",
+      "version": "1.9.6",
+      "boot_id": 2866266831,
+      "mode": "C4 抓取",
+      "sample_range": [
+        1,
+        6851
+      ],
+      "samples": 6851,
+      "events": 72,
+      "pages": 69,
+      "session_frames": {
+        "1": 2688,
+        "2": 4163
+      },
+      "sha256": "e477762acd4808a671fdc58e16b0db78235eab14d98216d87adea5fedb106a37",
+      "board_log_sha256": "9d60146697059159e6e5705546e3311531f40d9aa0fb6c3e7f41ac009412fcc7"
+    },
+    {
+      "archive": "records/1.9.6-2866266831-S3-best.zip",
+      "source": "20261231-1657_试验16_ac276ed30abc_2866266831_S3_C4抓取",
+      "version": "1.9.6",
+      "boot_id": 2866266831,
+      "mode": "C4 抓取",
+      "sample_range": [
+        2749,
+        10748
+      ],
+      "samples": 8000,
+      "events": 126,
+      "pages": 80,
+      "session_frames": {
+        "2": 4103,
+        "3": 3897
+      },
+      "sha256": "fed8a82400a11aaa5bc712f1c94e6892ab3d69843dfee3e84c2e35c6d3293356",
+      "board_log_sha256": "5c685a3b77fe20cbf5ba3ef92d8307756dcb23af3043eb7eeef4a88389ceae13"
+    }
+  ],
+  "unique_sessions": [
+    {
+      "boot_id": 70984514,
+      "session": 1,
+      "first": 1,
+      "last": 2999,
+      "count": 2999,
+      "gaps": 0
+    },
+    {
+      "boot_id": 70984514,
+      "session": 2,
+      "first": 3000,
+      "last": 6852,
+      "count": 3853,
+      "gaps": 0
+    },
+    {
+      "boot_id": 70984514,
+      "session": 3,
+      "first": 6853,
+      "last": 8829,
+      "count": 1977,
+      "gaps": 0
+    },
+    {
+      "boot_id": 478316930,
+      "session": 1,
+      "first": 1,
+      "last": 4987,
+      "count": 4987,
+      "gaps": 0
+    },
+    {
+      "boot_id": 556498235,
+      "session": 1,
+      "first": 1,
+      "last": 3969,
+      "count": 3969,
+      "gaps": 0
+    },
+    {
+      "boot_id": 1185723534,
+      "session": 1,
+      "first": 1,
+      "last": 4209,
+      "count": 4209,
+      "gaps": 0
+    },
+    {
+      "boot_id": 1215451427,
+      "session": 1,
+      "first": 1,
+      "last": 1998,
+      "count": 1998,
+      "gaps": 0
+    },
+    {
+      "boot_id": 1649679347,
+      "session": 1,
+      "first": 1,
+      "last": 4678,
+      "count": 4678,
+      "gaps": 0
+    },
+    {
+      "boot_id": 2093003358,
+      "session": 1,
+      "first": 1,
+      "last": 1092,
+      "count": 1092,
+      "gaps": 0
+    },
+    {
+      "boot_id": 2093003358,
+      "session": 2,
+      "first": 1093,
+      "last": 4325,
+      "count": 3233,
+      "gaps": 0
+    },
+    {
+      "boot_id": 2093003358,
+      "session": 3,
+      "first": 4326,
+      "last": 8959,
+      "count": 4634,
+      "gaps": 0
+    },
+    {
+      "boot_id": 2866266831,
+      "session": 1,
+      "first": 1,
+      "last": 2688,
+      "count": 2688,
+      "gaps": 0
+    },
+    {
+      "boot_id": 2866266831,
+      "session": 2,
+      "first": 2689,
+      "last": 6851,
+      "count": 4163,
+      "gaps": 0
+    },
+    {
+      "boot_id": 2866266831,
+      "session": 3,
+      "first": 6852,
+      "last": 10748,
+      "count": 3897,
+      "gaps": 0
+    }
+  ]
+}
