@@ -104,8 +104,36 @@ button.danger:hover, button.danger:focus-visible { background:#8f1723; color:#ff
 #c5-settings label,#c5-settings .c5-scale{display:flex;flex-direction:row;align-items:center;justify-content:space-between}
 #trial-fields [hidden]{display:none!important}
 #c5-settings input[type=range]{display:block;width:100%;margin:0;height:24px;accent-color:#007965}
-#c5-settings .trial-actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:8px}
-#c5-settings .trial-log{gap:6px;white-space:nowrap}
+#trial-guards{margin-block:10px 4px;gap:8px 20px;justify-content:flex-start}
+#trial-guards .trial-log{flex-direction:row;align-items:center;gap:6px;white-space:nowrap;min-height:36px}
+.field-trial :is(.legacy-choice,.wrist-preset,#c5-note,#grasp-direction,#grasp-settings>div:not([id]):not([class]),#grasp-preview>div,#grasp-lift-settings small){display:none!important}
+.field-trial .trial-columns section,.field-trial label,.field-trial .trial-heading{min-width:0}
+.field-trial :is(.trial-inputs, #route-panel .trial-inputs){align-items:end}
+.field-trial :is(#route-panel .trial-inputs,#full-wrist-settings,.trial-inputs:has(#wait_s)){grid-template-columns:repeat(2,minmax(0,1fr))}
+.field-trial #full-wrist-settings small{grid-column:1/-1}
+.field-trial #full-wrist-settings small:last-child,.field-trial label:has(#log_enabled){display:none}
+.field-trial :is(#trial-controller,#plan,#grasp-preview,#running-task,#command-status,#fault,#contact-readback,#trial-power){overflow-wrap:anywhere;line-height:1.5}
+.field-trial #trial-controller{margin:5px 0;color:#14665f;font-size:13px}
+.field-trial #trial-controller.bad{color:#a32b20}
+.field-trial #profile-row{display:grid;align-items:center;grid-template-columns:auto 1fr;gap:14px;margin-top:10px}
+.field-trial #trial-profile{width:100%;min-height:42px;font-size:16px;font-weight:600;color:#115b54;background:#effaf7;border-color:#84b7aa;padding:7px}
+.field-trial summary{cursor:pointer;font-weight:600}
+.field-trial #trial-files{position:relative}
+.field-trial #trial-files .trial-actions{position:absolute;right:0;z-index:2;background:white;box-shadow:0 4px 14px #1233;padding:5px;display:grid;width:110px;gap:4px}
+.field-trial #trial-files button{width:100%;text-align:left;border:none}
+.field-trial #trial-files button:hover{background:#e9f6f4}
+.field-trial #grasp-lift-settings{grid-template-columns:repeat(2,minmax(0,1fr))}
+.field-trial #grasp-settings .trial-actions{padding:0}
+.field-trial #tune{margin-block:10px;border-block:1px solid #d6e3e6;padding:4px 0}
+.field-trial #tune[open]{padding-bottom:12px}
+.field-trial #trial-fields small{overflow-wrap:anywhere}
+.field-trial #trial-fields #grasp_auto_release{flex-shrink:0}
+.field-trial #trial-fields label:has(#grasp_auto_release){flex-wrap:wrap}
+.field-trial #grasp-settings .grasp-contact-settings{margin-block:6px}
+.field-trial #grasp-settings .grasp-contact-settings small{display:block}
+.field-trial #trial-fields #grasp-settings .trial-actions:has(#grasp-status:empty){display:none}
+.field-trial .trial-metrics output{overflow-wrap:anywhere}
+.field-trial section{overflow-wrap:anywhere}
 #full-wrist-settings:not([hidden]){display:grid;grid-template-columns:1fr 1fr;align-items:center}
 #c5-settings output{font-weight:700;font-variant-numeric:tabular-nums}
 #c5-settings .c5-scale{font-size:13px;margin-bottom:6px}
@@ -188,7 +216,15 @@ button.danger:hover, button.danger:focus-visible { background:#8f1723; color:#ff
  .trial td{font-size:14px}
 }
 @media(max-width:370px){
- #top{padding:6px}
+ #top{padding:6px;grid-template-columns:minmax(0,1fr) auto;gap:4px}
+ #top #stop{min-width:72px;width:auto}
+ #top .status{overflow-wrap:anywhere}
+ #top nav button,#top #stop{padding-inline:6px}
+ .trial table{table-layout:fixed;overflow-wrap:anywhere}
+ .trial td,.trial th{font-size:12px;padding-inline:2px}
+ .trial .trial-heading{flex-wrap:wrap;gap:6px}
+ .trial #results .trial-actions{gap:4px}
+ .trial #results button{font-size:13px;padding-inline:6px}
  #top nav{gap:3px}
  #top #tools{width:64px}
  .trial-kind{grid-template-columns:1fr 1fr;gap:4px}

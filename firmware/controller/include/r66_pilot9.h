@@ -1,7 +1,6 @@
 #pragma once
-#include "r66_pilot9_model.h"
-#include "r66_c5.h"
-#include "r66_c4.h"
+#include "r66_policy.h"
+#include "r66_route.h"
 
 /* Keep the 12-float DML1 row. Under WATER_CONTROLLER_ID the four former
  * timing fields are the positive, per-side rates at phases 0 and pi. */
@@ -196,16 +195,8 @@ static inline bool pilot9_demand(water_work_t *w,water_result_t *r,motion_snapsh
     s->target[3]=.012f*yaw;
     s->target[2]=(t->c5 || r->c4_folded)?unified_clip(z,C5_FZ_MIN_MN/1000,C5_FZ_MAX_MN/1000):unified_clip(z,-.32f,.32f);
     if(s->target[2]!=z)s->flags|=U_FORCE_LIMITED;
-    if(t->grasp_c4 || r->c4_folded){
-        unsigned beta=t->grasp_c4?t->grasp_beta_pct:t->c5_beta_pct;
-        c4_goal_t v;
-        if(!c4_allocate(s->target[4]*1000,s->target[2]*1000,s->target[3]*1000,
-                        r->c4_folded?1:0,.01f*beta,&v))return false;
-        *goal=v.q;
-    }else if(t->c5){
-        if(wrist!=1 || !c5_inverse(s->target[4]*1000,s->target[2]*1000,s->target[3]*1000,
-                                   .01f*t->c5_beta_pct,goal))return false;
-    }else if(!pilot9_inverse(s->target[4]*1000,s->target[2]*1000,s->target[3]*1000,wrist,goal))return false;
+    if(!r66_allocate(t,r->c4_folded,wrist,s->target[4]*1000,s->target[2]*1000,s->target[3]*1000,goal))
+        return false;
     if(t->fast_stroke){
         /* Requested timing boost is applied to the network's own two
          * rate pairs, then bounded by the common joint-speed envelope. */
@@ -219,49 +210,6 @@ static inline bool pilot9_demand(water_work_t *w,water_result_t *r,motion_snapsh
     s->allocation_evaluations=1;
     ++s->allocations;
     return true;
-}
-
-/* Route headings are offsets from the single launch capture. Never
- * integrate an offset into the previous leg. One conversion advances at
- * most one leg, even if the same pressure frame spans many control ticks. */
-static inline void water_route_step(water_work_t *w,water_result_t *r,motion_snapshot_t *m,uint64_t now)
-{
-    const water_task_t *t=&r->task;
-    if(!w->route_started){
-        w->route_origin_deg=m->target_yaw_deg;
-        w->route_started=true;
-        r->route_since_ms=now;
-    }
-    uint64_t stamp=m->depth_sample_ms;
-    bool fresh=m->depth_valid && !m->depth_rejected && stamp && stamp<=now && now-stamp<=210 &&
-        isfinite(m->depth_m) && stamp>=w->route_sample_ms;
-    bool next=fresh && stamp>w->route_sample_ms;
-    if(next)w->route_sample_ms=stamp;
-    unsigned prev=r->route_step;
-    if(t->route_kind==ROUTE_CRUISE){
-        /* Pressure depth only. There is no bottom range measurement. */
-        r->route_step=fresh && fabsf(m->depth_m-t->route_cm[0]/100.f)<=.050001f;
-    }else if(prev<4){
-        float err=m->depth_m-t->route_cm[prev]/100.f;
-        if(next && (prev%2?err<=.020001f:err>=-.020001f))w->route_arrived=true;
-        /* Finish a committed stroke before changing the target. */
-        if(w->route_arrived && fresh && (w->front.stage<WR_CLOSE || w->front.stage==WR_RECOVER)){
-            ++r->route_step;
-            w->route_arrived=false;
-            w->front=(wrist_front_t){0};
-        }
-    }
-    if(prev!=r->route_step){
-        r->route_since_ms=now;
-        w->depth.next=0;
-        w->capacity_error=0;
-        w->adaptive=(r66_coord_adaptive_t){.estimate=w->adaptive.estimate};
-    }
-    unsigned i=t->route_kind==ROUTE_CRUISE?0:r->route_step<4?r->route_step:3;
-    m->depth_target_m=t->route_cm[i]/100.f;
-    m->depth_error_m=m->depth_m-m->depth_target_m;
-    m->target_yaw_deg=motion_wrap_deg(w->route_origin_deg+t->route_yaw[i]);
-    m->yaw_error_deg=motion_wrap_deg(m->target_yaw_deg-m->body_rpy_deg[2]);
 }
 
 /* One inverse-network evaluation per 20 ms. The oscillator and actual
@@ -295,7 +243,7 @@ static inline bool pilot9_step(water_work_t *w,water_result_t *r,motion_snapshot
     }
     /* Classify the command on every 200 Hz tick, before the 50 Hz allocation.
      * Both strokes use the folded proxy until the exact OPEN command. */
-    bool endpoint=t->grasp_c4 || (t->c5 && t->wrist_assist);
+    bool endpoint=r66_tracks_wrist(t);
     bool folded=endpoint && r->wrist_pwm_us!=C5_OPEN_US;
     if(folded!=r->c4_folded){
         r->c4_folded=folded;
@@ -313,8 +261,8 @@ static inline bool pilot9_step(water_work_t *w,water_result_t *r,motion_snapshot
     clock->elapsed+=dt;
     clock->next-=dt;
     bool lifting=t->wrist_grasp && w->grasp.stage==GR_LIFT;
-    bool wide_model=t->c5 || t->grasp_c4;
-    bool c4=t->grasp_c4 || folded;
+    r66_policy_t model=r66_policy(t,folded);
+    bool wide_model=model!=R66_LEGACY;
     if(clock->next<=0){
         clock->next+=.020f;
         /* Keep the last actuator limit through this pressure update only. */
@@ -327,7 +275,7 @@ static inline bool pilot9_step(water_work_t *w,water_result_t *r,motion_snapshot
             /* Only persistent allocation error invalidates a fitted axis.
              * A clipped PWM step still disqualifies the whole beat. */
             float f[3];
-            if(c4?!c4_forward(&goal,folded,f):!c5_forward(&goal,f))return false;
+            if(!r66_proxy(model,folded,wrist,&goal,f))return false;
             float dz=s->target[2]-.001f*f[1];
             w->capacity_error=0;
             if(fabsf(dz)>fmaxf(.005f,.05f*fabsf(s->target[2]))){
@@ -362,7 +310,7 @@ static inline bool pilot9_step(water_work_t *w,water_result_t *r,motion_snapshot
     if(s->ramp<1)s->flags|=U_STARTING;
     float force[3];
     if(!pilot9_angles(&gait,s->phase,s->angles_deg))return false;
-    if(c4?!c4_forward(&gait,folded,force):wide_model?!c5_forward(&gait,force):!pilot9_forward(&gait,wrist,force))return false;
+    if(!r66_proxy(model,folded,wrist,&gait,force))return false;
     s->wrench[0]=force[0]*.001f;s->wrench[2]=force[1]*.001f;s->wrench[5]=force[2]*.001f;
     s->residual[2]=s->target[2]-s->wrench[2];
     s->residual[3]=s->target[3]-s->wrench[5];

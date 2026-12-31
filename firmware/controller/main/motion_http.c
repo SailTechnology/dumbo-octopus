@@ -103,10 +103,9 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
     cJSON *o=cJSON_CreateObject();
     const water_result_t *water=&trial.water;
     bool pilot=water->network && water->session && water->session==s.session_id;
-    bool use_c4=water->task.grasp_c4 || water->c4_folded;
-    bool use_w480=water->task.c5 && !use_c4;
-    const char *network_model=use_c4?WATER_C4_ID:use_w480?WATER_C5_ID:"sq35-nine-v1";
-    const char *network_sha=use_c4?C4_SHA:use_w480?C5_SHA:PILOT9_SHA;
+    r66_policy_t model=r66_policy(&water->task,water->c4_folded);
+    const char *network_model=r66_policy_id(model);
+    const char *network_sha=r66_policy_sha(model);
     cJSON_AddStringToObject(o,"device_id",id);
     cJSON_AddStringToObject(o,"protocol","dumbo_motion_v1");
     cJSON_AddStringToObject(o,"waveform",pilot?"pilot9-rate-v1":s.config.controller_id==3?"r66_archive_combined_v1":s.config.waveform_id?"asymmetric_triangle_v1":"sine_quadrature_v1");
@@ -244,19 +243,19 @@ static esp_err_t respond(httpd_req_t *req,bool post,esp_err_t error,const contro
             cJSON_AddStringToObject(v,"model_provider",WATER_CONTROLLER_ID);
             cJSON_AddStringToObject(v,"model_source",network_model);
             cJSON_AddStringToObject(v,"model_sha256",network_sha);
-            if(water->task.grasp_c4 || (water->task.c5 && water->task.wrist_assist))
+            if(r66_tracks_wrist(&water->task))
                 cJSON_AddNumberToObject(v,"network_wrist",water->c4_folded?1:0);
             if(pilot && s.unified.allocations){
                 pilot9_gait_t g=pilot9_unpack(s.unified.q);
                 const float gait[]={g.f,g.a,g.b,g.c,g.d,g.r0,g.rp,g.l0,g.lp};
                 floats(v,"pilot9_gait",gait,9);
-                if(use_w480 || use_c4){
+                if(model!=R66_LEGACY){
                     const unified_state_t *u=&s.unified;
                     const float request[]={1000*u->target[4],1000*u->target[2],1000*u->target[3]};
                     const float proxy[]={1000*u->wrench[0],1000*u->wrench[2],1000*u->wrench[5]};
                     /* Fx, Fz in mN; Mz in mN m. Not sensor measurements. */
                     floats(v,"request_fx_fz_mz",request,3);
-                    if(!use_c4)floats(v,"proxy_fx_fz_mz",proxy,3);
+                    if(model==R66_W480)floats(v,"proxy_fx_fz_mz",proxy,3);
                     cJSON_AddNumberToObject(v,"control_flags",u->flags);
                 }
             }

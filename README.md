@@ -2,7 +2,13 @@
 
 [12 月 31 日池试归档](docs/experiments/pool-20261231/README.md) · [现场评定最佳的 C4 抓取任务包](docs/experiments/pool-20261231/best/C4-最佳-S3.json) · [最佳抓取复核](docs/experiments/pool-20261231/best/目前最佳-C4抓取.md)
 
-## V1 1.9.6 · 组合运动与抓持上浮
+## V1 1.9.7 · 任务直接选择
+
+[Windows 启动](地面站/启动V1鳍腕池试.cmd) · [Mac 启动](启动地面站.command) · [本机池试](http://127.0.0.1:8897/#motion) · [使用说明](地面站/README.md) · [释放后高频复盘](firmware/controller/docs/r66_release_s3.md)
+
+基于现场版本 `1528ae5`，1.9.6 主板可以直接使用新地面站。选任务即确定网络；抓取默认为现场 S3，**自动释放开、到时只提醒，手动结束**。固件 1.9.7 重构分配及航段模块，未改现场网络权重，未刷机或新增池试。
+
+## 历史版本 1.9.6 · 组合运动与抓持上浮
 
 [两潜两浮](地面站/examples/water-route-cycle-16.json) 和 [近底前进](地面站/examples/water-route-cruise-16.json) 使用 #16 板端航段控制。与抓取、整拍扑腕共用深度 PID。详见[地面站说明](地面站/README.md)。
 

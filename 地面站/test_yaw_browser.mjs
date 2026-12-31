@@ -18,14 +18,18 @@ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,
       '--proxy-server=http://127.0.0.1:9','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']:[])]});
 try{
   const name='desktop',width=1440,height=960;
-  await checkPool(name,width,height);
   if(offline){
+    await checkPool(name,width,height,false,false,false,true);
+    await checkPool('narrow',320,720,false,false,false,true);
+  }
+  if(!process.argv.includes('--field-only'))await checkPool(name,width,height);
+  if(offline&&!process.argv.includes('--field-only')){
     await checkPool('desktop',1440,960,false,false,true);
     await checkPool('mobile',390,844,false,false,true);
     await checkPool('desktop',1440,960,false,true);
     await checkPool('mobile',390,844,false,true);
     await checkPool('mobile',390,844,true);
-  }else if(!process.argv.includes('--pool-only')){
+  }else if(!offline&&!process.argv.includes('--pool-only')){
     const page=await browser.newPage({viewport:{width,height}});
     const errors=[],posts=[];
     let readback={},parameters,delayRead,stops=0;
@@ -545,7 +549,7 @@ try{
   }
 }finally{await browser.close();}
 
-async function checkPool(name,width,height,maneuverOnly=false,wristOnly=false,c5Only=false){
+async function checkPool(name,width,height,maneuverOnly=false,wristOnly=false,c5Only=false,field=false){
   const page=await browser.newPage({viewport:{width,height},offline,serviceWorkers:'block'});
   const errors=[],sent=[];
   let stops=0,readback=null,dropTaskField=null;
@@ -627,7 +631,43 @@ async function checkPool(name,width,height,maneuverOnly=false,wristOnly=false,c5
     errors.push(path);return route.abort();
   });
   page.setDefaultTimeout(7500);
-  await page.goto(url+'#motion');
+  await page.goto(url+(field?'':'?legacy=1')+'#motion');
+  if(field){
+    await page.waitForSelector('#trial-profile');
+    state.link.version='1.9.6-n8r8';
+    await push({boot_id:8,water_route:'w480-route-v1',water_c4:c4Id,water_c4_sha256:c4Sha,water_w480_delay:true,
+      water_c5:c5Id,water_c5_proof:c5Proof,water_c5_sha256:c5Sha,water_direct_id:15,water_grasp_lead:true,
+      overcurrent_stop_supported:true,protection_enabled:true,water_allocator:'r66-coord-v1',
+      water_wrist_grasp:'r66-wrist-grasp-v3',water_grasp_lift:'c4-grasp-v1',water_grasp_release_on_reach:true});
+    for(const key of ['hold','forward','hover','straight','rise','cruise','cycle','grasp']){
+      await page.selectOption('#trial-profile',key);
+      await page.waitForSelector('#trial-upload:enabled');
+      assert.ok(await page.isDisabled('#trial-start'));
+      assert.ok(await page.isHidden('#c5-open')&&await page.isHidden('#grasp-c4')&&await page.isHidden('#wrist-assist'));
+      assert.ok(await page.isVisible('#trial-current')&&await page.isVisible('#stop'));
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),name+' '+key);
+      await page.click('#trial-upload');
+      await page.waitForSelector('#trial-start:enabled');
+      const t=sent.at(-1).water_task;
+      assert.equal(key==='grasp'?t.grasp_c4_beta_pct:t.w480_beta_pct,50);
+      assert.equal(t.log_enabled,true);
+      await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
+      if(key==='forward'){
+        for(const id of ['#forward_pct','#forward-slider']){
+          const r=await page.locator(id).boundingBox();
+          assert.ok(r.x>=0&&r.x+r.width<=width&&r.y+r.height<=height);
+        }
+      }
+      if(['cycle','grasp','rise','hold'].includes(key))
+        await page.screenshot({path:join(tmpdir(),'field-'+key+'-'+name+'.png'),fullPage:true});
+    }
+    await page.click('#trial-start');
+    await page.waitForFunction(()=>document.querySelector('#command-status').textContent.includes('已启动'));
+    assert.deepEqual(errors,[]);
+    await page.close();
+    console.log(name,'field profiles: 8 mode uploads, C4 launch and responsive layout passed');
+    return;
+  }
   assert.equal(await page.locator('#top #stop').count(),1);
   assert.equal(await page.locator('#water-stop,#pool-trial-stop,#sweep-stop,#air-stop').count(),0);
   await page.waitForSelector('#trial-upload:enabled');
@@ -1165,9 +1205,9 @@ async function checkPool(name,width,height,maneuverOnly=false,wristOnly=false,c5
   assert.equal(sent.length,2);
   await page.locator('input[name=wrist][value="1"]+span').click();
   await page.locator('input[name=kind][value="11"]+span').click();
-  await page.fill('#run_s','9');await page.fill('#ballast_g','45');
+  await page.fill('#run_s','9');await page.click('#tune summary');await page.fill('#ballast_g','45');
   await page.uncheck('#log_enabled');
-  await page.click('#tune summary');await page.fill('#max_hz','1.25');
+  await page.fill('#max_hz','1.25');
   await page.fill('#b_deg','32');await page.fill('#forward_pct','60');
   await page.click('#trial-upload');
   await page.waitForSelector('#trial-start:enabled');

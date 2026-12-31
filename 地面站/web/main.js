@@ -19,7 +19,7 @@ const container=document.createElement('div');
 main.replaceChildren(container);
 void renew();
 try{const module=await import('./pages/'+pages[page]+'.js');
-if(id===generation)await module.mount(container);
+if(id===generation)await module.mount(container,page==='motion'?{legacy:new URLSearchParams(location.search).get('legacy')==='1'}:undefined);
 }catch(e){if(id===generation){container.textContent='页面加载失败：'+e.message;
 notify(e.message,true);
 }}}

@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {mount} from './web/pages/trial.js';
+import {fieldPackage,fieldProfile,profiles} from './web/water-profiles.js';
 import {setState} from './web/store.js';
 import {taskProof,c4Id,c4Sha,c5Id,c5Sha,c5Proof} from './web/water-review.js';
 import {checkPackage,matchesTask} from './web/water-package.js';
@@ -48,7 +49,7 @@ function container(){
   };
 }
 
-async function page(t,capabilities={},version='1.7.3-n8r8'){
+async function page(t,capabilities={},version='1.7.3-n8r8',legacy=true){
   const root=container(),el=id=>root.querySelector('#'+id);
   const state={link:{connected:true,age_ms:0,version},motion:{
     fresh:true,device_id:'test',boot_id:5,session_id:7,parameter_revision:3,pool_trial_state:'idle',pwm_enabled:false,active:false}};
@@ -104,9 +105,32 @@ async function page(t,capabilities={},version='1.7.3-n8r8'){
     }
     return reply({accepted:true});
   });
-  setState(state);mount(root);await flush();
+  setState(state);mount(root,{legacy});await flush();
   return h;
 }
+
+test('field profiles match S3 and the current board packets, no silent legacy fallback',async t=>{
+  const best=JSON.parse(readFileSync(new URL('../docs/experiments/pool-20261231/best/C4-最佳-S3.json',import.meta.url)));
+  assert.deepEqual(fieldPackage('grasp'),best);
+  for(const name of Object.keys(profiles))assert.equal(fieldProfile(fieldPackage(name)),name);
+  for(const [k,file] of Object.entries({hold:'c5-open-54p9',rise:'w480-full-16',cruise:'route-cruise-16',cycle:'route-cycle-16'}))
+    assert.deepEqual(fieldPackage(k),example(file));
+  assert.throws(()=>fieldProfile(example('grasp-16')),/旧模型/);
+  const h=await page(t,{...graspBoard,water_c5:c5Id,water_c5_sha256:c5Sha,water_c5_proof:c5Proof,
+    water_c4:c4Id,water_c4_sha256:c4Sha,water_grasp_lift:'c4-grasp-v1',water_grasp_lead:true,
+    water_route:'w480-route-v1',protection_enabled:true,overcurrent_stop_supported:true},'1.9.6-n8r8',false);
+  const select=name=>{const p=h.el('trial-profile');p.value=name;p.onchange();};
+  select('grasp');assert.deepEqual(await h.save(),best);
+  await h.upload();assert.ok(!h.el('trial-start').disabled);
+  select('rise');assert.ok(h.el('trial-start').disabled);
+  assert.equal(h.el('depth_kp').valueAsNumber,2.2);
+  h.input('depth_kp',1.7);select('grasp');assert.deepEqual(await h.save(),best);
+  h.input('grasp_auto_release',false);select('rise');
+  assert.equal(h.el('depth_kp').valueAsNumber,1.7);
+  select('grasp');assert.equal((await h.save()).water_task.grasp_auto_release,false);
+  await h.load(example('grasp-16'));assert.match(h.el('command-status').textContent,/旧模型/);
+  assert.equal((await h.save()).water_task.grasp_c4_beta_pct,50);
+});
 
 test('home starts at hold, then locked forward at 50%; controls, zero draft and reset stay in sync',async t=>{
   const h=await page(t);

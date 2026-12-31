@@ -373,7 +373,7 @@ static inline const char *water_advance_core(water_work_t *w,water_result_t *r,m
     }
     if(r->network){
         if(!trial || view || assist)return "water_task";
-        bool endpoint=t->grasp_c4 || (t->c5 && t->wrist_assist);
+        bool endpoint=r66_tracks_wrist(t);
         if(!endpoint && s->allocations && fabsf(s->q[U_A])+fabsf(s->q[U_RB])+fabsf(s->q[U_EQ])>limit)
             return "water_clearance";
         if(!pilot9_step(w,r,m,now,dt,rate,limit,amplitude,flap,min_hz,max_hz))

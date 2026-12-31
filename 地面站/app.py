@@ -1254,6 +1254,8 @@ def main():
             if not args.no_browser:
                 webbrowser.open(f'http://127.0.0.1:{args.port}/#{args.page}')
             return
+        if args.page == 'motion' and not args.restart:
+            raise SystemExit(f'池试端口 {args.port} 已有其他版本运行，未关闭原服务')
         try:
             request_json(f'http://127.0.0.1:{args.port}', '/api/shutdown', {}, timeout=2)
         except (OSError, ValueError, RuntimeError) as exc:

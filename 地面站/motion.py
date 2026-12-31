@@ -478,6 +478,9 @@ class MotionLink:
         if body['trial_id']==WATER_DIRECT and current.get('water_direct_id')!=WATER_DIRECT:
             raise RuntimeError('当前固件不支持定深锁航')
         task=body.get('water_task',{})
+        if (current.get('water_route')=='w480-route-v1' and body['action'] in ('water_upload','water_launch')
+                and 'w480_beta_pct' not in task and 'grasp_c4_beta_pct' not in task):
+            raise RuntimeError('当前主板仅接受 W480 或 C4 池试任务，请重新选择任务')
         if bound_task(task):
             c5='w480_beta_pct' in task
             lift='grasp_c4_beta_pct' in task
