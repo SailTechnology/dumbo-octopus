@@ -88,40 +88,53 @@ static void check_contact(void)
         }
         if(!mode)assert(g.stage==GR_CLOSE);
     }
+    r.task.grasp_lead_cm=5;
+    assert(water_task_valid(&r.task));
+    /* S2 crossed 20 cm at high speed. Release on that conversion. */
     g=(grasp_work_t){.stage=GR_LIFT,.position=1};
-    m.depth_m=.2f;
-    for(unsigned i=0;i<=20;i++){
-        m.depth_sample_ms=2400+i*100;
-        m.depth_rate_mps=i==10?-.04f:0;
-        grasp_step(&g,&r,&m,m.depth_sample_ms,.005f);
-        assert(g.stage==GR_LIFT && r.wrist_pwm_us==2500);
-    }
-    m.depth_sample_ms+=100;
-    grasp_step(&g,&r,&m,m.depth_sample_ms,.005f);
-    assert(g.stage==GR_ARRIVED && !r.grasp_cue);
-    grasp_work_t stalled=g;
-    grasp_step(&stalled,&r,&m,m.depth_sample_ms+211,.005f);
-    assert(stalled.stage==GR_LIFT && r.wrist_pwm_us==2500 && !r.grasp_cue);
-    for(unsigned i=1;i<=53;i++){
-        m.depth_sample_ms+=100;
-        grasp_step(&g,&r,&m,m.depth_sample_ms,.005f);
-        assert(r.grasp_cue==(i>=50));
-        assert(g.stage==(i<53?GR_ARRIVED:GR_RELEASE));
-        assert(r.wrist_pwm_us==2500);
-        if(i==50){
-            grasp_work_t disturbed=g;
-            motion_snapshot_t bad=m;
-            bad.depth_sample_ms+=100;
-            bad.depth_m=.27f;
-            grasp_pressure(&disturbed,&r.task,&bad,.20f);
-            assert(disturbed.stage==GR_LIFT && !disturbed.cue_ms);
-            disturbed=g;
-            bad.depth_m=.2f;
-            bad.depth_rejected=true;
-            grasp_pressure(&disturbed,&r.task,&bad,.20f);
-            assert(disturbed.stage==GR_LIFT && !disturbed.cue_ms);
+    m=(motion_snapshot_t){.depth_valid=true,.depth_sample_ms=2400,.depth_m=.20629f,.depth_rate_mps=-.16f};
+    grasp_step(&g,&r,&m,2400,.005f);
+    assert(g.stage==GR_LIFT && !r.grasp_cue && r.wrist_pwm_us==2500);
+    assert(m.depth_target_m==.15f);
+    for(unsigned i=0;i<7;i++){
+        grasp_work_t copy=g;
+        motion_snapshot_t bad=m;
+        bad.depth_sample_ms=2500;
+        bad.depth_m=.18f;
+        switch(i){
+            case 0: bad.depth_valid=false; break;
+            case 1: bad.depth_rejected=true; break;
+            case 2: bad.depth_sample_ms=2400; break;
+            case 3: bad.depth_sample_ms=2501; break;
+            case 4: bad.depth_m=NAN; break;
+            case 5: bad.depth_rate_mps=NAN; break;
         }
+        grasp_step(&copy,&r,&bad,i==6?2711:2500,.005f);
+        assert(copy.stage==GR_LIFT && !r.grasp_cue && r.wrist_pwm_us==2500);
     }
+    m.depth_sample_ms=2503;
+    m.depth_rate_mps=-.16164f;
+    for(unsigned i=0;i<3;i++){
+        grasp_work_t copy=g;
+        m.depth_m=i==0?.2f:i==1?.16f:.18916f;
+        grasp_step(&copy,&r,&m,2503,.005f);
+        assert(m.depth_target_m==.20f);
+        assert(copy.stage==GR_RELEASE && r.grasp_cue && r.wrist_pwm_us==2500);
+        m.depth_m=.26f;
+        for(unsigned n=1;n<=241;n++){
+            if(n%20==0)m.depth_sample_ms=2503+5*n;
+            grasp_step(&copy,&r,&m,2503+5*n,.005f);
+            if(n==120)assert(r.grasp_cue && fabsf((float)r.wrist_pwm_us-1500)<=1);
+        }
+        assert(copy.stage==GR_DONE && !r.grasp_cue && r.wrist_pwm_us==500);
+        m.depth_sample_ms=2503;
+    }
+    r.task.grasp_auto_release=false;
+    assert(!water_task_valid(&r.task));
+    r.task.grasp_lead_cm=0;
+    m.depth_m=.18916f;
+    grasp_step(&g,&r,&m,2503,.005f);
+    assert(g.stage==GR_LIFT && !r.grasp_cue && r.wrist_pwm_us==2500);
 }
 
 static void check_lift_control(void)
@@ -216,19 +229,24 @@ static void tank_run(unsigned period,bool release,float floor_m,float load_mn,fl
         motion_depth_sample(&m,sample,now-age,age,true);
         float pwm=m.output_us[2],trim=m.unified.depth_integral_force;
         grasp_stage_t prev=w.grasp.stage;
+        uint64_t last_sample=w.grasp.sample_ms;
         const char *failure=water_advance(&w,&r,&m,now,true,q,gyro);
         if(failure)printf("Failure %s t=%.3f\n",failure,i*dt);
         assert(!failure);
         water_coord_commit(&w,&r,&m);
         if(w.transient)assert(trim==m.unified.depth_integral_force);
         grasp_stage_t state=w.grasp.stage;
+        if(release && prev==GR_LIFT && m.depth_valid && !m.depth_rejected &&
+           m.depth_sample_ms>last_sample && now-m.depth_sample_ms<=210)
+            assert((state==GR_RELEASE)==(m.depth_m<=.2f));
         if(prev!=state){
             if(state==GR_CLOSE){assert(touched && !close);close=i*dt;}
             if(state==GR_SECURE){secured=i*dt;assert(fabsf(secured-close-1.2f)<.011f);}
             if(state==GR_LIFT){lift=i*dt;assert(secured && lift-secured>=.499f);}
             if(state==GR_RELEASE || state==GR_ARRIVED){
-                assert(lift && fabsf(m.depth_m-.20f)<=.0201f);
-                if(state==GR_ARRIVED)arrived=i*dt;
+                assert(lift && (release ? state==GR_RELEASE && m.depth_m<=.20f :
+                                state==GR_ARRIVED && fabsf(m.depth_m-.20f)<=.0201f));
+                arrived=i*dt;
             }
         }
         assert(motion_range(m.output_us[2],500,2500) && fabsf(m.output_us[2]-pwm)<=14);
@@ -267,6 +285,7 @@ static void tank_run(unsigned period,bool release,float floor_m,float load_mn,fl
     assert(negative && (expected==GR_MISSED || positive));
     if(slip_after)assert(overshoot<.04f);
     if(payload_mn==120 && !slip_after)assert(arrived>0 && arrived<80 && overshoot<.02f);
+    if(expected==GR_LIFT && payload_mn==20)assert(!arrived && d>.20f && d<.203f);
     if(expected!=GR_LIFT)assert(fabsf(d-.20f)<.02f);
 }
 
@@ -343,7 +362,9 @@ int main(void)
     const unsigned periods[]={100,50,20};
     for(unsigned i=0;i<3;i++){
         tank(periods[i],false,.65f,70,20,GR_ARRIVED);
-        tank(periods[i],true,.65f,70,20,GR_DONE);
+        /* The light load converges from below, still >20 cm at 90 s.
+         * Being close must not count as crossing in automatic mode. */
+        tank(periods[i],true,.65f,70,20,GR_LIFT);
         tank(periods[i],true,2,70,0,GR_MISSED);
     }
     tank(50,true,.65f,70,200,GR_LIFT);

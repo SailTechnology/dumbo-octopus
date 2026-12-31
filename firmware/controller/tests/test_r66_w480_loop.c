@@ -63,11 +63,12 @@ static void simulate(unsigned id,float offset,float gain,unsigned pct,unsigned b
         if(alternate<3)assert(pulse==500);
         else{
             assert(motion_range(pulse,500,2500));
+            assert(!!(s->flags&WATER_C4_FOLDED)==(pulse!=500));
             if(pulse==2500)closed=true;
             if(pulse==500 && closed){++pulses;closed=false;}
             if(w.transient){
                 assert(s->target[2]>=0 && s->wrench[2]>=0 && s->q[U_A]>=0);
-                assert(s->q[U_B]<=40 && r.wrist_stroke_pct==100);
+                assert(s->q[U_B]<=60.001f && r.wrist_stroke_pct==100);
             }
             /* Same synthetic actuator and W4 wrist drag as test_r66_wrist_pool.
              * Reverse flow on the return; do not feed this force to the pilot. */

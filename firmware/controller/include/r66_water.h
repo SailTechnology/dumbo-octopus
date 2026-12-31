@@ -10,7 +10,7 @@
 #define WATER_SUPPORT_LOW       (1u<<16)
 #define WATER_BASELINE_RECOVERY (1u<<17)
 /* Bit 31 is carried unchanged by DML1, independent of the pressure warnings. */
-#define WATER_GRASP_W480 (1u<<31)
+#define WATER_C4_FOLDED (1u<<31)
 #define WATER_KP .68f
 #define WATER_KD .95f
 #define WATER_KI .13f
@@ -30,8 +30,10 @@ typedef struct {
     unsigned lift_updates, trim_updates;
     const char *wrist_phase;
     bool grasp_cue;
-    bool grasp_w480_active;
+    bool c4_folded;
     unsigned wrist_strokes, wrist_pwm_us;
+    unsigned route_step; /* completed legs, or cruise enabled */
+    uint64_t route_since_ms;
     float wrist_trim_mn;
     unsigned wrist_close_ms, wrist_cycle_ms;
     float wrist_stroke_pct; /* Latched command for the current / most recent stroke. */
@@ -44,6 +46,9 @@ typedef struct {
 typedef struct {
     r66_closed_t depth;
     wrist_front_t front;
+    float route_origin_deg;
+    uint64_t route_sample_ms;
+    bool route_started,route_arrived;
     grasp_work_t grasp;
     water_online_t online;
     r66_coord_adaptive_t adaptive;
@@ -89,7 +94,7 @@ static inline bool water_task_allowed(const water_task_t *t,unsigned id,unsigned
     const r66_plant_t *p=r66_plant(wrist);
     if(!water_trial(id) || !t || !water_task_valid(t) || !p || extra_um!=p->extra_um ||
        weight_mn<20 || weight_mn>150)return false;
-    if(t->c5)return wrist==WATER_OPEN && (!t->wrist_assist || id==WATER_COORD) &&
+    if(t->c5)return wrist==WATER_OPEN && (!t->route_kind || id==WATER_COORD) && (!t->wrist_assist || id==WATER_COORD) &&
         (id==WATER_COORD || t->forward_pct>=1) &&
         ((id!=WATER_DIRECT && id!=WATER_COORD) || t->yaw_kp>0);
     if(t->maneuver && id!=WATER_DIRECT && id!=WATER_COORD)return false;
@@ -223,6 +228,18 @@ static inline float water_eq_unit(const water_task_t *t)
 #include "r66_maneuver.h"
 #include "r66_pilot9.h"
 
+/* Electrical plausibility check only. No clipping and no claim of
+ * dynamic collision clearance for the D120 proxy. */
+static inline bool water_endpoint_pulses(const motion_config_t *c,const uint16_t us[5])
+{
+    static const unsigned ch[]={1,0,4,3};
+    for(unsigned i=0;i<5;i++)
+        if(us[i]<500 || us[i]>2500 || us[i]<c->min_us[i] || us[i]>c->max_us[i])return false;
+    for(unsigned i=0;i<4;i++)
+        if(fabsf((float)us[ch[i]]-1500)*(i%2?.06f:.09f)>(i%2?60:75)+.05f)return false;
+    return true;
+}
+
 static inline const char *water_output(water_result_t *r,motion_snapshot_t *m,float dt,float limit)
 {
     const water_task_t *t=&r->task;
@@ -251,7 +268,10 @@ static inline const char *water_output(water_result_t *r,motion_snapshot_t *m,fl
         if((coord || t->maneuver) && fabsf((float)pulses[ch]-previous_us)>step)return "water_pwm_limit";
         m->logical_us[i]=logical;m->output_us[ch]=pulse;
     }
-    if(winch && !(t->c5 && limit==C5_MAX_DEG)){
+    if(winch && (t->grasp_c4 || t->c5)){
+        if(!water_endpoint_pulses(c,pulses))return "water_pwm_limit";
+        m->output_us[2]=pulses[2];
+    }else if(winch){
         if(!water_fin_pulses_within(limit,pulses) || pulses[2]<500 || pulses[2]>2500 ||
            pulses[2]<c->min_us[2] || pulses[2]>c->max_us[2])return "water_clearance";
         m->output_us[2]=pulses[2];
@@ -314,11 +334,7 @@ static inline const char *water_advance_core(water_work_t *w,water_result_t *r,m
         return "water_task";
     float limit=t->c5?C5_MAX_DEG:water_a_limit(r->wrist,expanded);
     if(winch){
-        /* The wide box is only available while fully open and at rest. */
-        bool open=t->c5 && now>=m->started_ms+1000u*t->wrist_delay_s &&
-            w->front.fin_only && w->front.stage==WR_READY &&
-            !w->front.position && r->wrist_pwm_us==C5_OPEN_US;
-        if(!open){
+        if(!t->c5 && !t->grasp_c4){
             limit=fminf(limit,WRIST_SWEEP_DEG);
             flap=fminf(flap,40);
         }
@@ -357,26 +373,12 @@ static inline const char *water_advance_core(water_work_t *w,water_result_t *r,m
     }
     if(r->network){
         if(!trial || view || assist)return "water_task";
-        if(s->allocations && fabsf(s->q[U_A])+fabsf(s->q[U_RB])+fabsf(s->q[U_EQ])>limit)
+        bool endpoint=t->grasp_c4 || (t->c5 && t->wrist_assist);
+        if(!endpoint && s->allocations && fabsf(s->q[U_A])+fabsf(s->q[U_RB])+fabsf(s->q[U_EQ])>limit)
             return "water_clearance";
-        /* Command narrow gaits first. The PWM slew limiter may still need
-         * several ticks in the open box. A new pull cannot begin until both
-         * the gait and the rounded, rate-limited outputs are inside. */
-        bool narrow=t->c5 && t->wrist_assist && w->front.narrowing;
-        if(!pilot9_step(w,r,m,now,dt,rate,narrow?WRIST_SWEEP_DEG:limit,amplitude,
-                        narrow?fminf(flap,40):flap,min_hz,max_hz))
+        if(!pilot9_step(w,r,m,now,dt,rate,limit,amplitude,flap,min_hz,max_hz))
             return "water_network";
         const char *error=water_output(r,m,dt,limit);
-        if(!error && narrow && w->front.narrowing && w->front.stage==WR_READY &&
-           r->wrist_pwm_us==C5_OPEN_US){
-            uint16_t us[5];
-            for(unsigned i=0;i<5;i++)us[i]=(uint16_t)lroundf(m->output_us[i]);
-            if(water_fin_pulses_within(WRIST_SWEEP_DEG,us)){
-                w->front.narrowing=w->front.fin_only=false;
-                w->front.deep_last_ms=w->front.deep_since_ms=0;
-                w->depth.next=0;
-            }
-        }
         return error?error:water_tick_complete(m,now,t->c5);
     }
     if(t->wrist_grasp)return "water_task";

@@ -13,14 +13,15 @@
     "max_hz": 1.5,
     "a_deg": 54.9,
     "b_deg": 54.9,
-    "depth_kp": 1.8,
-    "depth_ki": 0.04,
-    "depth_kd": 4,
+    "depth_kp": 2.2,
+    "depth_ki": 0.08,
+    "depth_kd": 2.8,
     "yaw_kp": 0.08,
     "yaw_kd": 0.035,
     "yaw_pct": 100,
     "forward_pct": 0,
     "w480_beta_pct": 50,
-    "w480_wrist_hz": 1
+    "w480_wrist_hz": 1,
+    "w480_delay_s": 5
   }
 }

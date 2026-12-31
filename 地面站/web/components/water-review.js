@@ -41,7 +41,7 @@ export function mountWaterReview(section,names){
   let token=0,data=null,run=null;
   const trialName=id=>id===12&&versions[data.report.protocol]==='K3'?'K 组合辨识 · 8 拍':names[id];
   const option=r=>'#'+r.session+' · '+(wrists[r.wrist]||'未知')+' · '+
-    (r.task?.wrist_grasp?'抓取演示':trialName(r.trial)||'异常会话')+(r.task?.network?' · 九参数网络':'');
+    (r.task?.route_kind===1?'两潜两浮':r.task?.route_kind===2?'近底前进':r.task?.wrist_grasp?'抓取演示':trialName(r.trial)||'异常会话')+(r.task?.network?' · 九参数网络':'');
   const display=(el,value)=>{el.textContent=value;};
   function results(){
     const r=run;
@@ -95,15 +95,20 @@ export function mountWaterReview(section,names){
           metric('下沉 / 进入 / 期间速度',[p.grasp_down_mm_s,p.grasp_stop_mm_s,p.grasp_break_mm_s].join(' / ')+' mm/s');
           metric('期间 / 结束偏移',p.grasp_band_mm+' / '+p.grasp_drift_mm+' mm');
         }
-        metric('到位设置',p.grasp_auto_release?'稳定 1 s 后慢展':'保持闭合');
+        metric('到位设置',p.grasp_auto_release?'自动释放':'保持闭合');
+        if(p.grasp_lead_cm)metric('抓持上浮余量',p.grasp_lead_cm+' cm');
         if(r.grasp){
           metric('目标深度范围',r.grasp.target_range_cm.map(v=>v.toFixed(1)).join(' 至 ')+' cm');
           metric('末帧深度 / 目标',r.grasp.last_depth_cm.toFixed(1)+' / '+r.grasp.last_target_cm.toFixed(1)+' cm');
           metric('末帧 S2 指令',r.grasp.last_s2_us+' µs');
         }
       }
+      if(p.route_kind){
+        metric('航段深度',p.route_cm.join(' → ')+' cm');
+        metric('相对航向',p.route_yaw.join(' / ')+'°');
+      }
       if(p.wrist_assist){
-        if(r.wrist_range_us)metric('定深目标 / 首次进入 ±2 cm','20 cm / '+(r.wrist_entry_s==null?'未进入':r.wrist_entry_s.toFixed(2)+' s'));
+        if(r.wrist_range_us&&!p.route_kind)metric('定深目标 / 首次进入 ±2 cm','20 cm / '+(r.wrist_entry_s==null?'未进入':r.wrist_entry_s.toFixed(2)+' s'));
         metric(p.w480_wrist_hz?'整拍 · 频率上限 / 行程':p.wrist_variable?'无级收腕 · 频率 / 幅度上限':'腕部单拍频率 / 幅度上限',p.wrist_hz+' Hz / '+p.wrist_amp_pct+'%');
         if(p.wrist_delay_s)metric('腕部启动不应期',p.wrist_delay_s+' s');
         if(!p.w480_wrist_hz)metric('腕部介入激进度',String(p.wrist_aggression));

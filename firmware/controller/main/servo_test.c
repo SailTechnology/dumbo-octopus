@@ -47,6 +47,7 @@ static yaw_probe_work_t s_yaw_probe_work;
 static motion_config_t s_probe_backup,s_probe_input;
 static bool s_yaw_probe_owner,s_probe_backup_saved;
 static bool s_water_owner;
+static bool s_water_power_gap;
 static uint32_t s_plan_sequence;
 static water_work_t s_water_work;
 /* The 50 Hz log can contain held conversions. Bind the pressure mode for
@@ -281,8 +282,8 @@ static void water_return_locked(uint64_t now)
     bool expanded=s_pool_trial.water.plan_id && s_pool_trial.water.id!=WATER_FORWARD;
     bool c5=s_pool_trial.water.task.c5;
     if(c5)pulses[2]=full?(uint16_t)lroundf(C5_OPEN_US+scale*((float)s_water_last_us[2]-C5_OPEN_US)):C5_OPEN_US;
-    bool in_sweep=full && pulses[2]!=C5_OPEN_US;
-    if(!(in_sweep?(water_fin_pulses_within(WRIST_SWEEP_DEG,pulses) && pulses[2]>=500 && pulses[2]<=2500):
+    bool in_sweep=full;
+    if(!(in_sweep?water_endpoint_pulses(c,pulses):
          c5?water_c5_pulses(c,pulses):water_pulses_allowed(s_water_work.wrist,expanded,c,pulses))){
         stop_locked("water_clearance");return;
     }
@@ -745,7 +746,7 @@ static const char *water_capture_locked(const power_snapshot_t *power,const navi
     if(s_gpio8_claimed)return "servo_uart_busy";
     if(!s_state.ready || s_state.enabled || s_state.locked_out || s_ota_locked ||
        s_motion.active || s_program.active || s_group.test_active || s_group.external_supply_mode ||
-       !s_group.battery_valid || (!water_trial(s_pool_trial.water.id) && !s_group.protection.enabled) ||
+       (!water_trial(s_pool_trial.water.id) && (!s_group.battery_valid || !s_group.protection.enabled)) ||
        s_group.protection.latched ||
        s_state.pwm_frequency_hz!=200 || fin_bench_live() || fin_bench_replay_enabled_locked())
         return "water_output_busy";
@@ -836,7 +837,7 @@ esp_err_t servo_water_upload(const water_plan_t *plan)
     xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
     pool_trial_state_t state=s_pool_trial.sequence.state;
     esp_err_t err=ESP_ERR_INVALID_STATE;
-    if((!(plan->task.c5 || plan->task.grasp_w480) || (plan->revision==s_motion.parameter_revision && plan->session==s_motion.session_id)) &&
+    if((!(plan->task.c5 || plan->task.grasp_c4) || (plan->revision==s_motion.parameter_revision && plan->session==s_motion.session_id)) &&
        !s_state.enabled && !s_motion.active && !s_program.active && !s_group.test_active &&
        !s_gpio8_claimed && !s_ota_locked && !s_state.locked_out && !yaw_experiment_locked() &&
        state!=POOL_TRIAL_WAIT_PLACEMENT && state!=POOL_TRIAL_RUNNING && state!=POOL_TRIAL_CENTERING){
@@ -861,7 +862,7 @@ esp_err_t servo_water_launch(uint32_t plan_id,uint32_t revision,uint32_t session
     xSemaphoreTakeRecursive(s_mutex,portMAX_DELAY);
     const water_plan_t plan=s_pool_trial.pending;
     esp_err_t err=ESP_ERR_INVALID_STATE;
-    if(plan.plan_id==plan_id && (!(plan.task.c5 || plan.task.grasp_w480) || (plan.revision==revision && plan.session==session &&
+    if(plan.plan_id==plan_id && (!(plan.task.c5 || plan.task.grasp_c4) || (plan.revision==revision && plan.session==session &&
        revision==s_motion.parameter_revision && session==s_motion.session_id))){
         err=water_start_checked(plan.id,plan.wrist,plan.weight_mn,plan.w4_extra_um,
                                 plan.revision,plan.session,&plan.task,plan_id);
@@ -881,7 +882,7 @@ static esp_err_t water_start_checked(unsigned id,unsigned wrist,unsigned weight_
                                      uint32_t revision,uint32_t session,const water_task_t *task,uint32_t plan_id)
 {
     if(task){
-        if(((task->c5 || task->grasp_w480) && !plan_id) || !water_task_allowed(task,id,wrist,weight_mn,w4_extra_um))
+        if(((task->c5 || task->grasp_c4) && !plan_id) || !water_task_allowed(task,id,wrist,weight_mn,w4_extra_um))
             return ESP_ERR_INVALID_ARG;
     }else if(!water_clearance_valid(wrist,w4_extra_um) || !water_amplitude(wrist,id) ||
         weight_mn<60 || weight_mn>95 ||
@@ -946,7 +947,8 @@ static esp_err_t water_start_checked(unsigned id,unsigned wrist,unsigned weight_
     if(task){
         water.task=*task;
         seq->placement_ms=(uint32_t)task->wait_s*1000u;
-        if(task->wrist_assist)seq->surface_target_m=WRIST_SURFACE_M;
+        if(task->route_kind)seq->surface_target_m=task->route_cm[0]/100.f;
+        else if(task->wrist_assist)seq->surface_target_m=WRIST_SURFACE_M;
     }
     s_pool_trial.water=water;s_pool_trial.depth_control_enabled=true;
     s_pool_trial.water_pressure_hz=depth.config.rate_hz;
@@ -956,6 +958,7 @@ static esp_err_t water_start_checked(unsigned id,unsigned wrist,unsigned weight_
     s_water_work.wrist=wrist;
     s_water_work.w4_extra_um=w4_extra_um;
     s_probe_input=input;s_probe_backup=s_motion.config;s_probe_backup_saved=s_motion.parameters_saved;
+    s_water_power_gap=false;
     s_water_owner=true;s_yaw_probe_owner=probe;s_pool_motion_started=false;
     s_motion.config=input;++s_motion.parameter_revision;s_motion.parameters_saved=false;
     s_state.reason="pool_trial_wait_placement";s_state.last_error=err=ESP_OK;
@@ -1120,15 +1123,22 @@ static void servo_task(void *argument)
             pool_trial_fail(&s_pool_trial.sequence,"water_clearance");
             stop_locked("water_clearance");
         }
-        const bool current_required=!(s_water_owner && water_trial(s_pool_trial.water.id));
-        if((s_yaw_probe_owner || s_water_owner) && ((current_required && !s_group.protection.enabled) ||
-           !(s_group.external_supply_mode?s_group.supply_valid:s_group.battery_valid))){
-            if(s_yaw_probe_owner)yaw_probe_abort(&s_pool_trial.yaw_probe,YP_SENSOR);
-            pool_trial_fail(&s_pool_trial.sequence,"yaw_probe_power");
-            stop_locked("yaw_probe_power");
-            /* Preserve the rejected conversion, not the logger's next poll.
-             * PWM is already off. Formatting belongs to the logger task. */
+        /* Battery readiness is checked before arming. Once armed, log one
+         * warning per ADC outage for ordinary pool tasks, including placement.
+         * Fresh low cells and overcurrent still have independent latches. */
+        const bool ordinary_pool=s_water_owner && water_trial(s_pool_trial.water.id);
+        const bool power_ok=s_group.external_supply_mode?s_group.supply_valid:s_group.battery_valid;
+        if(power_ok)s_water_power_gap=false;
+        if((s_yaw_probe_owner || s_water_owner) &&
+           ((!ordinary_pool && !s_group.protection.enabled) || (!power_ok && (!ordinary_pool || !s_water_power_gap)))){
+            if(ordinary_pool)s_water_power_gap=true;
+            else{
+                if(s_yaw_probe_owner)yaw_probe_abort(&s_pool_trial.yaw_probe,YP_SENSOR);
+                pool_trial_fail(&s_pool_trial.sequence,"yaw_probe_power");
+                stop_locked("yaw_probe_power");
+            }
             s_pool_trial.power_fault=(servo_water_power_fault_t){
+                .warning_only=ordinary_pool,
                 .ms=now,.sample_ms=power.updated_ms,.session=s_motion.session_id,.samples=power.samples,
                 .raw={power.adc_raw[0],power.adc_raw[1]},.valid={power.adc_valid[0],power.adc_valid[1]},
                 .input=power.battery_input_present,.midpoint=power.midpoint_connected,
@@ -1195,7 +1205,7 @@ static void servo_task(void *argument)
                ((!hold && !water_pressure_ready(&trial_depth,ordinary)) ||
                trial_depth.config.rate_hz!=s_pool_trial.water_pressure_hz))
                 pool_trial_fail(&s_pool_trial.sequence,"water_pressure");
-            if(yaw_experiment_locked() && current_required && !s_group.protection.enabled)
+            if(yaw_experiment_locked() && !ordinary && !s_group.protection.enabled)
                 pool_trial_fail(&s_pool_trial.sequence,"yaw_check_guard");
             if(s_pool_trial.sequence.state==POOL_TRIAL_RUNNING && !motion_imu_fresh(&nav,now))
                 pool_trial_fail(&s_pool_trial.sequence,"imu_invalid");
@@ -1385,7 +1395,7 @@ static void servo_task(void *argument)
                 else {
                     if(s_water_owner && s_pool_trial.water.network)
                         water_coord_commit(&s_water_work,&s_pool_trial.water,&s_motion);
-                    if(s_water_owner && s_pool_trial.water.task.wrist_grasp)
+                    if(s_water_owner && (s_pool_trial.water.task.wrist_grasp || s_pool_trial.water.task.route_kind))
                         s_pool_trial.sequence.target_m=s_motion.depth_target_m;
                     uint32_t dt=(uint32_t)interval;
                     if(!s_motion.interval_count || dt<s_motion.interval_min_ms)s_motion.interval_min_ms=dt;

@@ -1,3 +1,4 @@
+import {checkRoute} from './water-route.js';
 import {waterAmplitude,maneuverTrial} from './water-review.js';
 
 export const schema='dumbo-water-task/v3';
@@ -32,6 +33,9 @@ export function checkGrasp(t){
     if(!Number.isInteger(t[k])||t[k]<min||t[k]>max)
       throw Error(name+' 须为 '+min+' 至 '+max+' 的整数');
   }
+  if(Object.hasOwn(t,'grasp_lead_cm')&&(!t.grasp_auto_release||!Number.isInteger(t.grasp_lead_cm)||
+     t.grasp_lead_cm<1||t.grasp_lead_cm>10||t.grasp_release_cm-t.grasp_lead_cm<5))
+    throw Error('上浮余量须为 1–10 cm，临时目标深度至少 5 cm');
   if(t.grasp_min_cm>=t.grasp_travel_cm)throw Error('最少下沉必须小于最大下沉行程');
   if(t.grasp_stop_mm_s>=t.grasp_down_mm_s)throw Error('进入停滞速度上限必须低于下沉速度门槛');
   if(t.grasp_stop_mm_s>t.grasp_break_mm_s)throw Error('期间速度上限不能小于进入停滞速度上限');
@@ -97,15 +101,26 @@ export function checkPackage(pkg){
        t.log_enabled!==true||['wrist_assist','wrist_grasp','maneuver','fast_stroke'].some(k=>Object.hasOwn(t,k)))
       throw Error('W480 须从展腕启动、启用日志，爆发度 0 至 100%');
     keys.push('w480_beta_pct');
+    if(Object.hasOwn(t,'route_kind')){
+      checkRoute(t);
+      if(!coord||(t.route_kind===1)!==Object.hasOwn(t,'w480_wrist_hz')||
+         (t.route_kind===1&&!Object.hasOwn(t,'w480_delay_s')))throw Error('两潜两浮需整拍和不应期，近底前进需固定展腕');
+      keys.push('route_kind','route_cm','route_yaw');
+    }
     if(Object.hasOwn(t,'stop_at_end')){
       if(t.stop_at_end!==true)throw Error('到时停机仅接受 true 或省略');
       keys.push('stop_at_end');
     }
     if(Object.hasOwn(t,'w480_wrist_hz')){
       const hz=t.w480_wrist_hz;
-      if(!coord||t.forward_pct!==0||!Number.isFinite(hz)||hz<.2||hz>1||hz!==Math.round(hz*100)/100)
+      if(!coord||(!t.route_kind&&t.forward_pct!==0)||!Number.isFinite(hz)||hz<.2||hz>1||hz!==Math.round(hz*100)/100)
         throw Error('W480 整拍扑腕限 #16 零前推，腕频 0.20 至 1.00 Hz');
       keys.push('w480_wrist_hz');
+      if(Object.hasOwn(t,'w480_delay_s')){
+        if(!Number.isInteger(t.w480_delay_s)||t.w480_delay_s<1||t.w480_delay_s>15)
+          throw Error('W480 腕部启动不应期须为 1 至 15 的整数秒');
+        keys.push('w480_delay_s');
+      }
     }
   }
   // Only wrist_reverse is shared. A partial grasp must never become an assist task.
@@ -119,11 +134,12 @@ export function checkPackage(pkg){
         throw Error('抓取不可叠加腕助步态、无级收腕或介入激进度');
       checkGrasp(t);
       keys.push(...graspTaskKeys);
-      if(Object.hasOwn(t,'grasp_w480_beta_pct')){
-        const beta=t.grasp_w480_beta_pct;
-        if(!Number.isInteger(beta)||beta<0||beta>100||t.log_enabled!==true||t.a_deg>42)
-          throw Error('W480 抓取须记录日志，爆发度为 0–100 整数，Roll 不超过 42°');
-        keys.push('grasp_w480_beta_pct');
+      if(Object.hasOwn(t,'grasp_lead_cm'))keys.push('grasp_lead_cm');
+      if(Object.hasOwn(t,'grasp_c4_beta_pct')){
+        const beta=t.grasp_c4_beta_pct;
+        if(!Number.isInteger(beta)||beta<0||beta>100||t.log_enabled!==true||t.a_deg!==42||t.min_hz!==.2||t.max_hz!==1.5)
+          throw Error('C4 抓取须记录日志，爆发度为 0–100 整数，拍频 0.2–1.5 Hz，鳍幅由网络分配');
+        keys.push('grasp_c4_beta_pct');
       }
     }else{
       checkWrist(t);
@@ -171,9 +187,11 @@ export function matchesTask(board,pkg){
   const t=board?.task;
   return board?.id===pkg.trial_id && board.wrist===pkg.wrist && board.weight_mn===pkg.weight_mn &&
     (board.w4_extra_um??0)===(pkg.wrist===2?680:0) && exact(t,Object.keys(pkg.water_task)) &&
-    (!pkg.water_task.wrist_grasp||(t.b_deg===40&&t.grasp_w480_beta_pct===pkg.water_task.grasp_w480_beta_pct&&graspTaskKeys.every(k=>t[k]===pkg.water_task[k]))) &&
+    t.w480_delay_s===pkg.water_task.w480_delay_s &&
+    (!pkg.water_task.wrist_grasp||(t.b_deg===40&&t.grasp_c4_beta_pct===pkg.water_task.grasp_c4_beta_pct&&graspTaskKeys.every(k=>t[k]===pkg.water_task[k]))) &&
     (!pkg.water_task.wrist_assist||(t.b_deg===40&&wristTaskKeys.every(k=>t[k]===pkg.water_task[k]))) &&
     (!pkg.water_task.fast_stroke||ratioKeys.every(k=>validRatio(k,t[k]))) &&
-    Object.entries(pkg.water_task).every(([k,v])=>typeof v==='number'?
+    Object.entries(pkg.water_task).every(([k,v])=>Array.isArray(v)?
+      Array.isArray(t[k])&&t[k].length===v.length&&v.every((x,i)=>t[k][i]===x):typeof v==='number'?
       Number.isFinite(t[k])&&Math.abs(t[k]-v)<=Math.abs(v)*1e-6:t[k]===v);
 }

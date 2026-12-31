@@ -56,7 +56,7 @@ typedef struct {
     uint64_t ms, sample_ms;
     uint32_t session, samples;
     int raw[2];
-    bool valid[2], input, midpoint, external, guard;
+    bool valid[2], input, midpoint, external, guard, warning_only;
     float cell_v[2];
 } servo_water_power_fault_t;
 

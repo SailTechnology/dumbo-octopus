@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from core import Workspace
 from control_client import BoardSessionChanged, ControlClient
 from motion import MotionLink, check_task, check_water_plan, defaults, WATER_CLEARANCE, WATER_TASK_SHA256
-from motion import C5_ID, C5_PROOF, C5_SHA
+from motion import C4_ID, C4_SHA, C5_ID, C5_PROOF, C5_SHA
 
 PILOT9 = 'r66-pilot9-adaptive-v1'
 
@@ -268,7 +268,7 @@ class FastMotionTests(unittest.TestCase):
     def c5_fixture(self):
         body=dict(self.staged_request(),trial_id=16,clearance_sha256=C5_PROOF)
         body['water_task'].update(a_deg=54.9,b_deg=54.9,w480_beta_pct=0,log_enabled=True)
-        self.state.update(water_c5=C5_ID,water_c5_proof=C5_PROOF,water_c5_sha256=C5_SHA,
+        self.state.update(water_c4=C4_ID,water_c4_sha256=C4_SHA,water_c5=C5_ID,water_c5_proof=C5_PROOF,water_c5_sha256=C5_SHA,
                           protection_enabled=True,overcurrent_stop_supported=True)
         return self.wrist_plan_fixture(body,'1.9.0-n8r8')
 
@@ -314,6 +314,33 @@ class FastMotionTests(unittest.TestCase):
         self.app.board['version']='1.8.0-fh4r2'
         with self.assertRaises(RuntimeError):self.link.command(body,request_epoch=8)
         self.assertFalse(any(p for _,p in self.calls))
+
+    def test_route_upload(self):
+        body=self.c5_fixture()
+        for t in (body['water_task'],self.next_plan['task']):
+            t.update(w480_wrist_hz=1,w480_delay_s=1,forward_pct=15,route_kind=1,
+                     route_cm=[70,10,80,10],route_yaw=[0,15,-15,0])
+        self.state['water_w480_delay']=True
+        with self.assertRaisesRegex(RuntimeError,'组合运动'):self.link.command(body,request_epoch=8)
+        self.state['water_route']='w480-route-v1'
+        for bad in (dict(route_kind=True),dict(route_cm=[70,10,11,10]),dict(route_yaw=[1,2,3,181])):
+            with self.assertRaises(ValueError):
+                self.link.command(dict(body,water_task={**body['water_task'],**bad}),request_epoch=8)
+        result=self.link.command(body,request_epoch=8)
+        self.assertEqual(result['water_plan']['task']['route_cm'],[70,10,80,10])
+
+    def test_w480_manual_delay(self):
+        body=self.c5_fixture()
+        for task in (body['water_task'],self.next_plan['task']):
+            task.update(w480_wrist_hz=.9,forward_pct=0,w480_delay_s=8)
+        with self.assertRaisesRegex(RuntimeError,'不应期'):
+            self.link.command(body,request_epoch=8)
+        self.state['water_w480_delay']=True
+        for wrong in (0,16,2.5,True,'5',None):
+            with self.assertRaises(ValueError):
+                self.link.command(dict(body,water_task={**body['water_task'],'w480_delay_s':wrong}),request_epoch=8)
+        result=self.link.command(body,request_epoch=8)
+        self.assertEqual(result['water_plan']['task']['w480_delay_s'],8)
 
     def test_full_stroke_frequency_only_and_independent_stop(self):
         body=self.c5_fixture()
@@ -365,19 +392,19 @@ class FastMotionTests(unittest.TestCase):
         self.mock_upload()
         return body
 
-    def test_grasp_w480_capability_readback_and_closed_lift(self):
-        body=self.grasp_fixture(grasp_w480_beta_pct=50,grasp_auto_release=True,log_enabled=True)
-        self.state.update(water_c5=C5_ID,water_c5_proof=C5_PROOF,water_c5_sha256=C5_SHA,
+    def test_grasp_c4_capability_readback_and_closed_lift(self):
+        body=self.grasp_fixture(grasp_c4_beta_pct=50,max_hz=1.5,grasp_auto_release=True,log_enabled=True)
+        self.state.update(water_c4=C4_ID,water_c4_sha256=C4_SHA,water_c5=C5_ID,water_c5_proof=C5_PROOF,water_c5_sha256=C5_SHA,
                           protection_enabled=True,overcurrent_stop_supported=True)
-        with self.assertRaisesRegex(RuntimeError,'W480 抓取'):
+        with self.assertRaisesRegex(RuntimeError,'C4 抓取'):
             self.link.command(body,request_epoch=8)
         self.assertFalse(any(p for _,p in self.calls))
-        self.state['water_grasp_lift']='w480-grasp-v1'
-        self.app.board['version']='1.9.1-n8r8'
+        self.state['water_grasp_lift']='c4-grasp-v1'
+        self.app.board['version']='1.9.2-n8r8'
         self.link.command(body,request_epoch=8)
-        self.assertEqual(self.link.trial_readback()['water_grasp_lift'],'w480-grasp-v1')
+        self.assertEqual(self.link.trial_readback()['water_grasp_lift'],'c4-grasp-v1')
         wire=dict(body,w4_extra_um=680,action='water_launch',plan_id=9)
-        water=dict(self.next_plan,wrist_phase='lift',wrist_pwm_us=2500,model_source=C5_ID,model_sha256=C5_SHA)
+        water=dict(self.next_plan,wrist_phase='lift',wrist_pwm_us=2500,network_wrist=1,model_source=C4_ID,model_sha256=C4_SHA)
         self.state.update(water=water,pool_trial_state='running')
         self.link.read_water_state(wire,self.app.server.monitor,launched=True)
         for key,value in (('wrist_phase','seek'),('wrist_pwm_us',500),('model_sha256','invalid')):

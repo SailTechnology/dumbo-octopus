@@ -440,12 +440,26 @@ static void test_pool_tasks(void)
             fresh(5);test_depth.sample_time_ms=test_nav.updated_ms=test_now;
             test_power.adc_valid[1]=test_power.midpoint_connected=false;
             test_power.adc_raw[1]=71;
-            tick();all_stopped();
-            assert(!strcmp(s_pool_trial.sequence.reason,"yaw_probe_power"));
+            tick();assert(s_motion.active && s_state.enabled);
             servo_water_power_fault_t fault=s_pool_trial.power_fault;
-            assert(fault.ms==test_now && fault.sample_ms==test_power.updated_ms &&
+            assert(fault.warning_only && fault.ms==test_now && fault.sample_ms==test_power.updated_ms &&
                    fault.valid[0] && !fault.valid[1] && !fault.midpoint && fault.raw[1]==71);
-            assert(fault.guard && parameter_equal(&s_motion.config,&original));
+            probe_tick(5);
+            for(unsigned j=0;j<120;j++){
+                fresh(5);test_depth.sample_time_ms=test_nav.updated_ms=test_now;
+                test_power.updated_ms=test_now-502-5*j;
+                tick();
+                assert(s_state.enabled && s_motion.active && !s_group.battery_valid);
+                if(!j)fault=s_pool_trial.power_fault;
+                assert(fault.warning_only && fault.ms-fault.sample_ms==502 &&
+                       s_pool_trial.power_fault.ms==fault.ms);
+            }
+            fresh(5);test_depth.sample_time_ms=test_nav.updated_ms=test_now;
+            test_power.upper_cell_v=3.5f;
+            tick();all_stopped();
+            assert(s_state.locked_out && !strcmp(s_group.protection.reason,"battery_low_pwm_stop"));
+            assert(parameter_equal(&s_motion.config,&original));
+            reset();
             fresh(5);continue;
         }
         unsigned changed=0;
@@ -671,7 +685,7 @@ static void test_grasp_launch(void)
                 .grasp_release_cm=20,.grasp_close_ms=1200,.grasp_travel_cm=80}};
         grasp_contact_defaults(&plan.task);
         if(hybrid){
-            plan.task.grasp_w480=plan.task.grasp_auto_release=plan.task.log_enabled=true;
+            plan.task.grasp_c4=plan.task.grasp_auto_release=plan.task.log_enabled=true;
             plan.task.grasp_beta_pct=50;
             plan.task.depth_kp=2;
         }
@@ -680,15 +694,17 @@ static void test_grasp_launch(void)
         probe_tick(995);all_stopped();probe_tick(5);
         assert(s_motion.active && s_group.pulse_us[2]==500 && s_pool_trial.water.network);
         bool down=false,close=false,up=false,cap=false;
-        unsigned arrived=0,cue=0,opened=0;
+        unsigned cue=0,opened=0;
         for(unsigned i=1;i<=(hybrid?4200:2600);i++){
             fresh(5);test_nav.updated_ms=test_now;
             if(i%20==0){
                 float t=.005f*i;
                 test_depth.sample_time_ms=test_now;
                 test_depth.depth_m=.25f+.05f*fminf(t,4)-.1f*unified_clip(t-8,0,2.5f);
+                if(hybrid && i>=2100)test_depth.depth_m=.18916f;
             }
             test_depth.age_ms=(i%20)*5;
+            if(hybrid && i>=2090 && i<2180)test_power.updated_ms=test_now-502;
             if(trip && (hybrid?cue!=0:close)){
                 test_power.channels[2].current_a=5.1f;
                 tick();all_stopped();assert(s_state.locked_out && !s_motion.active);
@@ -697,22 +713,26 @@ static void test_grasp_launch(void)
             tick();
             assert(s_motion.active && s_pool_trial.sequence.target_m==s_motion.depth_target_m);
             assert(s_group.pulse_us[2]==s_pool_trial.water.wrist_pwm_us);
-            assert(water_fin_pulses_within(42,s_group.pulse_us));
+            assert(hybrid?water_endpoint_pulses(&s_motion.config,s_group.pulse_us):
+                          water_fin_pulses_within(42,s_group.pulse_us));
             grasp_stage_t stage=s_water_work.grasp.stage;
             bool loaded=hybrid && (stage==GR_LIFT || stage==GR_ARRIVED);
-            assert(s_pool_trial.water.grasp_w480_active==loaded);
-            assert(!!(s_motion.unified.flags&WATER_GRASP_W480)==loaded);
+            bool folded=hybrid && s_group.pulse_us[2]!=500;
+            assert(s_pool_trial.water.c4_folded==folded);
+            assert(!!(s_motion.unified.flags&WATER_C4_FOLDED)==folded);
+            if(folded && stage==GR_LIFT && s_motion.unified.target[2]>.479f)
+                assert(s_motion.unified.goal[U_B]>40);
             if(loaded){
                 assert(s_group.pulse_us[2]==2500);
                 if(s_motion.unified.target[2]>.479f)cap=true;
-            }else assert(s_motion.unified.target[2]<=.32f);
-            if(stage==GR_ARRIVED && !arrived)arrived=i;
+            }else if(!folded)assert(s_motion.unified.target[2]<=.32f);
+            if(hybrid)assert(stage!=GR_ARRIVED);
             if(s_pool_trial.water.grasp_cue && !cue){
-                assert(arrived && i>=arrived+1000 && s_group.pulse_us[2]==2500);
+                assert(i==2100 && stage==GR_RELEASE && s_group.pulse_us[2]==2500);
                 cue=i;
             }
             if(stage==GR_RELEASE && !opened){
-                assert(cue && i>=cue+60);
+                assert(cue==i);
                 opened=i;
             }
             down|=s_motion.unified.q[U_A]<-10 && s_motion.unified.target[2]<0 && s_group.pulse_us[2]==500;
@@ -720,7 +740,7 @@ static void test_grasp_launch(void)
             up|=s_group.pulse_us[2]==2500 && s_motion.unified.wrench[2]>.1f;
         }
         assert(down && close);
-        if(trip && hybrid)assert(cue && !opened && !s_motion.active);
+        if(trip && hybrid)assert(cue && opened==cue && !s_motion.active);
         if(!trip){
             if(hybrid)assert(up && cap && opened && s_water_work.grasp.stage==GR_DONE && s_group.pulse_us[2]==500);
             else assert(up && s_water_work.grasp.stage==GR_ARRIVED && s_group.pulse_us[2]==2500);

@@ -75,14 +75,15 @@ static void post_water(const char *op,const cJSON *args,unsigned serial)
 
 static void check_trial_model(const cJSON *water,bool c5)
 {
+    bool c4=s_pool_trial.water.task.grasp_c4 || s_pool_trial.water.c4_folded;
     const cJSON *map=cJSON_GetObjectItemCaseSensitive(water,"map");
     const cJSON *provider=cJSON_GetObjectItemCaseSensitive(water,"model_provider");
     const cJSON *source=cJSON_GetObjectItemCaseSensitive(water,"model_source");
     assert(cJSON_IsString(map) && !strcmp(map->valuestring,WATER_CONTROLLER_ID));
     assert(cJSON_IsString(provider) && !strcmp(provider->valuestring,WATER_CONTROLLER_ID));
-    assert(cJSON_IsString(source) && !strcmp(source->valuestring,c5?WATER_C5_ID:"sq35-nine-v1"));
+    assert(cJSON_IsString(source) && !strcmp(source->valuestring,c4?WATER_C4_ID:c5?WATER_C5_ID:"sq35-nine-v1"));
     const cJSON *sha=cJSON_GetObjectItemCaseSensitive(water,"model_sha256");
-    assert(cJSON_IsString(sha) && !strcmp(sha->valuestring,c5?C5_SHA:PILOT9_SHA));
+    assert(cJSON_IsString(sha) && !strcmp(sha->valuestring,c4?C4_SHA:c5?C5_SHA:PILOT9_SHA));
     assert(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(water,"prior_only")));
 }
 
@@ -109,8 +110,8 @@ static uint32_t check_water_report(const char *key,unsigned id,const water_task_
     if(expected->wrist_grasp)assert(id==16 && cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(plan,"wrist"))==2);
     const cJSON *task=cJSON_GetObjectItemCaseSensitive(plan,"task");
     assert(!cJSON_GetObjectItemCaseSensitive(plan,"water_controller") && !cJSON_GetObjectItemCaseSensitive(task,"water_controller"));
-    assert(!strcmp(cJSON_GetObjectItemCaseSensitive(status,"water_grasp_lift")->valuestring,"w480-grasp-v1"));
-    if(!launch)check_trial_model(plan,expected->c5 || s_pool_trial.water.grasp_w480_active);
+    assert(!strcmp(cJSON_GetObjectItemCaseSensitive(status,"water_grasp_lift")->valuestring,"c4-grasp-v1"));
+    if(!launch)check_trial_model(plan,expected->c5 || s_pool_trial.water.c4_folded);
     if(expected->c5){
         assert(!strcmp(cJSON_GetObjectItemCaseSensitive(status,"water_c5")->valuestring,WATER_C5_ID));
         assert(!strcmp(cJSON_GetObjectItemCaseSensitive(status,"water_c5_proof")->valuestring,C5_PROOF));
@@ -124,7 +125,7 @@ static uint32_t check_water_report(const char *key,unsigned id,const water_task_
         const cJSON *actual=cJSON_GetObjectItemCaseSensitive(plan,"pilot9_gait");
         assert(cJSON_GetArraySize(actual)==9 && !cJSON_GetObjectItemCaseSensitive(status,"side_warp"));
         assert(!strcmp(cJSON_GetObjectItemCaseSensitive(status,"model_reference_sha256")->valuestring,
-                       expected->c5?C5_SHA:PILOT9_SHA));
+                       (expected->grasp_c4 || s_pool_trial.water.c4_folded)?C4_SHA:expected->c5?C5_SHA:PILOT9_SHA));
         assert(!strcmp(cJSON_GetObjectItemCaseSensitive(status,"yaw_controller_id")->valuestring,WATER_CONTROLLER_ID));
         if(expected->c5){
             assert(!strcmp(cJSON_GetObjectItemCaseSensitive(status,"geometry_inventory_sha256")->valuestring,C5_GEOMETRY_SHA256));
@@ -146,11 +147,14 @@ static uint32_t check_water_report(const char *key,unsigned id,const water_task_
     water_task_t readback;
     assert(decode_water_task(task,&readback,true));
     assert(readback.c5==expected->c5 && readback.c5_beta_pct==expected->c5_beta_pct);
-    assert(readback.grasp_w480==expected->grasp_w480 && readback.grasp_beta_pct==expected->grasp_beta_pct);
+    assert(readback.grasp_c4==expected->grasp_c4 && readback.grasp_beta_pct==expected->grasp_beta_pct);
     assert(readback.stop_at_end==expected->stop_at_end);
+    assert(readback.grasp_lead_cm==expected->grasp_lead_cm);
     assert(readback.fast_stroke==expected->fast_stroke);
     assert(readback.stroke_ratio==expected->stroke_ratio && readback.lift_ratio==expected->lift_ratio);
-    assert(has_wrist_options(task)==water_wrist_active(expected));
+    assert(has_wrist_options(task)==(water_wrist_active(expected) || expected->route_kind));
+    assert(readback.route_kind==expected->route_kind);
+    for(unsigned j=0;j<4;j++)assert(readback.route_cm[j]==expected->route_cm[j] && readback.route_yaw[j]==expected->route_yaw[j]);
 #define CHECK_CONTACT(k,lo,hi,def) assert(readback.k==expected->k);
     GRASP_CONTACT_FIELDS(CHECK_CONTACT)
 #undef CHECK_CONTACT
@@ -158,6 +162,7 @@ static uint32_t check_water_report(const char *key,unsigned id,const water_task_
            readback.grasp_release_cm==expected->grasp_release_cm && readback.grasp_close_ms==expected->grasp_close_ms &&
            readback.grasp_travel_cm==expected->grasp_travel_cm);
     assert(readback.wrist_delay_s==expected->wrist_delay_s);
+    assert(readback.w480_delay_set==expected->w480_delay_set);
     assert(readback.wrist_variable==expected->wrist_variable);
     assert(readback.wrist_aggression_set==expected->wrist_aggression_set &&
            readback.wrist_aggression==expected->wrist_aggression);
@@ -491,12 +496,19 @@ static void test_grasp_readback(const cJSON *legacy)
         cJSON_AddNumberToObject(task,"grasp_close_ms",cases[i].close_ms);
         cJSON_AddNumberToObject(task,"grasp_travel_cm",cases[i].travel_cm);
         cJSON_AddBoolToObject(task,"grasp_auto_release",cases[i].automatic);
-        if(!i)test_grasp_options(water);
+        if(!i){test_grasp_options(water);reject_task_field(task,"grasp_lead_cm","5");}
+        if(i==1){
+            reject_task_field(task,"grasp_lead_cm","6");
+            reject_task_field(task,"grasp_lead_cm","0.5");
+            cJSON_AddNumberToObject(task,"grasp_lead_cm",5);
+        }
         if(i==1){
             cJSON_ReplaceItemInObjectCaseSensitive(task,"log_enabled",cJSON_CreateTrue());
             cJSON_ReplaceItemInObjectCaseSensitive(water,"parameter_revision",cJSON_CreateNumber(s_motion.parameter_revision));
             cJSON_ReplaceItemInObjectCaseSensitive(water,"prior_session",cJSON_CreateNumber(s_motion.session_id));
-            cJSON_AddNumberToObject(task,"grasp_w480_beta_pct",50);
+            cJSON_ReplaceItemInObjectCaseSensitive(task,"max_hz",cJSON_CreateNumber(1.5));
+            cJSON_AddNumberToObject(task,"grasp_c4_beta_pct",50);
+            cJSON_AddStringToObject(water,"c4_sha256",C4_SHA);
         }
         water_task_t expected;
         assert(decode_water_task(task,&expected,true));
@@ -508,8 +520,8 @@ static void test_grasp_readback(const cJSON *legacy)
         uint32_t token=upload_and_launch(water,WATER_COORD,&expected,130+2*i);
         for(unsigned j=0;j<sizeof reports/sizeof *reports;j++){
             if(!expected.grasp_auto_release && (!strcmp(reports[j].phase,"release") || !strcmp(reports[j].phase,"done")))continue;
-            s_pool_trial.water.grasp_w480_active=expected.grasp_w480 &&
-                (!strcmp(reports[j].phase,"lift") || !strcmp(reports[j].phase,"arrived"));
+            s_pool_trial.water.c4_folded=expected.grasp_c4 &&
+                reports[j].pwm!=500;
             s_pool_trial.water.wrist_phase=reports[j].phase;
             s_pool_trial.water.wrist_strokes=reports[j].strokes;
             s_pool_trial.water.wrist_pwm_us=reports[j].pwm;
@@ -625,7 +637,12 @@ static void test_c5_readback(const cJSON *legacy)
     cJSON_ReplaceItemInObjectCaseSensitive(task,"depth_kp",cJSON_CreateNumber(1.8));
     cJSON_ReplaceItemInObjectCaseSensitive(task,"depth_ki",cJSON_CreateNumber(.04));
     cJSON_ReplaceItemInObjectCaseSensitive(task,"depth_kd",cJSON_CreateNumber(4));
+    reject_task_field(task,"w480_delay_s","5");
     cJSON_AddNumberToObject(task,"w480_wrist_hz",1);
+    for(const char **bad=(const char *[]){"0","16","2.5","true","null",NULL}; *bad; ++bad)
+        reject_task_field(task,"w480_delay_s",*bad);
+    assert(!decode("/api/motion","water_upload",water,&cmd));
+    cJSON_AddStringToObject(water,"c4_sha256",C4_SHA);
     reject_task_field(task,"w480_wrist_hz","1.01");
     reject_task_field(task,"w480_wrist_hz","0.353");
     reject_task_field(task,"forward_pct","1");
@@ -669,22 +686,21 @@ static void test_c5_readback(const cJSON *legacy)
             if(closed && pulse==500)reopened=true;
             if(reopened)assert(pulse==500);
             if(pulse!=500){
-                assert(water_fin_pulses_within(WRIST_SWEEP_DEG,s_group.pulse_us));
+                assert(water_endpoint_pulses(&s_motion.config,s_group.pulse_us));
                 assert(s_water_work.transient && !s_water_work.adaptive.beat.samples);
             }
-            if(u->q[U_B]>40){
-                assert(reopened && s_water_work.front.fin_only && !s_water_work.transient);
+            assert(!!(u->flags&WATER_C4_FOLDED)==(pulse!=500));
+            if(u->q[U_B]>40 && pulse!=500){
                 wide=true;
             }
         }
         assert(fast && closed && reopened && wide && s_pool_trial.water.wrist_strokes==1);
-        /* A larger sustained downward displacement must narrow the fins
-         * while open and dispatch a second full stroke unless time ran out. */
+        /* A larger sustained downward displacement must dispatch a second full stroke unless time ran out. */
         for(unsigned j=0;j<540;j++){
             test_depth.depth_m=.40f+.35f*unified_clip(.005f*j/.8f,0,1);
             probe_tick(5);
             if(s_group.enabled && s_group.pulse_us[2]!=500)
-                assert(water_fin_pulses_within(42,s_group.pulse_us));
+                assert(water_endpoint_pulses(&s_motion.config,s_group.pulse_us));
         }
         if(timed)assert(s_pool_trial.sequence.state==POOL_TRIAL_COMPLETE);
         else{
@@ -719,6 +735,99 @@ static void test_c5_readback(const cJSON *legacy)
         assert(s_pool_trial.sequence.state==POOL_TRIAL_COMPLETE);
         all_stopped();
     }
+    cJSON_DeleteItemFromObjectCaseSensitive(task,"stop_at_end");
+    cJSON_ReplaceItemInObjectCaseSensitive(task,"run_s",cJSON_CreateNumber(60));
+    const unsigned delays[]={1,5,8,15};
+    for(unsigned k=0;k<4;++k){
+        unsigned seconds=delays[k];
+        cJSON_AddNumberToObject(task,"w480_delay_s",seconds);
+        cJSON_ReplaceItemInObjectCaseSensitive(water,"parameter_revision",cJSON_CreateNumber(s_motion.parameter_revision));
+        cJSON_ReplaceItemInObjectCaseSensitive(water,"prior_session",cJSON_CreateNumber(s_motion.session_id));
+        assert(decode("/api/motion","water_upload",water,&cmd));
+        water_task_t expected=cmd.args.pool_trial.task;
+        assert(expected.w480_delay_set && expected.wrist_delay_s==seconds);
+        test_depth.depth_m=.94f;
+        upload_and_launch(water,WATER_COORD,&expected,450+2*k);
+        probe_tick((unsigned)(expected.wait_s*1000));
+        bool closed=false,fin=false;
+        for(unsigned i=1;i<=200*(seconds+2);i++){
+            probe_tick(5);
+            assert(s_motion.active);
+            if(i<seconds*200){
+                assert(s_group.pulse_us[2]==500 && !s_pool_trial.water.c4_folded);
+                assert(!strcmp(s_pool_trial.water.wrist_phase,"delay"));
+                if(s_motion.unified.target[2]>.4f && s_group.pulse_us[0]!=1500)fin=true;
+            }else if(s_group.pulse_us[2]==2500)closed=true;
+        }
+        assert(fin && closed && s_group.pulse_us[2]==500);
+        assert(servo_test_stop("fixture")==ESP_OK);
+        all_stopped();
+        cJSON_DeleteItemFromObjectCaseSensitive(task,"w480_delay_s");
+    }
+    for(unsigned kind=1;kind<=2;kind++){
+        bool cycle=kind==1;
+        cJSON_ReplaceItemInObjectCaseSensitive(water,"parameter_revision",cJSON_CreateNumber(s_motion.parameter_revision));
+        cJSON_ReplaceItemInObjectCaseSensitive(water,"prior_session",cJSON_CreateNumber(s_motion.session_id));
+        cJSON_ReplaceItemInObjectCaseSensitive(task,"forward_pct",cJSON_CreateNumber(15));
+        cJSON_AddNumberToObject(task,"route_kind",kind);
+        cJSON_AddItemToObject(task,"route_cm",cJSON_Parse(cycle?"[70,10,80,10]":"[80]"));
+        cJSON_AddItemToObject(task,"route_yaw",cJSON_Parse(cycle?"[0,15,-15,0]":"[-30]"));
+        if(cycle){
+            assert(!decode("/api/motion","water_upload",water,&cmd));
+            cJSON_AddNumberToObject(task,"w480_delay_s",1);
+            cJSON_ReplaceItemInObjectCaseSensitive(task,"w480_wrist_hz",cJSON_CreateNumber(1));
+            reject_task_field(task,"route_cm","[70,10,20,10]");
+            reject_task_field(task,"route_yaw","[0,10,20,181]");
+        }else{
+            cJSON_DeleteItemFromObjectCaseSensitive(water,"c4_sha256");
+            cJSON_DeleteItemFromObjectCaseSensitive(task,"w480_wrist_hz");
+            cJSON_DeleteItemFromObjectCaseSensitive(task,"w480_delay_s");
+            reject_task_field(task,"forward_pct","0");
+        }
+        reject_task_field(task,"route_cm","[0]");
+        reject_task_field(task,"route_yaw","[0.5]");
+        assert(decode("/api/motion","water_upload",water,&cmd));
+        water_task_t expected=cmd.args.pool_trial.task;
+        test_depth.depth_m=.10f;
+        upload_and_launch(water,WATER_COORD,&expected,480+2*kind);
+        probe_tick((unsigned)(expected.wait_s*1000));
+        float origin=s_motion.target_yaw_deg;
+        bool pulled[4]={false},cruised=false;
+        for(unsigned i=1;i<=6400;i++){
+            float time=i*.005f;
+            float d=cycle?(time<6?.10f+.10f*time:time<12?.70f-.10f*(time-6):
+                           time<19?.10f+.10f*(time-12):time<26?.80f-.10f*(time-19):.10f):
+                          (time<7?.10f+.10f*time:time<14?.80f:fmaxf(.65f,.80f-.10f*(time-14)));
+            fresh(5);test_nav.updated_ms=test_now;
+            if(i%20==0){test_depth.depth_m=d;test_depth.sample_time_ms=test_now;}
+            test_depth.age_ms=(i%20)*5;
+            tick();
+            assert(s_motion.active && s_motion.depth_target_m==s_pool_trial.sequence.target_m);
+            const water_result_t *r=&s_pool_trial.water;
+            unsigned n=r->route_step,leg=cycle?(n<4?n:3):0;
+            assert(fabsf(s_motion.depth_target_m-expected.route_cm[leg]/100)<1e-5f);
+            assert(fabsf(motion_wrap_deg(s_motion.target_yaw_deg-origin-expected.route_yaw[leg]))<.001f);
+            assert(r->c4_folded==(s_group.pulse_us[2]!=500));
+            if(cycle){
+                if(!(n%2) || test_now-r->route_since_ms<1000)assert(s_group.pulse_us[2]==500);
+                if(s_group.pulse_us[2]==2500)pulled[leg]=true;
+                assert((s_motion.unified.forward_request_n>0)==(n<4));
+            }else{
+                assert(s_group.pulse_us[2]==500);
+                assert((s_motion.unified.forward_request_n>0)==(fabsf(s_motion.depth_m-.8f)<=.050001f));
+                cruised|=s_motion.unified.forward_request_n>0;
+            }
+        }
+        assert(cycle?(pulled[1] && pulled[3] && s_pool_trial.water.route_step==4):
+                     (cruised && s_pool_trial.water.route_step==0));
+        test_depth.age_ms=0;
+        assert(servo_test_stop("fixture")==ESP_OK);all_stopped();
+        cJSON_DeleteItemFromObjectCaseSensitive(task,"route_kind");
+        cJSON_DeleteItemFromObjectCaseSensitive(task,"route_cm");
+        cJSON_DeleteItemFromObjectCaseSensitive(task,"route_yaw");
+    }
+    puts("PASS W480 routes: 70/10/80/10, both pulls, yaw, final hold, cruise band and exit");
+    puts("PASS W480 manual delay 1/5/8/15s: upload, readback, fins only, full stroke");
     test_depth.depth_m=1;
     cJSON_Delete(water);
     puts("PASS W480 HTTP: beta, cap, complete pulse, anti-reversal, fin-only hysteresis and re-arm, current guard x timed stop, deadline admission");

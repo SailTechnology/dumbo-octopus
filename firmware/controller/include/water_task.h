@@ -4,6 +4,8 @@
 #include <math.h>
 
 #define WATER_CONTROLLER_ID "r66-pilot9-adaptive-v1"
+#define WATER_ROUTE_ID "w480-route-v1"
+enum { ROUTE_NONE, ROUTE_DIVE_RISE, ROUTE_CRUISE };
 #define WATER_C5_ID "r66-c5-w480-v1"
 /* Fixed-open geometry and policy identity: docs/r66_c5_w480_gate.json. */
 #define C5_REFERENCE_ID "geometric_center_v1"
@@ -53,6 +55,9 @@ typedef struct {
     bool c5;
     uint8_t c5_beta_pct;
     bool stop_at_end;
+    uint8_t route_kind;
+    float route_cm[4],route_yaw[4]; /* absolute water depths, relative launch headings */
+    bool w480_delay_set; /* Preserve the wire shape of earlier 1 s plans. */
     int ballast_g; /* -1 = unrecorded; not the net weight prior */
 #define TASK_FIELD(k,lo,hi) float k;
     WATER_TASK_FIELDS(TASK_FIELD)
@@ -61,8 +66,8 @@ typedef struct {
     bool fast_stroke; /* Per-upload opt-in; no persistence or automatic upgrade. */
     bool wrist_variable; /* Wrist assist only; lock duration and amplitude per stroke. */
     bool wrist_grasp;
-    /* Independent of c5: never grants the wide open-wrist envelope. */
-    bool grasp_w480;
+    /* C4 uses binary endpoint commands and its own decoded stroke domain. */
+    bool grasp_c4;
     uint8_t grasp_beta_pct;
     float stroke_ratio, lift_ratio;
     bool wrist_assist, wrist_reverse; /* S2: true = 2500 us open, 500 us closed; false swaps them. */
@@ -71,6 +76,7 @@ typedef struct {
     uint8_t wrist_delay_s; /* Initial fin-only interval for assist, 1 to 15 seconds. */
     float wrist_hz, wrist_close_pct, wrist_hold_pct, wrist_amp_pct;
     bool grasp_auto_release;
+    uint8_t grasp_lead_cm; /* Only while lifting towards automatic release. */
     unsigned grasp_release_cm, grasp_close_ms, grasp_travel_cm;
 #define CONTACT_MEMBER(k,lo,hi,def) uint16_t k;
     GRASP_CONTACT_FIELDS(CONTACT_MEMBER)
@@ -125,15 +131,28 @@ static inline bool water_task_valid(const water_task_t *t)
 #define CHECK_TASK_FIELD(k,lo,hi) if(!isfinite(t->k) || t->k<(lo) || t->k>(hi))return false;
     WATER_TASK_FIELDS(CHECK_TASK_FIELD)
 #undef CHECK_TASK_FIELD
-    if(t->grasp_w480){
+    if(t->grasp_lead_cm && (!t->wrist_grasp || !t->grasp_auto_release ||
+       t->grasp_lead_cm>10 || t->grasp_lead_cm+5u>t->grasp_release_cm))return false;
+    if(t->grasp_c4){
         if(!WATER_C5_SUPPORTED || !t->wrist_grasp || !t->log_enabled ||
-           t->grasp_beta_pct>100 || t->a_deg>42)return false;
+           t->grasp_beta_pct>100 || t->a_deg!=42 || t->min_hz!=.2f || t->max_hz!=1.5f)return false;
     }else if(t->grasp_beta_pct)return false;
+    if(t->route_kind){
+        bool cycle=t->route_kind==ROUTE_DIVE_RISE;
+        if(!t->c5 || (!cycle && t->route_kind!=ROUTE_CRUISE) || cycle!=t->wrist_assist ||
+           (cycle && !t->w480_delay_set) || (!cycle && t->forward_pct<1))return false;
+        for(unsigned i=0;i<(cycle?4u:1u);i++){
+            float d=t->route_cm[i],y=t->route_yaw[i];
+            if(!water_wrist_pct_valid(d,10,200) || !water_wrist_pct_valid(y,-180,180))return false;
+            if(i && (i%2?t->route_cm[i-1]-d:d-t->route_cm[i-1])<=15)return false;
+        }
+    }
+    if(t->w480_delay_set && !(t->c5 && t->wrist_assist))return false;
     if(t->c5){
         if(!WATER_C5_SUPPORTED || !t->log_enabled || t->c5_beta_pct>100 || t->wrist_grasp ||
            t->fast_stroke || t->maneuver || t->a_deg<30 || t->b_deg<30)return false;
         if(t->wrist_assist && (!t->wrist_variable || t->wrist_reverse || t->wrist_aggression_set ||
-           t->forward_pct!=0 || t->wrist_delay_s!=1 || t->wrist_hz>1 || t->wrist_close_pct!=32 ||
+           (!t->route_kind && t->forward_pct!=0) || (!t->w480_delay_set && t->wrist_delay_s!=1) || t->wrist_hz>1 || t->wrist_close_pct!=32 ||
            t->wrist_hold_pct!=10 || t->wrist_amp_pct!=100))return false;
     }else if(t->stop_at_end || t->c5_beta_pct || t->a_deg>45 || t->b_deg>40)return false;
     if(t->wrist_assist?(t->wrist_delay_s<1 || t->wrist_delay_s>15):t->wrist_delay_s!=0)return false;

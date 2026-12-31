@@ -40,11 +40,13 @@ static bool has_wrist_options(const cJSON *o)
 #define HAS_CONTACT(k,lo,hi,def) if(cJSON_GetObjectItemCaseSensitive(o,#k))return true;
     GRASP_CONTACT_FIELDS(HAS_CONTACT)
 #undef HAS_CONTACT
-    return cJSON_GetObjectItemCaseSensitive(o,"grasp_w480_beta_pct") || cJSON_GetObjectItemCaseSensitive(o,"wrist_assist") || cJSON_GetObjectItemCaseSensitive(o,"wrist_hz") ||
+    return cJSON_GetObjectItemCaseSensitive(o,"grasp_lead_cm") || cJSON_GetObjectItemCaseSensitive(o,"route_kind") || cJSON_GetObjectItemCaseSensitive(o,"route_cm") ||
+           cJSON_GetObjectItemCaseSensitive(o,"route_yaw") || cJSON_GetObjectItemCaseSensitive(o,"grasp_c4_beta_pct") || cJSON_GetObjectItemCaseSensitive(o,"wrist_assist") || cJSON_GetObjectItemCaseSensitive(o,"wrist_hz") ||
            cJSON_GetObjectItemCaseSensitive(o,"wrist_close_pct") || cJSON_GetObjectItemCaseSensitive(o,"wrist_hold_pct") ||
            cJSON_GetObjectItemCaseSensitive(o,"wrist_amp_pct") || cJSON_GetObjectItemCaseSensitive(o,"wrist_reverse") ||
            cJSON_GetObjectItemCaseSensitive(o,"wrist_delay_s") ||
            cJSON_GetObjectItemCaseSensitive(o,"w480_wrist_hz") ||
+           cJSON_GetObjectItemCaseSensitive(o,"w480_delay_s") ||
            cJSON_GetObjectItemCaseSensitive(o,"wrist_aggression") || cJSON_GetObjectItemCaseSensitive(o,"wrist_variable") ||
            cJSON_GetObjectItemCaseSensitive(o,"wrist_grasp") || cJSON_GetObjectItemCaseSensitive(o,"grasp_auto_release") ||
            cJSON_GetObjectItemCaseSensitive(o,"grasp_release_cm") || cJSON_GetObjectItemCaseSensitive(o,"grasp_close_ms") ||
@@ -78,11 +80,27 @@ static bool decode_water_task(const cJSON *o,water_task_t *t,bool upload)
             t->c5=true;
             t->c5_beta_pct=(uint8_t)beta;
             ++expected;
+            if(cJSON_GetObjectItemCaseSensitive(o,"route_kind")){
+                uint32_t kind;
+                if(!integer(o,"route_kind",&kind,ROUTE_CRUISE) || !kind)return false;
+                unsigned count_leg=kind==ROUTE_DIVE_RISE?4:1;
+                if(!vector(o,"route_cm",t->route_cm,count_leg,10,200,true) ||
+                   !vector(o,"route_yaw",t->route_yaw,count_leg,-180,180,true))return false;
+                t->route_kind=(uint8_t)kind;
+                expected+=3;
+            }
             if(cJSON_GetObjectItemCaseSensitive(o,"w480_wrist_hz")){
                 if(!real(o,"w480_wrist_hz",&v) || v<.2 || v>1 || v!=water_wrist_hz_rounded(v) ||
-                   cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(o,"forward_pct"))!=0)return false;
+                   (t->route_kind!=ROUTE_DIVE_RISE && cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(o,"forward_pct"))!=0))return false;
                 water_full_stroke(t,(float)v);
                 ++expected;
+                if(cJSON_GetObjectItemCaseSensitive(o,"w480_delay_s")){
+                    uint32_t seconds;
+                    if(!integer(o,"w480_delay_s",&seconds,15) || seconds<1)return false;
+                    t->w480_delay_set=true;
+                    t->wrist_delay_s=(uint8_t)seconds;
+                    ++expected;
+                }
             }
             if(cJSON_GetObjectItemCaseSensitive(o,"stop_at_end")){
                 if(!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o,"stop_at_end")))return false;
@@ -157,10 +175,15 @@ static bool decode_water_task(const cJSON *o,water_task_t *t,bool upload)
             GRASP_CONTACT_FIELDS(READ_CONTACT)
 #undef READ_CONTACT
             t->wrist_grasp=true;
-            if(cJSON_GetObjectItemCaseSensitive(o,"grasp_w480_beta_pct")){
-                if(!integer(o,"grasp_w480_beta_pct",&value,100) ||
+            if(cJSON_GetObjectItemCaseSensitive(o,"grasp_lead_cm")){
+                if(!integer(o,"grasp_lead_cm",&value,10) || !value)return false;
+                t->grasp_lead_cm=(uint8_t)value;
+                ++expected;
+            }
+            if(cJSON_GetObjectItemCaseSensitive(o,"grasp_c4_beta_pct")){
+                if(!integer(o,"grasp_c4_beta_pct",&value,100) ||
                    cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(o,"a_deg"))>42)return false;
-                t->grasp_w480=true;
+                t->grasp_c4=true;
                 t->grasp_beta_pct=(uint8_t)value;
                 ++expected;
             }
@@ -311,11 +334,15 @@ static bool decode(const char *route,const char *action,const cJSON *o,control_c
                 if(upload && cJSON_GetObjectItemCaseSensitive(task,"w480_beta_pct"))required=C5_PROOF;
                 if(!cJSON_IsString(water) || strcmp(water->valuestring,WATER_PROTOCOL) ||
                    !cJSON_IsString(proof) || strcmp(proof->valuestring,required))return false;
+                const cJSON *c4=cJSON_GetObjectItemCaseSensitive(o,"c4_sha256");
+                bool endpoint=upload && (cJSON_GetObjectItemCaseSensitive(task,"grasp_c4_beta_pct") ||
+                                         cJSON_GetObjectItemCaseSensitive(task,"w480_wrist_hz"));
+                if(endpoint?(!cJSON_IsString(c4) || strcmp(c4->valuestring,C4_SHA)):c4!=NULL)return false;
                 const cJSON *item;
                 cJSON_ArrayForEach(item,o){
                     const char *k=item->string;
                     if(!k || cJSON_GetObjectItemCaseSensitive(o,k)!=item)return false;
-                    if(strcmp(k,"trial_id") && strcmp(k,"confirm_water") && strcmp(k,"weight_mn") &&
+                    if(strcmp(k,"c4_sha256") && strcmp(k,"trial_id") && strcmp(k,"confirm_water") && strcmp(k,"weight_mn") &&
                        strcmp(k,"wrist") && strcmp(k,"w4_extra_um") && strcmp(k,"water_task") &&
                        strcmp(k,"clearance_checked") && strcmp(k,"clearance_sha256") &&
                        strcmp(k,"parameter_revision") && strcmp(k,"prior_session") && strcmp(k,"boot_id") &&

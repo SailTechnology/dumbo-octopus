@@ -248,9 +248,9 @@ static void logger_task(void *arg) {
             grasp_phase=trial.water.wrist_phase;
             grasp_cue=trial.water.grasp_cue;
             char detail[144];
-            snprintf(detail,sizeof detail,"session=%lu phase=%s cue=%u w480=%u s2_us=%u",
+            snprintf(detail,sizeof detail,"session=%lu phase=%s cue=%u folded=%u s2_us=%u",
                 (unsigned long)grasp_session,grasp_phase,grasp_cue?1u:0u,
-                trial.water.grasp_w480_active?1u:0u,trial.water.wrist_pwm_us);
+                trial.water.c4_folded?1u:0u,trial.water.wrist_pwm_us);
             movement_log_event("grasp_phase",detail,0);
         }
         const servo_water_power_fault_t *fault=&trial.power_fault;
@@ -260,7 +260,8 @@ static void logger_task(void *arg) {
                 (unsigned long)fault->session,(unsigned long long)fault->ms,(unsigned long long)fault->sample_ms,
                 (unsigned long)fault->samples,fault->external,fault->guard,fault->valid[0],fault->valid[1],
                 fault->input,fault->midpoint,fault->raw[0],fault->raw[1],fault->cell_v[0],fault->cell_v[1]);
-            movement_log_event("water_power_fault",detail,-1);
+            movement_log_event(fault->warning_only?"water_power_warn":"water_power_fault",detail,
+                               fault->warning_only?0:-1);
             last_power_fault=fault->ms;
         }
         if(servo.enabled!=was_enabled||m.active!=was_motion||reason!=servo.reason) {
@@ -307,12 +308,20 @@ static void logger_task(void *arg) {
                 movement_log_event("motion_config",detail,0);movement_log_event("motion_mapping",mapping,0);
                 movement_log_event("motion_load",load,0);
                 if(trial.water.network && trial.water.session==m.session_id){
-                    if(trial.water.task.c5)
+                    if(trial.water.task.grasp_c4)
+                        snprintf(detail,sizeof detail,"session=%lu model=" WATER_C4_ID " sha=%s beta=%u",
+                            (unsigned long)m.session_id,C4_SHA,(unsigned)trial.water.task.grasp_beta_pct);
+                    else if(trial.water.task.c5)
                         snprintf(detail,sizeof detail,"session=%lu model=" WATER_C5_ID " sha=%s beta=%u",
                             (unsigned long)m.session_id,C5_SHA,(unsigned)trial.water.task.c5_beta_pct);
                     else snprintf(detail,sizeof detail,"session=%lu model=sq35-nine-v1 sha=%s",
                             (unsigned long)m.session_id,PILOT9_SHA);
                     movement_log_event("water_network",detail,0);
+                    if(trial.water.task.c5 && trial.water.task.wrist_assist){
+                        snprintf(detail,sizeof detail,"session=%lu model=" WATER_C4_ID " sha=%s",
+                            (unsigned long)m.session_id,C4_SHA);
+                        movement_log_event("water_folded",detail,0);
+                    }
                 }else if(online && (trial.water.id==WATER_COORD || trial.water.task.maneuver)){
                     bool maneuver=trial.water.task.maneuver;
                     snprintf(detail,sizeof detail,"session=%lu provider=%s source=%s sz=%.8g ref=%s",
@@ -348,6 +357,13 @@ static void logger_task(void *arg) {
                         trial.sequence.manual_stop_only?" end=manual":"",t->maneuver?1u:0u,
                         t->fast_stroke?" strategy=" WATER_FAST_ID:t->maneuver?" strategy=" WATER_MANEUVER_ID:"");
                     movement_log_event("water_setup",detail,0);
+                    if(t->route_kind){
+                        snprintf(detail,sizeof detail,"session=%lu kind=%u cm=%.0f/%.0f/%.0f/%.0f yaw=%.0f/%.0f/%.0f/%.0f",
+                            (unsigned long)m.session_id,(unsigned)t->route_kind,
+                            t->route_cm[0],t->route_cm[1],t->route_cm[2],t->route_cm[3],
+                            t->route_yaw[0],t->route_yaw[1],t->route_yaw[2],t->route_yaw[3]);
+                        movement_log_event("water_route",detail,0);
+                    }
                     if(t->wrist_assist){
                         snprintf(detail,sizeof detail,"session=%lu target_m=%.2f hz=%.2f close=%.0f hold=%.0f amp=%.0f reverse=%u aggression=%u%s delay_s=%u",
                             (unsigned long)m.session_id,trial.sequence.surface_target_m,t->wrist_hz,
@@ -359,10 +375,10 @@ static void logger_task(void *arg) {
                             (unsigned long)m.session_id,t->grasp_release_cm,t->grasp_close_ms,t->grasp_travel_cm,
                             t->grasp_auto_release?1u:0u,t->wrist_reverse?1u:0u);
                         movement_log_event("water_grasp",detail,0);
-                        if(t->grasp_w480){
-                            snprintf(detail,sizeof detail,"session=%lu model=" WATER_C5_ID " sha=%s beta=%u",
-                                (unsigned long)m.session_id,C5_SHA,(unsigned)t->grasp_beta_pct);
-                            movement_log_event("water_grasp_lift",detail,0);
+                        if(t->grasp_lead_cm){
+                            snprintf(detail,sizeof detail,"session=%lu lead_cm=%u",
+                                (unsigned long)m.session_id,(unsigned)t->grasp_lead_cm);
+                            movement_log_event("water_grasp_lead",detail,0);
                         }
                         snprintf(detail,sizeof detail,"session=%lu min_cm=%u recent_ms=%u down_mm_s=%u stop_mm_s=%u dwell_ms=%u band_mm=%u drift_mm=%u break_mm_s=%u margin_cm=%u",
                             (unsigned long)m.session_id,t->grasp_min_cm,t->grasp_recent_ms,t->grasp_down_mm_s,

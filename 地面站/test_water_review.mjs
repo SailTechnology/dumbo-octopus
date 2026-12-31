@@ -6,7 +6,7 @@ import {readWaterLog,reviewWindow,noteEvidence,verdict,probeReason,worldAccelera
 import {directFixture,onlineFixture} from './test_water_fixture.mjs';
 import {stopReason} from './web/components/water.js';
 import {checkPackage,matchesTask,fields} from './web/water-package.js';
-import {c5Id,c5Proof,c5Sha} from './web/water-review.js';
+import {c4Id,c4Sha,c5Id,c5Proof,c5Sha} from './web/water-review.js';
 
 test('ground station rotates synchronized IMU samples, but not invalid or stale INS values',()=>{
   const row={imu_calibrated:true,gravity_mps2:[9.8],accel_mps2:[1.25,0,9.8],
@@ -282,6 +282,9 @@ test('W480 full stroke only accepts the swept box while S2 is moving',()=>{
   const {task,rows,network,setup,add,read}=networkFixture();
   const pkg=checkPackage(JSON.parse(readFileSync(new URL('./examples/water-w480-full-16.json',import.meta.url))));
   assert.equal(pkg.water_task.w480_wrist_hz,1);
+  assert.equal(pkg.water_task.w480_delay_s,5);
+  for(const w480_delay_s of [0,16,1.5,true,'5',null])
+    assert.throws(()=>checkPackage({...pkg,water_task:{...pkg.water_task,w480_delay_s}}),/不应期/);
   for(const patch of [{forward_pct:1},{w480_wrist_hz:1.1},{wrist_amp_pct:80},{stop_at_end:1}])
     assert.throws(()=>checkPackage({...pkg,water_task:{...pkg.water_task,...patch}}));
   task.detail=task.detail.replace('ab=42/40','ab=54.9/54.9');
@@ -291,6 +294,9 @@ test('W480 full stroke only accepts the swept box while S2 is moving',()=>{
   for(const r of rows)r.pwm_us[2]=500;
   rows[80].pwm_us[2]=2500;
   assert.equal(read().task.w480_wrist_hz,1);
+  wrist.detail=wrist.detail.replace('delay_s=1','delay_s=8');
+  assert.equal(read().task.w480_delay_s,8);
+  wrist.detail=wrist.detail.replace('delay_s=8','delay_s=1');
   rows[80].gait_parameters[10]=41;
   assert.match(read().error,/Flap/);
   rows[80].gait_parameters[10]=40;
@@ -926,3 +932,48 @@ if(process.argv[2]==='--board-pages'&&process.argv[3]==='DIRECT'){
     assert.match(mutate(r=>frame(6)(r)&&r.uptime_ms>296000,r=>delete r.yaw_bias_dps)[5].error,/反馈/);
   });
 }
+
+test('C4 uses folded state on both partial strokes and rejects a mismatched endpoint',()=>{
+  const {add,rows,read,network}=networkFixture();
+  network.detail=`session=1 model=${c4Id} sha=${c4Sha} beta=50`;
+  add('water_grasp',graspDetail.replace('reverse=1','reverse=0'));
+  for(const r of rows)r.pwm_us[2]=500;
+  for(const [i,us] of [501,1300,2500,1900,501].entries()){
+    const r=rows[100+i];
+    r.pwm_us[2]=us;r.allocation_flags+=2**31;
+    r.gait_parameters[8]=59;r.gait_parameters[10]=59;
+  }
+  assert.equal(read().error,undefined);
+  assert.equal(read().grasp.c4_folded_frames,5);
+  rows[104].pwm_us[2]=500;
+  assert.match(read().error,/C4/);
+});
+
+test('W480 route logs keep ordered targets and require the matching wrist policy',()=>{
+  for(const kind of [1,2]){
+    const {task,rows,network,setup,add,read}=networkFixture(16,2,15);
+    task.detail=task.detail.replace('ab=42/40','ab=54.9/54.9');
+    network.detail=`session=1 model=${c5Id} sha=${c5Sha} beta=50`;
+    setup.detail=setup.detail.replace(/proof=\S+/,'proof='+c5Proof);
+    if(kind===1){
+      add('water_wrist','session=1 target_m=0.70 hz=1.00 close=32 hold=10 amp=100 reverse=0 aggression=50 variable=1 delay_s=1');
+      add('water_folded',`session=1 model=${c4Id} sha=${c4Sha}`);
+    }
+    const cm=kind===1?[70,10,80,10]:[80];
+    const e=add('water_route',kind===1?'session=1 kind=1 cm=70/10/80/10 yaw=0/15/-15/0':'session=1 kind=2 cm=80/0/0/0 yaw=0/0/0/0');
+    rows.forEach((r,i)=>{
+      r.pwm_us[2]=500;
+      const z=cm[Math.floor(i*cm.length/rows.length)]/100;
+      r.depth_target_m=[z];r.depth_m=[z+r.depth_error_m[0]];
+    });
+    const run=read();
+    assert.equal(run.error,undefined);
+    assert.deepEqual(run.task.route_cm,cm);
+    const original=e.detail;
+    e.detail=original.replace('yaw=0/','yaw=181/');
+    assert.ok(read().error);
+    e.detail=original.replace('session=1','session=2');
+    // A different session's event must not be attributed to this run.
+    assert.equal(read().task?.route_kind,undefined);
+  }
+});

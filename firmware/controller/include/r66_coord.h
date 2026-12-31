@@ -11,7 +11,7 @@ static inline float water_stroke_dps(const water_task_t *t)
 { return t->fast_stroke?900.f:WATER_COORD_STROKE_DPS; }
 
 static inline float water_step_dps(const water_task_t *t)
-{ return (t->c5 || t->fast_stroke)?C5_RATE_DPS:460.f; }
+{ return (t->c5 || t->grasp_c4 || t->fast_stroke)?C5_RATE_DPS:460.f; }
 #define WATER_COORD_MAX_EVAL 47u
 
 static inline float water_coord_scale(const r66_plant_t *plant)
@@ -325,8 +325,8 @@ static inline void water_coord_commit(water_work_t *work,water_result_t *r,motio
 {
     unified_state_t *s=&m->unified;
     if(water_wrist_active(&r->task))r->wrist_trim_mn=r->weight_mn+1000.f*s->depth_integral_force;
-    /* Do not fit a closed-wrist payload from the open-wrist C5 proxy. */
-    if(work->transient || r->grasp_w480_active){
+    /* A D120 estimate is not a measured payload. */
+    if(work->transient || r->c4_folded){
         if(work->beat_end)++r->beats;
         work->beat_end=false;
         return;

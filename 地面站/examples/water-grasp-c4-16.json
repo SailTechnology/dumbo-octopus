@@ -13,9 +13,9 @@
     "max_hz": 1.5,
     "a_deg": 42,
     "b_deg": 40,
-    "depth_kp": 1.0,
-    "depth_ki": 0.05,
-    "depth_kd": 3.8,
+    "depth_kp": 2.2,
+    "depth_ki": 0.08,
+    "depth_kd": 2.8,
     "yaw_kp": 0.054,
     "yaw_kd": 0.0233,
     "yaw_pct": 100,
@@ -24,7 +24,7 @@
     "wrist_reverse": false,
     "grasp_release_cm": 20,
     "grasp_close_ms": 1200,
-    "grasp_travel_cm": 80,
+    "grasp_travel_cm": 100,
     "grasp_min_cm": 3,
     "grasp_recent_ms": 1500,
     "grasp_down_mm_s": 16,
@@ -35,6 +35,7 @@
     "grasp_break_mm_s": 20,
     "grasp_margin_cm": 3,
     "grasp_auto_release": true,
-    "grasp_w480_beta_pct": 50
+    "grasp_c4_beta_pct": 50,
+    "grasp_lead_cm": 5
   }
 }

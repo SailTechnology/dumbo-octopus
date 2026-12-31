@@ -22,7 +22,7 @@ typedef struct {
     float elapsed, start_error, position, recovery_s, settle_s;
     float trend_mps;
     float stroke_hz;
-    bool fin_only, narrowing, deadline_closed;
+    bool fin_only, deadline_closed;
     uint64_t deep_since_ms, deep_last_ms;
     uint64_t observed_ms;
     unsigned burst;
@@ -32,6 +32,8 @@ static inline unsigned wrist_pulse_us(const water_task_t *t,float position)
 {
     /* PTK endpoints live in the servo; do not apply another travel map. */
     unsigned travel=(unsigned)lroundf(2000.f*unified_clip(position,0,1));
+    /* Preserve the open endpoint unambiguously through integer quantization. */
+    if((t->grasp_c4 || t->c5) && position>0 && travel==0)travel=1;
     return t->wrist_reverse ? 2500u-travel : 500u+travel;
 }
 
@@ -200,7 +202,7 @@ static inline void wrist_assist_update(wrist_front_t *a,water_result_t *r,
     if(r->network)wrist_observe(a,m);
     if(r->task.c5){
         /* Re-arm on distinct pressure conversions, never on servo ticks.
-         * Keep S2 fully open while the fins leave the wide hold envelope. */
+         * No separate gait-narrowing stage before a new stroke. */
         uint64_t stamp=m->depth_sample_ms;
         bool fresh=m->depth_valid && !m->depth_rejected && stamp && now>=stamp && now-stamp<=210;
         if(m->depth_valid && !m->depth_rejected && m->depth_error_m<=WRIST_FIN_ONLY_M)
@@ -208,16 +210,19 @@ static inline void wrist_assist_update(wrist_front_t *a,water_result_t *r,
         if(!fresh || !a->fin_only || a->deadline_closed || a->stage!=WR_READY ||
            m->depth_error_m<WRIST_REARM_M || stamp<a->deep_last_ms || stamp>a->deep_last_ms+210){
             a->deep_since_ms=a->deep_last_ms=0;
-            a->narrowing=false;
         }
         if(fresh && a->fin_only && !a->deadline_closed && a->stage==WR_READY &&
            m->depth_error_m>=WRIST_REARM_M && stamp>a->deep_last_ms){
             if(!a->deep_since_ms)a->deep_since_ms=stamp;
             a->deep_last_ms=stamp;
-            if(stamp-a->deep_since_ms>=WRIST_REARM_MS)a->narrowing=true;
+            if(stamp-a->deep_since_ms>=WRIST_REARM_MS){
+                a->fin_only=false;
+                a->deep_since_ms=a->deep_last_ms=0;
+            }
         }
     }
-    if(now<m->started_ms || now-m->started_ms<1000u*r->task.wrist_delay_s){
+    uint64_t origin=r->task.route_kind?r->route_since_ms:m->started_ms;
+    if(now<origin || now-origin<1000u*r->task.wrist_delay_s){
         r->wrist_phase="delay";
         r->wrist_pwm_us=wrist_pulse_us(&r->task,0);
         return;

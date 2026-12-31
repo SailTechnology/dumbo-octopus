@@ -623,6 +623,19 @@ int main(int argc,char **argv){
         ++faults;
     }
     assert(faults==1);
+    test_trial.power_fault.warning_only=true;
+    test_trial.power_fault.ms=248302;
+    event_start=s_event_seq;
+    if(!setjmp(logger_exit))logger_task(NULL);
+    unsigned warnings=0;
+    for(uint64_t i=event_start;i<s_event_seq;i++){
+        const log_event_t *event=&s_events[i%EVENT_CAP];
+        assert(strcmp(event->action,"water_power_fault"));
+        if(strcmp(event->action,"water_power_warn"))continue;
+        assert(event->result==0 && strstr(event->detail,"at=248302 sample=247800"));
+        ++warnings;
+    }
+    assert(warnings==1);
     free(response);free(s_events);free(s_samples);
 }
 

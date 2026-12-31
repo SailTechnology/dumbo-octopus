@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {forwardFixture} from './test_forward_fixture.mjs';
 import {onlineFixture} from './test_water_fixture.mjs';
-import {taskProof,c5Id,c5Proof,c5Sha} from './web/water-review.js';
+import {taskProof,c4Id,c4Sha,c5Id,c5Proof,c5Sha} from './web/water-review.js';
 const {chromium}=createRequire(import.meta.url)('playwright');
 // --mock-pool needs no server. Both assets and API responses are fulfilled in memory.
 const offline=process.argv.includes('--mock-pool');
@@ -636,7 +636,7 @@ async function checkPool(name,width,height,maneuverOnly=false,wristOnly=false,c5
     state.link.version='1.9.0-n8r8';
     await page.check('#c5-open');
     assert.ok(await page.isDisabled('#trial-upload'));
-    await push({boot_id:8,water_c5:c5Id,water_c5_proof:c5Proof,water_c5_sha256:c5Sha,
+    await push({boot_id:8,water_c4:c4Id,water_c4_sha256:c4Sha,water_w480_delay:true,water_c5:c5Id,water_c5_proof:c5Proof,water_c5_sha256:c5Sha,
       overcurrent_stop_supported:true,protection_enabled:true,water_allocator:'r66-coord-v1'});
     await page.waitForSelector('#trial-upload:enabled');
     assert.equal(await page.inputValue('#a_deg'),'54.9');
@@ -664,6 +664,8 @@ async function checkPool(name,width,height,maneuverOnly=false,wristOnly=false,c5
     await page.check('#full-wrist');
     assert.ok(await page.isHidden('#c5-row')&&await page.isHidden('#wrist-assist'));
     await page.fill('#w480_wrist_hz','0.90');
+    assert.equal(await page.inputValue('#w480_delay_s'),'5');
+    await page.fill('#w480_delay_s','8');
     await page.check('#stop-at-end');
     await page.focus('#w480_beta_pct');
     await page.keyboard.press('Home');
@@ -678,6 +680,7 @@ async function checkPool(name,width,height,maneuverOnly=false,wristOnly=false,c5
     await page.waitForSelector('#trial-start:enabled');
     assert.equal(sent.at(-1).water_task.w480_beta_pct,0);
     assert.equal(sent.at(-1).water_task.w480_wrist_hz,.9);
+    assert.equal(sent.at(-1).water_task.w480_delay_s,8);
     assert.equal(sent.at(-1).water_task.forward_pct,0);
     assert.equal(sent.at(-1).water_task.stop_at_end,true);
     assert.equal(sent.at(-1).trial_id,16);

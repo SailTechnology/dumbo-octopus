@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {mount} from './web/pages/trial.js';
 import {setState} from './web/store.js';
-import {taskProof,c5Id,c5Sha,c5Proof} from './web/water-review.js';
+import {taskProof,c4Id,c4Sha,c5Id,c5Sha,c5Proof} from './web/water-review.js';
 import {checkPackage,matchesTask} from './web/water-package.js';
 
 const example=name=>JSON.parse(readFileSync(new URL('./examples/water-'+name+'.json',import.meta.url)));
@@ -48,9 +48,9 @@ function container(){
   };
 }
 
-async function page(t,capabilities={}){
+async function page(t,capabilities={},version='1.7.3-n8r8'){
   const root=container(),el=id=>root.querySelector('#'+id);
-  const state={link:{connected:true,age_ms:0,version:'1.7.3-n8r8'},motion:{
+  const state={link:{connected:true,age_ms:0,version},motion:{
     fresh:true,device_id:'test',boot_id:5,session_id:7,parameter_revision:3,pool_trial_state:'idle',pwm_enabled:false,active:false}};
   const board={water_controller:controller,water_task_version:3,water_task_sha256:taskProof,water_allocator:'r66-coord-v1',
     water_maneuver:'r66-maneuver-v1',...capabilities};
@@ -1271,34 +1271,56 @@ test('grasp defaults to holding, can start deeper than release and follows full 
   assert.deepEqual(read(),['--','--','--','--']);
 });
 
-test('W480 grasp requires hybrid capability, isolated settings and a new board readback',async t=>{
+test('C4 grasp requires hybrid capability, isolated settings and a new board readback',async t=>{
   const h=await page(t,{...graspBoard,water_c5:c5Id,water_c5_sha256:c5Sha,water_c5_proof:c5Proof,
     protection_enabled:true,overcurrent_stop_supported:true});
-  const pkg=example('grasp-w480-16');
-  for(const patch of [{grasp_w480_beta_pct:101},{grasp_w480_beta_pct:1.5},{a_deg:43},{log_enabled:false},
+  const pkg=example('grasp-c4-16');
+  for(const patch of [{grasp_c4_beta_pct:101},{grasp_c4_beta_pct:1.5},{a_deg:43},{log_enabled:false},
                       {w480_beta_pct:50},{w480_wrist_hz:1},{wrist_grasp:false}]){
     assert.throws(()=>checkPackage({...pkg,water_task:{...pkg.water_task,...patch}}));
   }
-  h.input('wrist-grasp',true);h.input('grasp-w480',true);
+  h.input('wrist-grasp',true);h.input('grasp-c4',true);
   assert.ok(h.el('trial-upload').disabled&&h.el('grasp_auto_release').checked);
   await h.upload();
   assert.equal(h.sent.length,0);
 });
 
-test('W480 grasp import shows the cue and beta changes invalidate launch',async t=>{
+test('C4 immediate release is shown only when enabled on a capable board',async t=>{
   const h=await page(t,{...graspBoard,water_c5:c5Id,water_c5_sha256:c5Sha,water_c5_proof:c5Proof,
-    protection_enabled:true,overcurrent_stop_supported:true,water_grasp_lift:'w480-grasp-v1'});
-  const pkg=example('grasp-w480-16');
+    protection_enabled:true,overcurrent_stop_supported:true,water_grasp_lift:'c4-grasp-v1',
+    water_c4:c4Id,water_c4_sha256:c4Sha,water_grasp_release_on_reach:true,water_grasp_lead:true});
+  await h.load(example('grasp-c4-16'));
+  assert.match(h.el('grasp-release-note').textContent,/即慢展释放.*紫灯同步/);
+  await h.upload();
+  assert.match(h.el('command-status').textContent,/C4.*即慢展释放.*紫灯同步/);
+  h.input('grasp_auto_release',false);
+  assert.match(h.el('grasp-destination').textContent,/到位保持闭合/);
+});
+
+test('1.9.4 station retains immediate release text for a 1.9.5 board even without the new key',async t=>{
+  const h=await page(t,{...graspBoard,water_c5:c5Id,water_c5_sha256:c5Sha,water_c5_proof:c5Proof,
+    protection_enabled:true,overcurrent_stop_supported:true,water_grasp_lift:'c4-grasp-v1',
+    water_c4:c4Id,water_c4_sha256:c4Sha},'1.9.5-n8r8');
+  const pkg=example('grasp-c4-16');delete pkg.water_task.grasp_lead_cm;
+  await h.load(pkg);
+  await h.upload();
+  assert.match(h.el('command-status').textContent,/即慢展释放/);
+});
+
+test('C4 grasp import shows the cue and beta changes invalidate launch',async t=>{
+  const h=await page(t,{...graspBoard,water_c5:c5Id,water_c5_sha256:c5Sha,water_c5_proof:c5Proof,
+    protection_enabled:true,overcurrent_stop_supported:true,water_grasp_lift:'c4-grasp-v1',water_c4:c4Id,water_c4_sha256:c4Sha});
+  const pkg=example('grasp-c4-16');delete pkg.water_task.grasp_lead_cm;
   await h.load(pkg);
   assert.deepEqual(await h.save(),pkg);
   assert.ok(h.el('log_enabled').checked&&h.el('log_enabled').disabled);
   await h.upload();
-  assert.equal(h.sent[0].water_task.grasp_w480_beta_pct,50);
-  assert.match(h.el('command-status').textContent,/W480.*5 s.*紫灯/);
-  h.input('grasp_w480_beta_pct',0);
+  assert.equal(h.sent[0].water_task.grasp_c4_beta_pct,50);
+  assert.match(h.el('command-status').textContent,/C4.*5 s.*紫灯/);
+  h.input('grasp_c4_beta_pct',0);
   assert.ok(h.el('trial-start').disabled);
   await h.load(example('grasp-16'));
-  assert.ok(!h.el('grasp-w480').checked&&!h.el('grasp_auto_release').checked);
+  assert.ok(!h.el('grasp-c4').checked&&!h.el('grasp_auto_release').checked);
 });
 
 test('explicit slow release and missed contact display board commands, not an inferred grasp result',async t=>{
@@ -1379,4 +1401,78 @@ test('v3 migrates S6 draft times once and leaves imported durations intact',asyn
   assert.deepEqual(v3,{...pkg.water_task,grasp_close_ms:1200,grasp_dwell_ms:100});
   await h.load(pkg);
   assert.deepEqual(await h.save(),pkg);
+});
+
+const fullBoard={water_c5:c5Id,water_c5_sha256:c5Sha,water_c5_proof:c5Proof,
+  protection_enabled:true,overcurrent_stop_supported:true,water_c4:c4Id,water_c4_sha256:c4Sha};
+test('W480 starts fins first, preserves delay on round trip, and invalidates stale launch',async t=>{
+  const h=await page(t,{...fullBoard,water_w480_delay:true});
+  h.input('full-wrist',true);
+  assert.equal((await h.save()).water_task.w480_delay_s,5);
+  for(const n of [0,1.5,16]){
+    h.input('w480_delay_s',n);
+    assert.ok(h.el('trial-upload').disabled);
+  }
+  h.input('w480_delay_s',8);
+  const saved=await h.save();
+  await h.load(saved);
+  await h.upload();
+  assert.equal(h.sent[0].water_task.w480_delay_s,8);
+  assert.match(h.el('command-status').textContent,/不应期 8 s/);
+  assert.ok(!h.el('trial-start').disabled);
+  h.input('w480_delay_s',15);
+  assert.ok(h.el('trial-start').disabled);
+  h.afterUpload=plan=>{delete plan.task.w480_delay_s;};
+  await h.upload();
+  assert.ok(h.el('trial-start').disabled);
+});
+test('W480 on older firmware permits only its original one-second delay',async t=>{
+  const h=await page(t,fullBoard);
+  h.input('full-wrist',true);
+  await h.upload();
+  assert.equal(h.sent.length,0);
+  h.input('w480_delay_s',1);
+  await h.upload();
+  assert.equal(h.sent[0].water_task.w480_delay_s,undefined);
+  assert.ok(!h.el('trial-start').disabled);
+});
+
+test('routes use distinct drafts and share depth PID with grasp and full stroke',async t=>{
+  const h=await page(t,{...fullBoard,...graspBoard,water_w480_delay:true,water_route:'w480-route-v1',water_grasp_lead:true});
+  h.input('route-cycle',true);
+  assert.deepEqual(await h.save(),example('route-cycle-16'));
+  await h.upload();
+  assert.ok(!h.el('trial-start').disabled);
+  h.input('route-cm-2',15);
+  assert.ok(h.el('trial-start').disabled&&h.el('trial-upload').disabled);
+  h.input('route-cm-2',85);
+  h.input('route-yaw-1',-30);
+  await h.upload();
+  assert.deepEqual(h.sent.at(-1).water_task.route_yaw,[0,-30,-15,0]);
+  h.input('route-cruise',true);
+  assert.deepEqual(await h.save(),example('route-cruise-16'));
+  await h.upload();
+  assert.ok(!h.el('trial-start').disabled);
+  h.input('depth_kp',2.4);
+  h.input('depth_ki',.11);
+  h.input('depth_kd',2.5);
+  for(const id of ['route-cycle','wrist-grasp','full-wrist','route-cruise']){
+    h.input(id,true);
+    const a=(await h.save()).water_task;
+    assert.deepEqual([a.depth_kp,a.depth_ki,a.depth_kd],[2.4,.11,2.5]);
+    if(id==='route-cycle')assert.deepEqual(a.route_cm,[70,10,85,10]);
+  }
+  h.afterUpload=p=>{p.task.route_cm[0]++;};
+  await h.upload();assert.ok(h.el('trial-start').disabled);
+});
+test('route fields fail closed on old firmware and malformed packages',async t=>{
+  const h=await page(t,{...fullBoard,water_w480_delay:true});
+  for(const name of ['route-cycle-16','route-cruise-16']){
+    const pkg=example(name);
+    await h.load(pkg);
+    assert.deepEqual(await h.save(),pkg);
+    await h.upload();assert.equal(h.sent.length,0);
+    for(const patch of [{route_kind:true},{route_cm:[-1]},{route_yaw:[0,0,0,181]}])
+      assert.throws(()=>checkPackage({...pkg,water_task:{...pkg.water_task,...patch}}));
+  }
 });

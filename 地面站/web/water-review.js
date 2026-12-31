@@ -18,6 +18,7 @@ const waterTrials=[10,11,12,13,14,15,16];
 const headingTrial=trial=>trial===13||trial===15||trial===16;
 export const coordMap='r66-coord-v1';
 const networkMap='r66-pilot9-adaptive-v1';
+export const c4Id='r66-c4-972-v1',c4Sha='538f9881866de7aa505bc2a99e50656cf301d54ebe8b8d4d997119855659923a';
 export const c5Id='r66-c5-w480-v1';
 export const c5Sha='7b30c96cc8a4b70b903be896d18f61a30f8cab3ec557ba26a0d8c709ade13ae4';
 export const c5Proof='f13b7850c5d52d972e074542802d5071493c9c4df9636436d8d2ca9fa89595c9';
@@ -72,7 +73,7 @@ const scalar=a=>Array.isArray(a)&&a.length===1?a[0]:null;
 function event(run,action){
   const matches=run.events.filter(e=>e.action===action);
   check(matches.length===1&&matches[0].result===0,'事件缺失或冲突：'+action);
-  if(['motion_envelope','water_setup','water_task','water_timing','water_wrist','water_grasp','water_contact','water_grasp_lift','water_network',
+  if(['motion_envelope','water_setup','water_task','water_route','water_grasp_lead','water_timing','water_wrist','water_grasp','water_contact','water_grasp_lift','water_folded','water_network',
       'coord_model','coord_data','coord_reference','coord_assets','maneuver_cfd'].includes(action)){
     // readExport maps pairs to an object, so check the original text for shadowed values.
     const pairs=matches[0].detail.split(' ').filter(Boolean).map(k=>k.split('='));
@@ -84,6 +85,8 @@ function event(run,action){
 
 const taskMap=task=>task?.network?networkMap:task?.maneuver?task.strategy:task?.model?coordMap:task?.online?effort:prior;
 
+import {checkRoute} from './water-route.js';
+
 function networkSettings(run,map){
   if(map!==networkMap){
     check(!run.events.some(e=>['water_network','water_grasp'].includes(e.action)),'网络或抓取事件与控制器不符');
@@ -91,13 +94,13 @@ function networkSettings(run,map){
   }
   const n=event(run,'water_network');
   const c5=isC5(n.model),wide=n.model===c5Id;
-  check(n.session===String(run.id)&&(c5?
-    Object.keys(n).length===4&&n.sha===(wide?c5Sha:oldC5Sha)&&/^(0|[1-9]\d?|100)$/.test(n.beta):
+  check(n.session===String(run.id)&&(c5||n.model===c4Id?
+    Object.keys(n).length===4&&n.sha===(n.model===c4Id?c4Sha:wide?c5Sha:oldC5Sha)&&/^(0|[1-9]\d?|100)$/.test(n.beta):
     Object.keys(n).length===3&&n.model==='sq35-nine-v1'&&n.sha===networkSha),
     '九参数网络会话、模型或哈希不符');
   check(!run.events.some(e=>['coord_model','coord_data','coord_reference','coord_assets','maneuver_cfd','timing_cfd'].includes(e.action)),
     '九参数网络与旧模型事件冲突');
-  return {controller:map,model:n.model,sha:n.sha,...(c5?{beta_pct:Number(n.beta)}:{})};
+  return {controller:map,model:n.model,sha:n.sha,...(c5||n.model===c4Id?{beta_pct:Number(n.beta)}:{})};
 }
 
 function taskSettings(run,envelope,trial,wrist,version){
@@ -158,7 +161,19 @@ function taskSettings(run,envelope,trial,wrist,version){
   const [min_hz,start_hz,max_hz]=vector(data.hz,3),[a_deg,b_deg]=vector(data.ab,2);
   const [depth_kp,depth_ki,depth_kd]=vector(data.z,3),[yaw_kp,yaw_kd,yaw_pct]=vector(data.yaw,3);
   const wait_ms=Number(data.wait),run_s=Number(data.run),forward_pct=Number(data.fwd);
-  let wristTask;
+  let wristTask,route;
+  if(run.events.some(e=>e.action==='water_route')){
+    const raw=event(run,'water_route'),kind=Number(raw.kind),n=kind===1?4:1;
+    check(coord&&network?.model===c5Id&&raw.session===String(run.id)&&Object.keys(raw).length===4,'组合运动会话或网络不符');
+    const series=s=>{
+      const p=s?.split('/');
+      check(p?.length===4&&p.every((x,i)=>/^-?\d+$/.test(x)&&(i<n||x==='0')),'航段记录不完整');
+      return p.slice(0,n).map(Number);
+    };
+    route={route_kind:kind,route_cm:series(raw.cm),route_yaw:series(raw.yaw)};
+    checkRoute({...route,forward_pct});
+    check((kind===1)===run.events.some(e=>e.action==='water_wrist'),'组合运动腕部配置不符');
+  }
   if(run.events.some(e=>e.action==='water_wrist')){
     const w=event(run,'water_wrist');
     const hz=Number(w.hz),close=Number(w.close),hold=Number(w.hold),amp=Number(w.amp);
@@ -166,16 +181,17 @@ function taskSettings(run,envelope,trial,wrist,version){
     const level=w.aggression??'50';
     check(['0','1'].includes(w.variable??'0'),'无级收腕标记不符');
     check(/^(?:100|[1-9]?[0-9])$/.test(level),'腕部介入激进度不符');
-    check(coord&&online&&!maneuver&&wrist===2&&forward_pct===0&&Number(w.target_m)===.20&&
+    check(coord&&online&&!maneuver&&wrist===2&&(route?Number(w.target_m)===route.route_cm[0]/100:forward_pct===0&&Number(w.target_m)===.20)&&
       w.session===String(run.id)&&inRange(hz,.2,1.5)&&[close,hold,amp].every(Number.isInteger)&&
       inRange(close,10,70)&&inRange(hold,0,30)&&close+hold<=90&&inRange(amp,1,100)&&
       ['0','1'].includes(w.reverse),'腕部步态、会话或定深目标不符');
     wristTask={wrist_assist:true,wrist_delay_s:Number(w.delay_s??0),wrist_hz:hz,wrist_close_pct:close,wrist_hold_pct:hold,
       wrist_amp_pct:amp,wrist_reverse:w.reverse==='1',wrist_aggression:Number(level),wrist_variable:w.variable==='1'};
     if(network?.model===c5Id){
-      check(hz<=1&&close===32&&hold===10&&amp===100&&w.reverse==='0'&&w.delay_s==='1'&&w.variable==='1',
+      check(hz<=1&&close===32&&hold===10&&amp===100&&w.reverse==='0'&&inRange(Number(w.delay_s),1,15)&&w.variable==='1',
         'W480 整拍腕部参数不符');
       wristTask.w480_wrist_hz=hz;
+      wristTask.w480_delay_s=Number(w.delay_s);
     }
   }
   if(run.events.some(e=>e.action==='water_grasp')){
@@ -188,6 +204,12 @@ function taskSettings(run,envelope,trial,wrist,version){
     wristTask={wrist_grasp:true,wrist_reverse:g.reverse==='1',grasp_release_cm:Number(g.release_cm),
       grasp_close_ms:Number(g.close_ms),grasp_travel_cm:Number(g.travel_cm),grasp_auto_release:g.auto==='1'};
   }
+  if(run.events.some(e=>e.action==='water_grasp_lead')){
+    const f=event(run,'water_grasp_lead'),lead=Number(f.lead_cm);
+    check(wristTask?.grasp_auto_release&&f.session===String(run.id)&&Number.isInteger(lead)&&
+      inRange(lead,1,10)&&wristTask.grasp_release_cm-lead>=5,'抓持上浮余量无效');
+    wristTask.grasp_lead_cm=lead;
+  }
   if(run.events.some(e=>e.action==='water_contact')){
     const c=event(run,'water_contact');
     check(wristTask?.wrist_grasp&&c.session===String(run.id)&&Object.keys(c).length===10,'接触判定会话不符');
@@ -196,9 +218,20 @@ function taskSettings(run,envelope,trial,wrist,version){
       wristTask['grasp_'+k]=Number(c[k]);
     }
   }
+  if(network?.model===c4Id){
+    check(wristTask?.wrist_grasp&&!wristTask.wrist_reverse&&setup.log==='1'&&a_deg===42&&min_hz===.2&&max_hz===1.5,'C4 抓取任务不符');
+    wristTask.grasp_c4_beta_pct=network.beta_pct;
+    network.folded=true;
+  }
+  if(run.events.some(e=>e.action==='water_folded')){
+    const f=event(run,'water_folded');
+    check(network?.model===c5Id&&wristTask?.w480_wrist_hz&&f.session===String(run.id)&&
+      f.model===c4Id&&f.sha===c4Sha,'整拍收腕模型不符');
+    network.folded=true;
+  }
   if(run.events.some(e=>e.action==='water_grasp_lift')){
     const lift=event(run,'water_grasp_lift');
-    check(wristTask?.wrist_grasp&&!wristTask.wrist_reverse&&!c5&&setup?.log==='1'&&
+    check(wristTask?.wrist_grasp&&!wristTask.wrist_reverse&&!c5&&!network?.folded&&setup?.log==='1'&&
       wristTask.grasp_dwell_ms&&a_deg<=42&&Object.keys(lift).length===4&&lift.session===String(run.id)&&
       lift.model===c5Id&&lift.sha===c5Sha&&/^(0|[1-9]\d?|100)$/.test(lift.beta),'W480 抓取上浮模型或参数不符');
     wristTask.grasp_w480_beta_pct=Number(lift.beta);
@@ -211,7 +244,8 @@ function taskSettings(run,envelope,trial,wrist,version){
     depth_kp>0&&depth_kp<=3&&depth_ki<=1&&depth_kd<=4&&yaw_kp<=.2&&yaw_kd<=.15&&
     (![15,16].includes(trial)||yaw_kp>0)&&inRange(yaw_pct,1,100)&&
     (inRange(forward_pct,1,100)||(coord&&forward_pct===0)),'任务参数越界');
-  return {online,...wristTask,...(network?{network}:{}),...(network?.model===c5Id?{stop_at_end:setup.end!=='manual'}:{}),
+  if(route?.route_kind===1)check(network.folded,'缺失收腕模型');
+  return {online,...route,...wristTask,...(network?{network}:{}),...(network?.model===c5Id?{stop_at_end:setup.end!=='manual'}:{}),
     ...(model?{model}:{}),...(maneuver?{maneuver,strategy:setup.strategy}:{}),
     ...(fast?{fast_stroke:true}:{}),...(timing?{stroke_ratio:Number(timing.stroke_ratio),lift_ratio:Number(timing.lift_ratio)}:{}),
     min_hz,start_hz,max_hz,a_deg,b_deg,depth_kp,depth_ki,depth_kd,yaw_kp,yaw_kd,yaw_pct,forward_pct,wait_ms,run_s};
@@ -302,18 +336,24 @@ function checkEnvelope(rows,run,trial,wrist,version,task){
     check(Number.isInteger(r.flags)&&(r.flags&87)===71,'传感器、运动或保护状态异常');
     check(!prev||(r.seq===prev.seq+1&&inRange(r.uptime_ms-prev.uptime_ms,1,35)&&r.control_ticks>prev.control_ticks),
       '采样间断或控制时钟停滞');
-    if(r.allocation_flags>>>31)
+    if(task?.network?.folded){
+      check((r.allocation_flags>>>31)===Number(u?.[2]!==500),'C4 腕态与 S2 指令不符');
+    }else if(r.allocation_flags>>>31)
       check(task?.network?.lift&&u?.[2]===2500,'W480 抓取上浮缺少网络绑定或闭合指令');
+    if(task?.route_kind){
+      const z=scalar(r.depth_target_m);
+      check(task.route_cm.some(cm=>near(z,cm/100)),'航段目标深度不符');
+    }
     if(task?.wrist_grasp){
       check(Number.isInteger(u?.[2])&&inRange(u[2],500,2500),'抓取 S2 脉宽无效');
     }else if(task?.wrist_assist){
       const stroke=task.wrist_reverse?2500-u?.[2]:u?.[2]-500;
-      check(Number.isInteger(u?.[2])&&inRange(stroke,0,20*task.wrist_amp_pct)&&near(scalar(r.depth_target_m),.20),
+      check(Number.isInteger(u?.[2])&&inRange(stroke,0,20*task.wrist_amp_pct)&&(task.route_kind||near(scalar(r.depth_target_m),.20)),
         '腕部定位脉宽或目标深度不符');
     }
     const sweep=task?.w480_wrist_hz&&u?.[2]!==500;
     check(u?.length===5&&(movingWrist||u[2]===s2)&&[1,0,4,3].every((j,k)=>Number.isInteger(u[j])&&
-      (c5&&!sweep?Math.abs(1500-u[j])<=(k%2?915:610):
+      (task?.network?.folded?Math.abs(1500-u[j])<=(k%2?1000:833):c5&&!sweep?Math.abs(1500-u[j])<=(k%2?915:610):
       Math.abs(1500-u[j])*(k%2?.06:.09)<=(k%2?40:sweep?42:limit)+.05)),'PWM 超出腕态范围或 S2 变化');
     check(q?.length===12&&q.every(Number.isFinite)&&Number.isInteger(r.control_ticks),'步态记录不完整');
     if(!i&&r.control_ticks===0){
@@ -330,8 +370,9 @@ function checkEnvelope(rows,run,trial,wrist,version,task){
       Math.abs(r.rpy_deg[0])<=180&&Math.abs(r.rpy_deg[1])<=90&&(!fixedPreset||Math.abs(r.rpy_deg[1])<20),
       '倾角记录异常或达到历史俯仰保护阈值');
     if(task?.network){
-      checkNetworkFrame(r,task,sweep?42:limit);
-      if(sweep)check(q[10]<=40.00001,'收展期间 Flap 越界');
+      if(task.network.folded)checkNetworkFrame(r,{...task,a_deg:75,b_deg:60},75);
+      else checkNetworkFrame(r,task,sweep?42:limit);
+      if(sweep&&!task.network.folded)check(q[10]<=40.00001,'收展期间 Flap 越界');
       if(task.wrist_grasp){
         check(inRange(r.target_wrench[2],-.32001,(r.allocation_flags>>>31) ? .48001 : .32001),'抓取竖推请求越界');
         const target=scalar(r.depth_target_m);
@@ -462,7 +503,7 @@ function depthTrace(rows,task){
     tail.length>=45&&end-tail[0].uptime_ms>=950&&tail.every(r=>{
     const d=scalar(r.depth_m),ref=scalar(r.depth_target_m);
     return !(r.flags&128)&&Number.isFinite(d)&&Number.isFinite(ref)&&
-      (task?.wrist_grasp||near(ref,scalar(tail[0].depth_target_m)))&&near(d-ref,scalar(r.depth_error_m));
+      (task?.wrist_grasp||task?.route_kind||near(ref,scalar(tail[0].depth_target_m)))&&near(d-ref,scalar(r.depth_error_m));
   });
   const pct=fn=>100*rows.filter(fn).length/rows.length;
   const attitude=rows.every(r=>r.rpy_deg?.length===3&&r.rpy_deg.every(Number.isFinite));
@@ -662,7 +703,7 @@ function analyze(run,poolTrials,version,confirmedStops){
   check(tail.length>=140&&tail[0].uptime_ms<=activeEnd-2965&&!tail.some(r=>r.flags&128),'末 3 秒缺帧或压力隔离');
   const trace=depthTrace(rows,task),recent=pressureTrace(tail);
   check(trace.pressure&&recent?.distinct>=12&&recent.max_gap_ms<=250&&
-    tail.every(r=>(task?.wrist_grasp||near(scalar(r.depth_target_m),scalar(tail[0].depth_target_m)))&&
+    tail.every(r=>(task?.wrist_grasp||task?.route_kind||near(scalar(r.depth_target_m),scalar(tail[0].depth_target_m)))&&
       near(scalar(r.depth_m)-scalar(r.depth_target_m),scalar(r.depth_error_m))),
     '压力时间戳或末 3 秒深差记录异常');
   const d=r=>100*r.depth_error_m[0],y=r=>r.yaw_error_deg[0],hz=rows.map(r=>r.frequency_hz);
@@ -681,7 +722,7 @@ function analyze(run,poolTrials,version,confirmedStops){
     out.wrist_range_us=[Math.min(...s2),Math.max(...s2)];
     if(task.wrist_grasp){
       const targets=rows.map(r=>100*scalar(r.depth_target_m));
-      out.grasp={...(task.network?.lift?{w480_frames:rows.filter(r=>r.allocation_flags>>>31).length}:{}),
+      out.grasp={...(task.network?.folded?{c4_folded_frames:rows.filter(r=>r.allocation_flags>>>31).length}:{}),...(task.network?.lift?{w480_frames:rows.filter(r=>r.allocation_flags>>>31).length}:{}),
         target_range_cm:[Math.min(...targets),Math.max(...targets)],last_target_cm:targets.at(-1),
         last_depth_cm:100*scalar(rows.at(-1).depth_m),last_s2_us:s2.at(-1)};
     }else{
